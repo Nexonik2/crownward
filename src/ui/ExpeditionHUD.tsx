@@ -1,0 +1,1002 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CARD_DEFS,
+  COMMANDER_DEFS,
+  FACTION_DEFS,
+  getLevelBandRarity,
+  getPerkDescAtLevel,
+  PERK_DEFS,
+  PerkDef,
+  RESOURCE_META,
+} from '../game/data';
+import { ExpeditionHudSnapshot, ExpeditionResult } from '../game/expeditionEngine';
+import { CardId, CommanderId, FactionId, ResourceKey } from '../game/saveSchema';
+import { spriteRegistry } from '../game/sprites';
+import { renderHighlightedDecreeDesc } from './decreeKeywords';
+import { GameIcon } from './GameIcon';
+
+const PERK_BY_ID: Record<string, PerkDef> = Object.fromEntries(PERK_DEFS.map((p) => [p.id, p]));
+
+const BoonLevelBar: React.FC<{
+  current: number;
+  next: number;
+  max: number;
+  compact?: boolean;
+  footerRight?: React.ReactNode;
+  showGainChip?: boolean;
+}> = ({ current, next, max, compact = false, footerRight, showGainChip = true }) => {
+  const safeMax = Math.max(1, Math.min(10, max));
+  const safeCur = Math.max(0, Math.min(safeMax, current));
+  const safeNext = Math.max(safeCur, Math.min(safeMax, next));
+  const gain = safeNext - safeCur;
+  const levelNode =
+    gain > 0 ? (
+      <span className="boon-progress-text">
+        <span className="boon-lv-cur">Lv.{safeCur}</span>
+        <svg
+          className="boon-level-arrow"
+          viewBox="0 0 16 12"
+          width="14"
+          height="11"
+          aria-hidden="true"
+        >
+          <path
+            d="M2.2 2.2 6.6 6 2.2 9.8M8.2 2.2 12.6 6 8.2 9.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <span className="boon-lv-next">{safeNext}</span>
+        <span className="boon-lv-max">/ {safeMax}</span>
+      </span>
+    ) : (
+      <span className="boon-progress-text">
+        <span className="boon-lv-cur">Lv.{safeCur}</span>
+        <span className="boon-lv-max">/ {safeMax}</span>
+      </span>
+    );
+
+  const pips = (
+    <div
+      className="boon-pips"
+      style={{ '--pip-count': safeMax } as React.CSSProperties}
+      aria-label={`Level ${safeNext} of ${safeMax}`}
+    >
+      {Array.from({ length: safeMax }, (_, i) => {
+        const cls = i < safeCur ? 'filled' : i < safeNext ? 'preview' : 'empty';
+        return <span key={i} className={`boon-pip ${cls}`} />;
+      })}
+    </div>
+  );
+
+  if (footerRight !== undefined || showGainChip === false) {
+    return (
+      <div className={`boon-progress-block ${compact ? 'compact' : ''}`}>
+        {pips}
+        <div className="boon-progress-footer">
+          {levelNode}
+          {footerRight ??
+            (showGainChip && gain > 0 ? <span className="boon-gain-chip">+{gain}</span> : null)}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`boon-progress-block ${compact ? 'compact' : ''}`}>
+      <div className="boon-progress-header">
+        {levelNode}
+        {showGainChip && gain > 0 && <span className="boon-gain-chip">+{gain}</span>}
+      </div>
+      {pips}
+    </div>
+  );
+};
+
+export const CommanderPortrait: React.FC<{ commanderId: CommanderId; size?: number }> = ({
+  commanderId,
+  size = 44,
+}) => {
+  const cmd = COMMANDER_DEFS[commanderId];
+  const hasReal = Boolean(cmd.portraitSpriteKey && spriteRegistry.get(cmd.portraitSpriteKey));
+  if (hasReal) {
+    return (
+      <img
+        src={`./sprites/${cmd.portraitSpriteKey}.webp`}
+        alt={cmd.name}
+        width={size}
+        height={size}
+        style={{
+          width: size,
+          height: size,
+          objectFit: 'cover',
+          borderRadius: Math.max(8, Math.round(size * 0.2)),
+          border: `1.5px solid ${cmd.accentColor}`,
+          flexShrink: 0,
+          display: 'block',
+        }}
+      />
+    );
+  }
+  return (
+    <div
+      className="card-spell-portrait"
+      style={{
+        width: size,
+        height: size,
+        fontSize: Math.round(size * 0.56),
+        borderColor: cmd.accentColor,
+      }}
+      aria-label={cmd.name}
+    >
+      <GameIcon id={cmd.icon} size={Math.round(size * 0.6)} />
+    </div>
+  );
+};
+
+export const CardPortrait: React.FC<{ cardId: CardId; size?: number; fluid?: boolean }> = ({
+  cardId,
+  size = 52,
+  fluid = false,
+}) => {
+  const def = CARD_DEFS[cardId];
+  if (def.kind === 'building') {
+    const key =
+      (def.buildingSpriteKey && spriteRegistry.get(def.buildingSpriteKey)
+        ? def.buildingSpriteKey
+        : def.buildingFallbackSpriteKey) ?? 'tower_archer_lv3';
+    return (
+      <div
+        style={{
+          width: fluid ? '100%' : size,
+          height: fluid ? '100%' : size,
+          aspectRatio: '1 / 1',
+          borderRadius: 10,
+          border: `1.5px solid ${def.accentColor}`,
+          background: 'radial-gradient(circle, rgba(255,255,255,0.14), rgba(0,0,0,0.4))',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          overflow: 'hidden',
+        }}
+      >
+        <img
+          src={`./sprites/${key}.webp`}
+          alt={def.name}
+          width={size - 4}
+          height={size - 4}
+          style={{
+            width: fluid ? '92%' : size - 4,
+            height: fluid ? '92%' : size - 4,
+            aspectRatio: '1 / 1',
+            objectFit: 'contain',
+            display: 'block',
+          }}
+        />
+      </div>
+    );
+  }
+  if (def.kind === 'spell' || (!def.walkSpriteKey && !def.fallbackWalkKey)) {
+    const hasSpellArt = Boolean(def.spellSpriteKey && spriteRegistry.get(def.spellSpriteKey));
+    if (hasSpellArt) {
+      return (
+        <img
+          src={`./sprites/${def.spellSpriteKey}.webp`}
+          alt={def.name}
+          width={size}
+          height={size}
+          style={{
+            width: fluid ? '100%' : size,
+            height: fluid ? '100%' : size,
+            aspectRatio: '1 / 1',
+            objectFit: 'cover',
+            borderRadius: 10,
+            border: `1.5px solid ${def.accentColor}`,
+            flexShrink: 0,
+            display: 'block',
+          }}
+        />
+      );
+    }
+    return (
+      <div
+        className="card-spell-portrait"
+        style={{
+          width: fluid ? '100%' : size,
+          height: fluid ? '100%' : size,
+          aspectRatio: '1 / 1',
+          fontSize: Math.round(size * 0.56),
+          borderColor: def.accentColor,
+        }}
+      >
+        <GameIcon id={def.spellIcon ?? 'spark'} size={Math.round(size * 0.6)} />
+      </div>
+    );
+  }
+  const hasReal = Boolean(def.walkSpriteKey && spriteRegistry.get(def.walkSpriteKey));
+  const resolvedKey = hasReal ? def.walkSpriteKey! : def.fallbackWalkKey ?? def.walkSpriteKey!;
+  return (
+    <div
+      className="card-sprite-portrait"
+      style={{
+        width: fluid ? '100%' : size,
+        height: fluid ? '100%' : size,
+        aspectRatio: '1 / 1',
+        backgroundImage: `url(./sprites/${resolvedKey}.webp)`,
+        filter: !hasReal && def.placeholderTint ? def.placeholderTint : undefined,
+      }}
+      aria-label={def.name}
+    />
+  );
+};
+
+interface ExpeditionHUDProps {
+  hud: ExpeditionHudSnapshot;
+  audioMuted: boolean;
+  finalResult: ExpeditionResult | null;
+  onToggleAudio: () => void;
+  onTogglePause: () => void;
+  onToggleSpeed: () => void;
+  onSelectHandCard: (idx: number | null) => void;
+  onBeginCardDrag: (idx: number, clientX: number, clientY: number) => void;
+  onUpdateCardDrag: (clientX: number, clientY: number) => void;
+  onEndCardDrag: (clientX: number, clientY: number) => void;
+  onCancelCardDrag: () => void;
+  onSkill1: () => void;
+  onPickPerk: (perkId: string) => void;
+  onCashOut: () => void;
+  onReturnToCastle: () => void;
+}
+
+export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
+  hud,
+  audioMuted,
+  finalResult,
+  onToggleAudio,
+  onTogglePause,
+  onToggleSpeed,
+  onSelectHandCard,
+  onBeginCardDrag,
+  onUpdateCardDrag,
+  onEndCardDrag,
+  onCancelCardDrag,
+  onSkill1,
+  onPickPerk,
+  onCashOut,
+  onReturnToCastle,
+}) => {
+  const [decreesOpen, setDecreesOpen] = useState(false);
+  const [selectedPerkId, setSelectedPerkId] = useState<string | null>(null);
+  const [openSynergyFaction, setOpenSynergyFaction] = useState<FactionId | null>(null);
+  const [hoverSynergyFaction, setHoverSynergyFaction] = useState<FactionId | null>(null);
+  const [skillHoverOpen, setSkillHoverOpen] = useState(false);
+  const [skillTouchTipOpen, setSkillTouchTipOpen] = useState(false);
+  const skillWrapRef = useRef<HTMLDivElement | null>(null);
+  const skillHoldTimerRef = useRef<number | null>(null);
+  const suppressNextSkillClickRef = useRef(false);
+  const dragRef = useRef<{
+    idx: number;
+    startX: number;
+    startY: number;
+    isDragging: boolean;
+  } | null>(null);
+
+  const activeSynergyFaction = openSynergyFaction ?? hoverSynergyFaction;
+
+  useEffect(() => {
+    setSelectedPerkId(null);
+  }, [hud.phase, hud.waveNumber, hud.isHeadstartDraft]);
+
+  useEffect(() => {
+    if (!activeSynergyFaction) return;
+    const handleOutsidePointer = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target?.closest('.synergy-hud-pill, .synergy-tooltip-popover')) {
+        setOpenSynergyFaction(null);
+        setHoverSynergyFaction(null);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenSynergyFaction(null);
+        setHoverSynergyFaction(null);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsidePointer);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointer);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [activeSynergyFaction]);
+
+  useEffect(() => {
+    if (hud.phase !== 'wave') {
+      setSkillHoverOpen(false);
+      setSkillTouchTipOpen(false);
+      if (skillHoldTimerRef.current !== null) {
+        window.clearTimeout(skillHoldTimerRef.current);
+        skillHoldTimerRef.current = null;
+      }
+    }
+  }, [hud.phase]);
+
+  useEffect(() => {
+    return () => {
+      if (skillHoldTimerRef.current !== null) {
+        window.clearTimeout(skillHoldTimerRef.current);
+        skillHoldTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const skillTipOpen = skillHoverOpen || skillTouchTipOpen;
+
+  useEffect(() => {
+    if (!skillTipOpen) return;
+    const handleOutsidePointer = (e: PointerEvent) => {
+      if (skillWrapRef.current && !skillWrapRef.current.contains(e.target as Node)) {
+        setSkillTouchTipOpen(false);
+        setSkillHoverOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSkillTouchTipOpen(false);
+        setSkillHoverOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsidePointer);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointer);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [skillTipOpen]);
+
+  // Global pointer tracking for crisp drag-to-lane card placement with tap fallback
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const state = dragRef.current;
+      if (!state) return;
+      const dist = Math.hypot(e.clientX - state.startX, e.clientY - state.startY);
+      if (!state.isDragging && dist >= 10) {
+        state.isDragging = true;
+        onBeginCardDrag(state.idx, e.clientX, e.clientY);
+      } else if (state.isDragging) {
+        onUpdateCardDrag(e.clientX, e.clientY);
+      }
+    };
+    const onUp = (e: PointerEvent) => {
+      const state = dragRef.current;
+      if (!state) return;
+      dragRef.current = null;
+      if (state.isDragging) {
+        onEndCardDrag(e.clientX, e.clientY);
+      } else {
+        onSelectHandCard(state.idx);
+      }
+    };
+    const onCancel = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      onCancelCardDrag();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+  }, [onBeginCardDrag, onUpdateCardDrag, onEndCardDrag, onCancelCardDrag, onSelectHandCard]);
+
+  const pickedPerks = useMemo(
+    () =>
+      hud.ownedPerks
+        .map((entry) => {
+          const perk = PERK_BY_ID[entry.id];
+          return perk
+            ? {
+                perk,
+                level: entry.level,
+                maxLevel: entry.maxLevel,
+                bandRarity: getLevelBandRarity(entry.level),
+              }
+            : null;
+        })
+        .filter(
+          (
+            item
+          ): item is {
+            perk: PerkDef;
+            level: number;
+            maxLevel: number;
+            bandRarity: ReturnType<typeof getLevelBandRarity>;
+          } => Boolean(item)
+        ),
+    [hud.ownedPerks]
+  );
+
+  const selectedPerkChoice = useMemo(
+    () => hud.perkChoices.find((c) => c.perk.id === selectedPerkId) ?? null,
+    [hud.perkChoices, selectedPerkId]
+  );
+
+  const manaPct = Math.max(0, Math.min(100, (hud.mana / hud.maxMana) * 100));
+  const manaInt = Math.floor(hud.mana);
+  const tier2PlusSynergies = useMemo(
+    () => hud.activeSynergies.filter((s) => s.tier >= 2),
+    [hud.activeSynergies]
+  );
+  const activeSynergy = activeSynergyFaction
+    ? tier2PlusSynergies.find((s) => s.factionId === activeSynergyFaction) ?? null
+    : null;
+
+  return (
+    <div className="hud-overlay expedition-hud">
+      <div className="hud-top-area">
+        {/* Top Status Bar */}
+        <div className="top-bar">
+          <div className="pill-group pointer-auto">
+            <div className={`hud-pill ${hud.isBoss ? 'boss-pill' : hud.isMiniboss ? 'gold' : ''}`}>
+              <GameIcon id={hud.isBoss ? 'boss' : hud.isMiniboss ? 'swords' : 'wave'} size={17} />
+              <span>W{hud.waveNumber}/100</span>
+              <span className="star-mini">
+                {'★'.repeat(hud.starsEarned)}
+                {'☆'.repeat(3 - hud.starsEarned)}
+              </span>
+            </div>
+
+            <div
+              className="hud-pill wave-progress-pill"
+              data-enemies-to-spawn={hud.enemiesToSpawn}
+              title={`Enemies remaining: ${hud.enemiesRemaining} (Left to spawn: ${hud.enemiesToSpawn}) — or break the Enemy Gate to clear early!`}
+            >
+              <GameIcon id="swords" size={14} />
+              <div className="wave-progress-track">
+                <div
+                  className="wave-progress-fill"
+                  style={{ width: `${Math.round(hud.waveProgress * 100)}%` }}
+                />
+              </div>
+              <span>{hud.enemiesRemaining} left</span>
+            </div>
+
+            {tier2PlusSynergies.map((syn) => {
+              const fd = FACTION_DEFS[syn.factionId];
+              const isOpen = activeSynergy?.factionId === syn.factionId;
+              return (
+                <button
+                  key={syn.factionId}
+                  type="button"
+                  className={`hud-pill synergy-hud-pill tier-${syn.tier}`}
+                  aria-expanded={isOpen}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== 'touch') setHoverSynergyFaction(syn.factionId);
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType !== 'touch') {
+                      setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur));
+                    }
+                  }}
+                  onFocus={() => setHoverSynergyFaction(syn.factionId)}
+                  onBlur={() =>
+                    setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur))
+                  }
+                  onClick={() => {
+                    setHoverSynergyFaction(null);
+                    setOpenSynergyFaction((cur) =>
+                      cur === syn.factionId ? null : syn.factionId
+                    );
+                  }}
+                >
+                  <GameIcon id={fd.icon} size={15} />
+                  <span>
+                    {fd.traitName} ({syn.tier})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="pill-group pointer-auto">
+            <button
+              className={`btn btn-icon ${hud.battleSpeed === 2 ? 'btn-primary' : ''}`}
+              onClick={onToggleSpeed}
+              title="Toggle Battle Speed"
+            >
+              {hud.battleSpeed}×
+            </button>
+            <button
+              className={`btn btn-icon ${decreesOpen ? 'btn-primary' : ''}`}
+              onClick={() => setDecreesOpen((v) => !v)}
+              title="View Active Decrees"
+            >
+              <GameIcon id="scroll" size={16} /> <span>{pickedPerks.length}</span>
+            </button>
+            <button className="btn btn-icon" onClick={onToggleAudio} title="Toggle Audio">
+              <GameIcon id={audioMuted ? 'audio_off' : 'audio_on'} size={16} />
+            </button>
+            <button className="btn btn-icon" onClick={onTogglePause} title="Pause">
+              <GameIcon id="pause" size={15} />
+            </button>
+          </div>
+        </div>
+
+        {/* Active Synergy Tier Tooltip */}
+        {activeSynergy && (() => {
+          const fd = FACTION_DEFS[activeSynergy.factionId];
+          const tierDesc =
+            activeSynergy.tier >= 6
+              ? fd.tier6Desc
+              : activeSynergy.tier >= 4
+              ? fd.tier4Desc
+              : fd.tier2Desc;
+          return (
+            <div className="synergy-tooltip-popover pointer-auto card-panel" role="tooltip">
+              <div className="synergy-tooltip-title">
+                <GameIcon id={fd.icon} size={15} />
+                <span>
+                  {fd.name} · {fd.traitName} ({activeSynergy.tier})
+                </span>
+              </div>
+              <div className="synergy-tooltip-desc">
+                {renderHighlightedDecreeDesc(tierDesc)}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Active Decrees Popover */}
+        {decreesOpen && (
+          <div className="decrees-popover pointer-auto card-panel">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <strong style={{ color: 'var(--gold)' }}>Active Royal Decrees</strong>
+              <button
+                type="button"
+                className="btn btn-icon btn-close"
+                aria-label="Close Active Decrees"
+                onClick={() => setDecreesOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+            {pickedPerks.length === 0 ? (
+              <div className="muted-text">No decrees claimed yet. Clear a wave to draft one!</div>
+            ) : (
+              <div className="decrees-list">
+                {pickedPerks.map(({ perk, level, maxLevel, bandRarity }) => (
+                  <div key={perk.id} className="decree-row">
+                    <span className={`rarity-badge rarity-${bandRarity}`}>
+                      <GameIcon id={perk.icon} size={14} /> {bandRarity}
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 12.5 }}>{perk.name}</div>
+                      <BoonLevelBar current={level} next={level} max={maxLevel} compact />
+                      <div className="muted-text decree-row-desc" style={{ fontSize: 11.5 }}>
+                        {renderHighlightedDecreeDesc(getPerkDescAtLevel(perk.id, level, 0))}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Boss / Miniboss Wave Entrance Banner */}
+        {hud.phase === 'wave' && hud.waveBanner && (
+          <div
+            className={`wave-entrance-banner ${
+              hud.waveBanner.kind === 'boss' ? 'is-boss' : 'is-miniboss'
+            }`}
+          >
+            <div className="wave-entrance-title">
+              <GameIcon id={hud.waveBanner.kind === 'boss' ? 'boss' : 'swords'} size={22} />{' '}
+              <span>{hud.waveBanner.title}</span>
+            </div>
+            <div className="wave-entrance-sub">{hud.waveBanner.subtitle}</div>
+          </div>
+        )}
+
+        {hud.phase === 'wave' && hud.overtimeCountdown !== null && (
+          <div className="overtime-countdown-pill">
+            <GameIcon id="bolt" size={15} />
+            <span>Overtime Frenzy in</span>
+            <strong>{hud.overtimeCountdown}</strong>
+          </div>
+        )}
+
+        {hud.phase === 'wave_clear' && hud.waveClearedBanner && (
+          <div className="wave-cleared-banner">
+            <div className="wave-cleared-title">
+              <GameIcon id={hud.waveClearedBanner.gateBreaker ? 'gate' : 'trophy'} size={22} />
+              <span>WAVE {hud.waveClearedBanner.waveNumber} CLEARED!</span>
+            </div>
+            <div className="wave-cleared-sub">
+              {hud.waveClearedBanner.gateBreaker
+                ? 'Gate Broken! +25% Bonus Loot'
+                : 'Preparing Royal Decrees...'}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Clash-Style Hand & Mana Tray */}
+      {hud.phase === 'wave' && (
+        <div className="battle-bottom-tray pointer-auto">
+          {hud.showDeployHint && (
+            <div className="deploy-hint-banner">
+              <GameIcon id="pointer" size={16} />
+              <span>Drag a card onto a lane — or tap card then tap lane</span>
+            </div>
+          )}
+          {/* Mana Bar Row */}
+          <div className={`mana-bar-wrap ${hud.mana >= hud.maxMana - 0.01 ? 'is-full' : ''}`}>
+            <div className="mana-orb">
+              <GameIcon id="mana" size={16} />
+              <strong>{manaInt}</strong>
+            </div>
+            <div className="mana-track">
+              <div
+                className={`mana-fill ${hud.frenzyActive ? 'frenzy' : ''}`}
+                style={{ width: `${manaPct}%` }}
+              />
+              <div className="mana-segments">
+                {Array.from({ length: 10 }, (_, i) => (
+                  <span key={i} className="mana-seg" />
+                ))}
+              </div>
+              {hud.frenzyActive && (
+                <div className="mana-frenzy-tag">
+                  <GameIcon id="bolt" size={12} /> {hud.frenzyReason.toUpperCase()}
+                </div>
+              )}
+            </div>
+            {hud.nextCard && (
+              <div className="next-card-box" title={`Next: ${CARD_DEFS[hud.nextCard.cardId].name}`}>
+                <span className="next-label">NEXT</span>
+                <CardPortrait cardId={hud.nextCard.cardId} size={30} />
+              </div>
+            )}
+          </div>
+
+          {/* 4-Card Cycling Hand + Commander Skill */}
+          <div className="hand-and-skill-row">
+            <div className="card-hand-row">
+              {hud.hand.map((item, idx) => {
+                const def = CARD_DEFS[item.cardId];
+                const isSelected = hud.selectedHandIndex === idx;
+                const isDragging = hud.draggingHandIndex === idx;
+                const badgeText =
+                  def.spawnCount > 1
+                    ? `×${def.spawnCount}`
+                    : def.kind === 'spell'
+                    ? 'SPELL'
+                    : def.kind === 'building'
+                    ? 'BLDG'
+                    : def.roleTag.split(' ')[0];
+                return (
+                  <button
+                    key={`${item.cardId}-${idx}`}
+                    type="button"
+                    className={`battle-card ${item.affordable ? 'affordable' : 'locked'} ${
+                      isSelected ? 'selected' : ''
+                    } ${isDragging ? 'dragging' : ''}`}
+                    style={{ '--card-accent': def.accentColor } as React.CSSProperties}
+                    onPointerDown={(e) => {
+                      if (!item.affordable) return;
+                      e.preventDefault();
+                      dragRef.current = {
+                        idx,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        isDragging: false,
+                      };
+                    }}
+                  >
+                    <span className="battle-card-cost">{item.manaCost}</span>
+                    <span className="battle-card-badge">{badgeText}</span>
+                    <div className="battle-card-portrait-wrap">
+                      <CardPortrait cardId={item.cardId} size={72} fluid />
+                    </div>
+                    <span className="battle-card-name">{def.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {(() => {
+              const onCooldown = hud.skill1Cd > 0;
+              const cdPct =
+                onCooldown && hud.skill1MaxCd > 0
+                  ? Math.max(0, Math.min(100, (hud.skill1Cd / hud.skill1MaxCd) * 100))
+                  : 0;
+              const clearHoldTimer = () => {
+                if (skillHoldTimerRef.current !== null) {
+                  window.clearTimeout(skillHoldTimerRef.current);
+                  skillHoldTimerRef.current = null;
+                }
+              };
+              return (
+                <div className="commander-skill-wrap" ref={skillWrapRef}>
+                  {hud.showSkillHint && !skillTipOpen && (
+                    <div className="skill-hint-pill" role="status">
+                      Tap Hero Skill (Free)!
+                    </div>
+                  )}
+                  {skillTipOpen && (
+                    <div className="skill-tooltip-popover" role="tooltip">
+                      <div className="skill-tooltip-title">
+                        {hud.commanderName} · {hud.skill1Name}
+                      </div>
+                      <div className="skill-tooltip-meta">
+                        Tap (Space/Q) — Auto-aims densest enemies · 0 Mana
+                      </div>
+                      <div className="skill-tooltip-desc">
+                        {renderHighlightedDecreeDesc(hud.skill1Desc)}
+                      </div>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn commander-skill-btn ${onCooldown ? 'on-cooldown' : 'btn-primary is-ready'}`}
+                    aria-disabled={onCooldown}
+                    aria-label={`${hud.commanderName}: ${hud.skill1Name} — Auto-aims, 0 Mana`}
+                    style={{ '--cd-pct': `${cdPct.toFixed(1)}%` } as React.CSSProperties}
+                    onPointerEnter={(e) => {
+                      if (e.pointerType !== 'touch') setSkillHoverOpen(true);
+                    }}
+                    onPointerLeave={(e) => {
+                      clearHoldTimer();
+                      if (e.pointerType !== 'touch') setSkillHoverOpen(false);
+                    }}
+                    onFocus={() => setSkillHoverOpen(true)}
+                    onBlur={() => setSkillHoverOpen(false)}
+                    onPointerDown={() => {
+                      clearHoldTimer();
+                      suppressNextSkillClickRef.current = false;
+                      skillHoldTimerRef.current = window.setTimeout(() => {
+                        suppressNextSkillClickRef.current = true;
+                        setSkillTouchTipOpen(true);
+                        skillHoldTimerRef.current = null;
+                      }, 350);
+                    }}
+                    onPointerUp={clearHoldTimer}
+                    onPointerCancel={clearHoldTimer}
+                    onClick={() => {
+                      if (suppressNextSkillClickRef.current) {
+                        suppressNextSkillClickRef.current = false;
+                        return;
+                      }
+                      setSkillTouchTipOpen(false);
+                      if (!onCooldown) onSkill1();
+                    }}
+                  >
+                    <span className="skill-free-pill">FREE · AUTO</span>
+                    <div className="skill-portrait-box">
+                      <CommanderPortrait commanderId={hud.commanderId} size={30} />
+                      {onCooldown && (
+                        <div className="skill-cd-sweep">
+                          <span className="skill-cd">{hud.skill1Cd.toFixed(1)}s</span>
+                        </div>
+                      )}
+                    </div>
+                    <span className="skill-short-label">{hud.skill1ShortLabel}</span>
+                  </button>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Between-Wave Decree Draft + Optional Boss War Chest Modal */}
+      {hud.phase === 'perk_draft' && hud.perkChoices.length > 0 && (
+        <div className="modal-backdrop">
+          <div className="modal-card perk-modal-card">
+            <div className="modal-scroll-body">
+              <div className="perk-modal-header">
+                <div className="wave-clear-title-row">
+                  <h2 className="title-serif" style={{ fontSize: 22 }}>
+                    {hud.isHeadstartDraft
+                      ? `Wave ${hud.waveNumber} Headstart!`
+                      : `Wave ${hud.waveNumber} Cleared!`}
+                  </h2>
+                  {hud.lastWaveHarvest?.gateBreaker && !hud.isHeadstartDraft && (
+                    <span className="harvest-chip gold">
+                      <GameIcon id="gate" size={15} /> Gate Breaker!
+                    </span>
+                  )}
+                </div>
+                {hud.isHeadstartDraft && (
+                  <div className="muted-text">
+                    Checkpoint perks applied! Pick a bonus decree to begin:
+                  </div>
+                )}
+                {hud.lastWaveHarvest &&
+                  !hud.isHeadstartDraft &&
+                  (['coins', 'wood', 'stone', 'gems'] as ResourceKey[]).some(
+                    (k) => hud.lastWaveHarvest!.resources[k] > 0
+                  ) && (
+                    <div className="wave-harvest-strip">
+                      <span className="wave-rewards-label">
+                        Wave {hud.waveNumber} Rewards:
+                      </span>
+                      {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                        .filter((k) => hud.lastWaveHarvest!.resources[k] > 0)
+                        .map((k) => (
+                          <span key={k} className="harvest-chip">
+                            <GameIcon id={RESOURCE_META[k].icon} size={15} />+{hud.lastWaveHarvest!.resources[k]}
+                          </span>
+                        ))}
+                    </div>
+                  )}
+              </div>
+
+              {hud.bossChest && (
+                <div className="boss-chest-banner">
+                  <div className="boss-chest-title">
+                    <GameIcon id="chest" size={20} /> Wave {hud.bossChest.waveNumber} Royal War Chest!
+                  </div>
+                  <div className="wave-harvest-strip" style={{ justifyContent: 'center' }}>
+                    {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                      .filter((k) => hud.bossChest!.resources[k] > 0)
+                      .map((k) => (
+                        <span key={k} className="harvest-chip gold">
+                          <GameIcon id={RESOURCE_META[k].icon} size={15} />+{hud.bossChest!.resources[k]}
+                        </span>
+                      ))}
+                  </div>
+                  <div className="muted-text" style={{ fontSize: 12 }}>
+                    Checkpoint unlocked! Keep pushing or safely bank all loot in your Castle.
+                  </div>
+                </div>
+              )}
+
+              <div className="perk-grid">
+                {hud.perkChoices.map((choice) => {
+                  const {
+                    perk,
+                    rolledRarity,
+                    currentLevel,
+                    nextLevel,
+                    levelDesc,
+                  } = choice;
+                  const isSelected = selectedPerkId === perk.id;
+                  const inlineTag =
+                    currentLevel === 0
+                      ? 'New'
+                      : `+${Math.max(1, nextLevel - currentLevel)}`;
+                  const tagClass = currentLevel === 0 ? 'is-new' : 'is-upgrade';
+                  return (
+                    <button
+                      key={perk.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      className={`perk-card perk-rarity-${rolledRarity} ${
+                        isSelected ? 'perk-selected' : ''
+                      }`}
+                      onClick={() => setSelectedPerkId(perk.id)}
+                      onDoubleClick={() => onPickPerk(perk.id)}
+                    >
+                      <span className="perk-watermark" aria-hidden="true">
+                        <GameIcon id={perk.icon} size={82} />
+                      </span>
+                      <div className="perk-title-row">
+                        <span className="perk-title">{perk.name}</span>
+                        <span className={`perk-inline-tag ${tagClass}`}>{inlineTag}</span>
+                      </div>
+                      <div className="perk-desc-panel">
+                        <div className="perk-desc">{renderHighlightedDecreeDesc(levelDesc)}</div>
+                      </div>
+                      <BoonLevelBar
+                        current={currentLevel}
+                        next={nextLevel}
+                        max={perk.maxLevel}
+                        showGainChip={false}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="perk-confirm-footer">
+                {hud.bossChest ? (
+                  <button type="button" className="btn btn-primary" onClick={onCashOut}>
+                    <GameIcon id="keep" size={16} /> Cash Out
+                  </button>
+                ) : (
+                  <div className="muted-text" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    {selectedPerkChoice
+                      ? 'Tap "Claim & Fight" to confirm'
+                      : 'Tap a Decree card above to select'}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-green"
+                  disabled={!selectedPerkChoice}
+                  onClick={() => {
+                    if (selectedPerkChoice) onPickPerk(selectedPerkChoice.perk.id);
+                  }}
+                >
+                  {selectedPerkChoice ? 'Claim & Fight' : 'Pick a Decree'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Run Complete Summary Modal */}
+      {finalResult && (hud.phase === 'victory' || hud.phase === 'defeat') && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 460, textAlign: 'center' }}>
+            <div className="modal-scroll-body">
+              <h2 className="title-serif" style={{ fontSize: 26, marginBottom: 6, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                {finalResult.victory ? (
+                  <>
+                    <GameIcon id="crown" size={26} /> Wave 100 Conquered!
+                  </>
+                ) : finalResult.cashedOut ? (
+                  <>
+                    <GameIcon id="keep" size={26} /> Loot Banked!
+                  </>
+                ) : (
+                  <>
+                    <GameIcon id="shield" size={26} /> Royal Keep Fallen
+                  </>
+                )}
+              </h2>
+              <p className="muted-text" style={{ marginTop: 0 }}>
+                {finalResult.cashedOut
+                  ? `Extracted safely after clearing ${finalResult.wavesCleared} wave(s) on ${hud.expeditionName}.`
+                  : `Cleared ${finalResult.wavesCleared} wave(s) · Best Wave: ${finalResult.bestWaveReached} (${'★'.repeat(finalResult.starsEarned)}${'☆'.repeat(3 - finalResult.starsEarned)})`}
+              </p>
+
+              {finalResult.checkpointsUnlocked.length > 0 && (
+                <div className="surplus-bonus-note" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'center' }}>
+                  <GameIcon id="unlock" size={16} />
+                  <span>
+                    Unlocked Checkpoint{finalResult.checkpointsUnlocked.length > 1 ? 's' : ''}:{' '}
+                    <strong>
+                      {finalResult.checkpointsUnlocked.map((w) => `W${w}`).join(', ')}
+                    </strong>
+                  </span>
+                </div>
+              )}
+
+              <div className="cost-row" style={{ justifyContent: 'center', margin: '14px 0' }}>
+                {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[]).map((k) => (
+                  <span key={k} className="hud-pill">
+                    <GameIcon id={RESOURCE_META[k].icon} size={18} /> +{finalResult.harvested[k]}
+                  </span>
+                ))}
+              </div>
+
+              <div className="muted-text" style={{ marginBottom: 16 }}>
+                Run Score: <strong style={{ color: 'var(--gold)' }}>{finalResult.runScore}</strong> ·
+                Enemies Defeated: <strong>{finalResult.enemiesKilled}</strong>
+              </div>
+
+              <button
+                className="btn btn-primary"
+                style={{ width: '100%', padding: '12px 16px' }}
+                onClick={onReturnToCastle}
+              >
+                Back to Castle
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

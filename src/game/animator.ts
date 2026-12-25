@@ -1,0 +1,523 @@
+import { getEffectiveFrameTransform } from './spriteOffsets';
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface WalkAnimConfig {
+  frameCount: number;
+  pixelsPerCycle: number;
+  bouncePx: number;
+  swayRad: number;
+  squashAmp: number;
+  idleFrameIndex: number;
+}
+
+export const DEFAULT_VILLAGER_WALK_ANIM: WalkAnimConfig = {
+  frameCount: 6,
+  pixelsPerCycle: 56,
+  bouncePx: 4.2,
+  swayRad: 0.08,
+  squashAmp: 0.09,
+  idleFrameIndex: 1,
+};
+
+export const MONARCH_WALK_ANIM: WalkAnimConfig = {
+  frameCount: 6,
+  pixelsPerCycle: 72,
+  bouncePx: 4.6,
+  swayRad: 0.075,
+  squashAmp: 0.085,
+  idleFrameIndex: 1,
+};
+
+export const SOLDIER_WALK_ANIM: WalkAnimConfig = {
+  frameCount: 6,
+  pixelsPerCycle: 56,
+  bouncePx: 4.3,
+  swayRad: 0.082,
+  squashAmp: 0.092,
+  idleFrameIndex: 1,
+};
+
+export const ENEMY_WALK_ANIM: WalkAnimConfig = {
+  frameCount: 6,
+  pixelsPerCycle: 60,
+  bouncePx: 4.5,
+  swayRad: 0.088,
+  squashAmp: 0.096,
+  idleFrameIndex: 1,
+};
+
+export const BOSS_WALK_ANIM: WalkAnimConfig = {
+  frameCount: 6,
+  pixelsPerCycle: 86,
+  bouncePx: 5.4,
+  swayRad: 0.076,
+  squashAmp: 0.105,
+  idleFrameIndex: 1,
+};
+
+export interface WalkAnimState {
+  phase: number; // 0..1 continuous cycle
+  isMoving?: boolean;
+}
+
+export interface DrawWalkSpriteOptions {
+  filter?: string;
+  shadowScale?: number;
+  isMoving?: boolean;
+  spriteKey?: string;
+  forcedFrameIdx?: number;
+  disableSecondaryMotion?: boolean;
+  teamOutline?: 'player' | 'enemy';
+}
+
+interface OutlinedSheetEntry {
+  canvas: HTMLCanvasElement;
+  cellW: number;
+  cellH: number;
+  pad: number;
+  srcW: number;
+  srcH: number;
+}
+
+const OUTLINE_PAD = 8;
+const outlinedSheetCache = new Map<string, OutlinedSheetEntry>();
+let scratchInkCanvas: HTMLCanvasElement | null = null;
+let scratchRimCanvas: HTMLCanvasElement | null = null;
+
+function ensureScratchCanvas(existing: HTMLCanvasElement | null, w: number, h: number): HTMLCanvasElement {
+  const canvas = existing ?? document.createElement('canvas');
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  return canvas;
+}
+
+function bakeSolidMask(
+  target: HTMLCanvasElement,
+  sheet: HTMLImageElement,
+  srcX: number,
+  srcW: number,
+  srcH: number,
+  color: string
+): void {
+  const ctx = target.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, target.width, target.height);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(sheet, srcX, 0, srcW, srcH, 0, 0, srcW, srcH);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, target.width, target.height);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function getOutlinedSpriteSheet(
+  sheet: HTMLImageElement,
+  spriteKey: string,
+  frameCount: number,
+  team: 'player' | 'enemy'
+): OutlinedSheetEntry | null {
+  if (typeof document === 'undefined' || !sheet.complete || sheet.width <= 0 || sheet.height <= 0) {
+    return null;
+  }
+  const cacheKey = `${spriteKey}:${frameCount}:${team}`;
+  const existing = outlinedSheetCache.get(cacheKey);
+  if (existing && existing.srcW === sheet.width && existing.srcH === sheet.height) {
+    return existing;
+  }
+
+  const srcCellW = sheet.width / frameCount;
+  const srcCellH = sheet.height;
+  const maskW = Math.max(1, Math.ceil(srcCellW));
+  const maskH = Math.max(1, Math.ceil(srcCellH));
+  const outCellW = maskW + OUTLINE_PAD * 2;
+  const outCellH = maskH + OUTLINE_PAD * 2;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outCellW * frameCount;
+  outCanvas.height = outCellH;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return null;
+
+  scratchInkCanvas = ensureScratchCanvas(scratchInkCanvas, maskW, maskH);
+  scratchRimCanvas = ensureScratchCanvas(scratchRimCanvas, maskW, maskH);
+
+  const rimColor = team === 'player' ? '#4fc3ff' : '#ff5252';
+  const inkColor = '#1a110e';
+  const rimR = 5.5;
+  const inkR = 3.5;
+
+  for (let f = 0; f < frameCount; f++) {
+    const srcX = f * srcCellW;
+    const dstX = f * outCellW + OUTLINE_PAD;
+    const dstY = OUTLINE_PAD;
+
+    bakeSolidMask(scratchRimCanvas, sheet, srcX, srcCellW, srcCellH, rimColor);
+    bakeSolidMask(scratchInkCanvas, sheet, srcX, srcCellW, srcCellH, inkColor);
+
+    // Subtle team-tinted outer rim
+    outCtx.globalAlpha = 0.55;
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4;
+      outCtx.drawImage(
+        scratchRimCanvas,
+        0,
+        0,
+        srcCellW,
+        srcCellH,
+        dstX + Math.cos(ang) * rimR,
+        dstY + Math.sin(ang) * rimR,
+        srcCellW,
+        srcCellH
+      );
+    }
+
+    // Crisp dark-ink outline
+    outCtx.globalAlpha = 0.92;
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4;
+      outCtx.drawImage(
+        scratchInkCanvas,
+        0,
+        0,
+        srcCellW,
+        srcCellH,
+        dstX + Math.cos(ang) * inkR,
+        dstY + Math.sin(ang) * inkR,
+        srcCellW,
+        srcCellH
+      );
+    }
+
+    // Crisp original sprite on top
+    outCtx.globalAlpha = 1.0;
+    outCtx.drawImage(sheet, srcX, 0, srcCellW, srcCellH, dstX, dstY, srcCellW, srcCellH);
+  }
+
+  const entry: OutlinedSheetEntry = {
+    canvas: outCanvas,
+    cellW: outCellW,
+    cellH: outCellH,
+    pad: OUTLINE_PAD,
+    srcW: sheet.width,
+    srcH: sheet.height,
+  };
+  outlinedSheetCache.set(cacheKey, entry);
+  return entry;
+}
+
+/**
+ * Advances walk animation phase strictly from world-space distance traveled
+ * so feet never skate on slow/fast segments.
+ */
+export function advanceWalkState(
+  state: WalkAnimState,
+  distMovedPx: number,
+  cfg: WalkAnimConfig = DEFAULT_VILLAGER_WALK_ANIM
+): void {
+  if (distMovedPx <= 0.0001) {
+    state.isMoving = false;
+    return;
+  }
+  state.isMoving = true;
+  state.phase = (state.phase + distMovedPx / Math.max(12, cfg.pixelsPerCycle)) % 1;
+}
+
+/**
+ * Arc-length constant-speed closed-path sampler so walking NPCs never speed up
+ * on longer road segments or slow down on shorter ones.
+ */
+export function sampleClosedPathByDistance(
+  path: Point2D[],
+  distanceTravelled: number
+): { x: number; y: number; dirX: number; dirY: number; totalLength: number } {
+  const n = path.length;
+  if (n === 0) return { x: 0, y: 0, dirX: 1, dirY: 0, totalLength: 1 };
+  if (n === 1) return { x: path[0].x, y: path[0].y, dirX: 1, dirY: 0, totalLength: 1 };
+
+  const segLens: number[] = [];
+  let totalLength = 0;
+  for (let i = 0; i < n; i++) {
+    const a = path[i];
+    const b = path[(i + 1) % n];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    segLens.push(len);
+    totalLength += len;
+  }
+
+  if (totalLength <= 0.001) {
+    return { x: path[0].x, y: path[0].y, dirX: 1, dirY: 0, totalLength: 1 };
+  }
+
+  let rem = ((distanceTravelled % totalLength) + totalLength) % totalLength;
+  for (let i = 0; i < n; i++) {
+    const len = segLens[i];
+    if (rem <= len || i === n - 1) {
+      const a = path[i];
+      const b = path[(i + 1) % n];
+      const t = len > 0.001 ? rem / len : 0;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const inv = len > 0.001 ? 1 / len : 1;
+      return {
+        x: a.x + dx * t,
+        y: a.y + dy * t,
+        dirX: dx * inv,
+        dirY: dy * inv,
+        totalLength,
+      };
+    }
+    rem -= len;
+  }
+
+  return { x: path[0].x, y: path[0].y, dirX: 1, dirY: 0, totalLength };
+}
+
+/**
+ * Renders a bottom-center anchored spritesheet frame with subtle secondary bounce,
+ * gentle torso sway, contact squash/stretch, and breathing ground shadow when moving.
+ * When stationary (`isMoving === false`), rests cleanly on the idle frame without bouncing.
+ */
+export function drawAnimatedWalkSprite(
+  ctx: CanvasRenderingContext2D,
+  sheet: HTMLImageElement,
+  x: number,
+  y: number,
+  drawSize: number,
+  facingLeft: boolean,
+  state: WalkAnimState,
+  cfg: WalkAnimConfig = DEFAULT_VILLAGER_WALK_ANIM,
+  options?: DrawWalkSpriteOptions
+): void {
+  const moving = options?.isMoving ?? state.isMoving ?? true;
+  const frameIdx =
+    options?.forcedFrameIdx !== undefined
+      ? ((options.forcedFrameIdx % cfg.frameCount) + cfg.frameCount) % cfg.frameCount
+      : moving
+      ? Math.floor(state.phase * cfg.frameCount) % cfg.frameCount
+      : cfg.idleFrameIndex % cfg.frameCount;
+
+  const secondary = !options?.disableSecondaryMotion && moving;
+  const twoSteps = state.phase * Math.PI * 2;
+  const bounce = secondary ? Math.abs(Math.sin(twoSteps)) * cfg.bouncePx : 0;
+  const sway = secondary ? Math.sin(twoSteps) * cfg.swayRad : 0;
+  const contact = secondary ? Math.cos(twoSteps * 2) : 0;
+  const scaleX = 1 + contact * cfg.squashAmp;
+  const scaleY = 1 - contact * cfg.squashAmp;
+
+  const baseShadow = options?.shadowScale ?? 1;
+  const shadowPulse = (1 - bounce * 0.04) * baseShadow;
+  ctx.fillStyle = 'rgba(26, 18, 12, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(x, y, 13 * shadowPulse, 5.5 * shadowPulse, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const offset = getEffectiveFrameTransform(options?.spriteKey, frameIdx);
+  const cellW = sheet.width / cfg.frameCount;
+  const cellH = sheet.height;
+  const ratio = cellW / Math.max(1, cellH);
+  const baseW = ratio >= 1 ? drawSize : drawSize * ratio;
+  const baseH = ratio >= 1 ? drawSize / ratio : drawSize;
+  const dw = baseW * offset.scale;
+  const dh = baseH * offset.scale;
+  const dxPx = offset.dx * (baseW / Math.max(1, cellW));
+  const dyPx = offset.dy * (baseH / Math.max(1, cellH));
+
+  const drawLeft = -dw / 2 + dxPx;
+  const drawTop = -dh + 3 + dyPx;
+  const outlined =
+    options?.teamOutline && options?.spriteKey
+      ? getOutlinedSpriteSheet(sheet, options.spriteKey, cfg.frameCount, options.teamOutline)
+      : null;
+
+  ctx.save();
+  if (options?.filter) ctx.filter = options.filter;
+  ctx.translate(x, y - bounce);
+  if (facingLeft) ctx.scale(-1, 1);
+  ctx.rotate(sway);
+  ctx.scale(scaleX, scaleY);
+  if (outlined) {
+    const padX = outlined.pad * (dw / Math.max(1, cellW));
+    const padY = outlined.pad * (dh / Math.max(1, cellH));
+    ctx.drawImage(
+      outlined.canvas,
+      frameIdx * outlined.cellW,
+      0,
+      cellW + outlined.pad * 2,
+      cellH + outlined.pad * 2,
+      drawLeft - padX,
+      drawTop - padY,
+      dw + padX * 2,
+      dh + padY * 2
+    );
+  } else {
+    ctx.drawImage(sheet, frameIdx * cellW, 0, cellW, cellH, drawLeft, drawTop, dw, dh);
+  }
+  ctx.restore();
+}
+
+export interface DrawAttackSpriteOptions {
+  filter?: string;
+  shadowScale?: number;
+  frameCount?: number;
+  teamRingColor?: string;
+  spriteKey?: string;
+  forcedFrameIdx?: number;
+  disableSecondaryMotion?: boolean;
+  teamOutline?: 'player' | 'enemy';
+}
+
+/**
+ * Renders a 1x4 attack spritesheet strip (typically 192x192 square cells matched to 128x128
+ * walk body height) using exaggerated StarCrafts-inspired 4-phase slapstick timing:
+ *   0.00..0.34 -> Frame 0 (Coil-back anticipation crouch + pull-back)
+ *   0.34..0.50 -> Frame 1 (Snap-lunge + smear stretch)
+ *   0.50..0.76 -> Frame 2 (Impact follow-through overshoot rebound)
+ *   0.76..1.00 -> Frame 3 (Spring recovery easing back to neutral stance)
+ */
+export function drawAnimatedAttackSprite(
+  ctx: CanvasRenderingContext2D,
+  sheet: HTMLImageElement,
+  x: number,
+  footY: number,
+  walkDrawSize: number,
+  facingLeft: boolean,
+  attackProgress: number,
+  options?: DrawAttackSpriteOptions
+): void {
+  const frameCount = options?.frameCount ?? Math.max(1, Math.round(sheet.width / Math.max(1, sheet.height)));
+  const cellW = sheet.width / frameCount;
+  const cellH = sheet.height;
+  const p = Math.max(0, Math.min(1, attackProgress));
+
+  let frameIdx = 0;
+  let lungeX = 0;
+  let scaleX = 1;
+  let scaleY = 1;
+  let tiltRad = 0;
+
+  if (p < 0.34) {
+    frameIdx = 0;
+    const t = p / 0.34;
+    lungeX = -8 * t;
+    scaleX = 1 + 0.14 * t;
+    scaleY = 1 - 0.16 * t;
+    tiltRad = -0.14 * t;
+  } else if (p < 0.5) {
+    frameIdx = Math.min(frameCount - 1, 1);
+    lungeX = 15;
+    scaleX = 1.18;
+    scaleY = 0.86;
+    tiltRad = 0.16;
+  } else if (p < 0.76) {
+    frameIdx = Math.min(frameCount - 1, 2);
+    const t = (p - 0.5) / 0.26;
+    lungeX = 9 - 5 * t;
+    scaleX = 0.9 + 0.13 * t;
+    scaleY = 1.12 - 0.14 * t;
+    tiltRad = 0.08 * (1 - t);
+  } else {
+    frameIdx = Math.min(frameCount - 1, 3);
+    const t = (p - 0.76) / 0.24;
+    lungeX = 4 * (1 - t);
+    scaleX = 1 + 0.03 * (1 - t);
+    scaleY = 1 - 0.02 * (1 - t);
+    tiltRad = 0;
+  }
+
+  if (options?.forcedFrameIdx !== undefined) {
+    frameIdx = ((options.forcedFrameIdx % frameCount) + frameCount) % frameCount;
+  }
+
+  if (options?.disableSecondaryMotion) {
+    lungeX = 0;
+    scaleX = 1;
+    scaleY = 1;
+    tiltRad = 0;
+  }
+
+  // Match walk body proportions: 192px attack cell renders at 1.5x of 128px walk drawSize
+  const offset = getEffectiveFrameTransform(options?.spriteKey, frameIdx);
+  const scaledSize = walkDrawSize * (cellH / 128);
+  const ratio = cellW / Math.max(1, cellH);
+  const baseW = ratio >= 1 ? scaledSize : scaledSize * ratio;
+  const baseH = ratio >= 1 ? scaledSize / ratio : scaledSize;
+  const dw = baseW * offset.scale;
+  const dh = baseH * offset.scale;
+  const dxPx = offset.dx * (baseW / Math.max(1, cellW));
+  const dyPx = offset.dy * (baseH / Math.max(1, cellH));
+
+  const baseShadow = options?.shadowScale ?? 1;
+  ctx.fillStyle = 'rgba(26, 18, 12, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(x + (facingLeft ? -lungeX * 0.4 : lungeX * 0.4), footY, 13 * baseShadow, 5.5 * baseShadow, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const footOffset = Math.round(baseH * (8 / Math.max(1, cellH))) + 2;
+  const drawLeft = -dw / 2 + dxPx;
+  const drawTop = -dh + footOffset + dyPx;
+  const outlined =
+    options?.teamOutline && options?.spriteKey
+      ? getOutlinedSpriteSheet(sheet, options.spriteKey, frameCount, options.teamOutline)
+      : null;
+
+  ctx.save();
+  if (options?.filter) ctx.filter = options.filter;
+  ctx.translate(x + (facingLeft ? -lungeX : lungeX), footY);
+  if (facingLeft) ctx.scale(-1, 1);
+  ctx.rotate(tiltRad);
+  ctx.scale(scaleX, scaleY);
+  if (outlined) {
+    const padX = outlined.pad * (dw / Math.max(1, cellW));
+    const padY = outlined.pad * (dh / Math.max(1, cellH));
+    ctx.drawImage(
+      outlined.canvas,
+      frameIdx * outlined.cellW,
+      0,
+      cellW + outlined.pad * 2,
+      cellH + outlined.pad * 2,
+      drawLeft - padX,
+      drawTop - padY,
+      dw + padX * 2,
+      dh + padY * 2
+    );
+  } else {
+    ctx.drawImage(sheet, frameIdx * cellW, 0, cellW, cellH, drawLeft, drawTop, dw, dh);
+  }
+  ctx.restore();
+}
+
+/**
+ * Renders Frame 0 of a unit's walk spritesheet tumbling through the air for cartoon KO pops.
+ */
+export function drawKOUnitSprite(
+  ctx: CanvasRenderingContext2D,
+  sheet: HTMLImageElement,
+  x: number,
+  y: number,
+  drawSize: number,
+  facingLeft: boolean,
+  rotation: number,
+  alpha: number,
+  scale: number
+): void {
+  const cellH = Math.max(1, sheet.height);
+  const detectedFrames = sheet.width >= cellH * 2 ? Math.max(1, Math.round(sheet.width / cellH)) : 1;
+  const cellW = sheet.width / detectedFrames;
+  const ratio = cellW / cellH;
+  const dw = ratio >= 1 ? drawSize : drawSize * ratio;
+  const dh = ratio >= 1 ? drawSize / ratio : drawSize;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.translate(x, y);
+  ctx.rotate(rotation);
+  ctx.scale((facingLeft ? -1 : 1) * scale, scale);
+  ctx.drawImage(sheet, 0, 0, cellW, cellH, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
+}

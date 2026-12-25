@@ -1,0 +1,6214 @@
+import {
+  advanceWalkState,
+  BOSS_WALK_ANIM,
+  drawAnimatedAttackSprite,
+  drawAnimatedWalkSprite,
+  drawKOUnitSprite,
+  ENEMY_WALK_ANIM,
+  SOLDIER_WALK_ANIM,
+  WalkAnimState,
+} from './animator';
+import { soundEngine } from './audio';
+import {
+  ActiveSynergy,
+  BATTLE_KEEP_PLATFORM_ANCHORS,
+  CARD_DEFS,
+  COMMANDER_DEFS,
+  computeDeckSynergies,
+  ENEMY_DEFS,
+  EnemyType,
+  EXPEDITIONS,
+  ExpeditionDef,
+  generateLaneWave,
+  GeneratedLaneWave,
+  getBattleKeepSpriteKey,
+  getCardStatsAtLevel,
+  getCastleBuildingSpriteKey,
+  getEnemyGateSpriteKey,
+  getPerkDescAtLevel,
+  getWaveTier,
+  LaneSpawnCluster,
+  MAX_PERK_LEVEL,
+  mixHash,
+  PERK_DEFS,
+  PerkDef,
+  PerkRarity,
+  PropDef,
+  RARITY_LEVEL_GAIN,
+  ROYAL_KITS,
+} from './data';
+import { drawMonarchWithWeapon } from './monarchRenderer';
+import type { GameIconId } from '../ui/GameIcon';
+import {
+  CardId,
+  CommanderId,
+  ExpeditionId,
+  FactionId,
+  getStarsForWave,
+  Resources,
+  SaveDataV1,
+  SavedRunCheckpoint,
+  STARTER_CARDS,
+} from './saveSchema';
+import { spriteRegistry } from './sprites';
+
+export type ExpeditionPhase = 'wave' | 'wave_clear' | 'perk_draft' | 'victory' | 'defeat';
+export type Team = 'player' | 'enemy';
+
+export interface PerkChoiceWithImpact {
+  perk: PerkDef;
+  rolledRarity: PerkRarity;
+  levelGain: number;
+  currentLevel: number;
+  nextLevel: number;
+  levelDesc: string;
+  impactLabel: string;
+  synergyLevel: 'high' | 'active' | 'future';
+}
+
+export interface OwnedPerkEntry {
+  id: string;
+  level: number;
+  maxLevel: number;
+}
+
+export interface BossChestBanner {
+  waveNumber: number;
+  resources: Resources;
+}
+
+export interface HandCardSnapshot {
+  cardId: CardId;
+  level: number;
+  manaCost: number;
+  affordable: boolean;
+}
+
+export interface ExpeditionHudSnapshot {
+  expeditionId: ExpeditionId;
+  expeditionName: string;
+  phase: ExpeditionPhase;
+  waveNumber: number;
+  waveTitle: string;
+  isMiniboss: boolean;
+  isBoss: boolean;
+  isHeadstartDraft: boolean;
+  showDeployHint: boolean;
+  waveBanner: {
+    title: string;
+    subtitle: string;
+    kind: 'boss' | 'miniboss';
+    remainingSec: number;
+  } | null;
+  bestWaveSoFar: number;
+  starsEarned: number;
+  mana: number;
+  maxMana: number;
+  manaRegenRate: number;
+  frenzyActive: boolean;
+  frenzyReason: string;
+  keepHp: number;
+  keepMaxHp: number;
+  gateHp: number;
+  gateMaxHp: number;
+  skill1Name: string;
+  skill1ShortLabel: string;
+  skill1Desc: string;
+  skill1Cd: number;
+  skill1MaxCd: number;
+  showSkillHint: boolean;
+  commanderId: CommanderId;
+  commanderIcon: GameIconId;
+  commanderName: string;
+  activeSynergies: ActiveSynergy[];
+  hand: HandCardSnapshot[];
+  nextCard: HandCardSnapshot | null;
+  selectedHandIndex: number | null;
+  draggingHandIndex: number | null;
+  slowMoActive: boolean;
+  battleSpeed: 1 | 2;
+  harvested: Resources;
+  lastWaveHarvest: { resources: Resources; gateBreaker: boolean } | null;
+  bossChest: BossChestBanner | null;
+  perkChoices: PerkChoiceWithImpact[];
+  ownedPerks: OwnedPerkEntry[];
+  runScore: number;
+  enemiesKilled: number;
+  isPaused: boolean;
+  enemiesRemaining: number;
+  enemiesToSpawn: number;
+  waveTotalEnemies: number;
+  waveProgress: number; // 0..1
+  overtimeCountdown: number | null; // 3, 2, 1 when approaching 32s overtime frenzy
+  waveClearedBanner: { waveNumber: number; gateBreaker: boolean } | null;
+  ambushUnlocked: boolean;
+  gateImmune?: boolean;
+}
+
+export interface ExpeditionResult {
+  expeditionId: ExpeditionId;
+  victory: boolean;
+  cashedOut: boolean;
+  wavesCleared: number;
+  bestWaveReached: number;
+  starsEarned: number;
+  checkpointsUnlocked: number[];
+  enemiesKilled: number;
+  gatesBroken: number;
+  spellsCast: number;
+  critsTriggered: number;
+  runScore: number;
+  harvested: Resources;
+}
+
+export interface ExpeditionCallbacks {
+  onHudUpdate: (snap: ExpeditionHudSnapshot) => void;
+  onWaveCheckpoint: (
+    checkpoint: SavedRunCheckpoint,
+    clearedWave: number,
+    isBossWave: boolean
+  ) => void;
+  onRunComplete: (result: ExpeditionResult) => void;
+}
+
+interface BattleUnit {
+  id: number;
+  team: Team;
+  unitKind: EnemyType | 'guard';
+  cardId?: CardId;
+  lane: 0 | 1;
+  x: number;
+  y: number;
+  kbVx: number;
+  kbVy: number;
+  hp: number;
+  maxHp: number;
+  shieldHp: number;
+  maxShieldHp: number;
+  outOfCombatTimer: number;
+  rampageStacks: number;
+  rampageTimer: number;
+  hasteTimer: number;
+  markStacks: number;
+  arcaneCharges: number;
+  phalanxLinked: boolean;
+  attackCounter: number;
+  chargeReady: boolean;
+  burnTimer: number;
+  burnDps: number;
+  shatterTimer: number;
+  faction: FactionId;
+  firstHitShield: boolean;
+  armorPct: number;
+  damage: number;
+  speed: number;
+  attackRange: number;
+  sightRange: number;
+  attackCooldown: number;
+  mass: number;
+  radius: number;
+  drawSize: number;
+  splashRadius: number;
+  knockbackForce: number;
+  gateDmgMult: number;
+  stunOnHit: number;
+  isRanged: boolean;
+  isSapper: boolean;
+  isBoss: boolean;
+  isHealer: boolean;
+  isCharger: boolean;
+  ignoresRiver: boolean;
+  isPiercing: boolean;
+  targetGateOnly: boolean;
+  walkSpriteKey: string;
+  attackSpriteKey: string;
+  fallbackWalkKey: string;
+  fallbackAttackKey: string;
+  placeholderTint?: string;
+  state: 'walk' | 'attack';
+  attackCd: number;
+  attackElapsed: number;
+  attackDuration: number;
+  attackHitDealt: boolean;
+  targetUnitId: number | null;
+  targetBuilding: boolean;
+  slowTimer: number;
+  slowFactor: number;
+  stunTimer: number;
+  hitFlash: number;
+  spawnAnimTimer: number;
+  anim: WalkAnimState;
+  facingLeft: boolean;
+  gateAttackAngle?: number;
+}
+
+interface KOUnit {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rotation: number;
+  vRot: number;
+  life: number;
+  maxLife: number;
+  spriteKey: string;
+  fallbackKey: string;
+  placeholderTint?: string;
+  drawSize: number;
+  facingLeft: boolean;
+}
+
+type ProjectileStyle =
+  | 'arrow'
+  | 'sunbolt'
+  | 'heal_orb'
+  | 'ember_bolt'
+  | 'arcane_bolt'
+  | 'enemy_bolt'
+  | 'piercing_bolt';
+
+interface Projectile {
+  team: Team;
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  targetUnitId?: number;
+  targetBuilding?: 'gate' | 'keep';
+  attackerId?: number;
+  isPiercing?: boolean;
+  isHeal?: boolean;
+  kind: 'arrow' | 'arcane' | 'enemy_bolt' | 'turret_bolt';
+  style?: ProjectileStyle;
+  progress: number;
+  duration: number;
+  damage: number;
+  slowFactor: number;
+  slowDuration: number;
+  splashRadius: number;
+  knockbackY?: number;
+}
+
+interface DropVfx {
+  kind: 'meteor' | 'keg';
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  elapsed: number;
+  duration: number;
+  spin: number;
+  scale: number;
+}
+
+interface FrostShardVfx {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vRot: number;
+  size: number;
+  life: number;
+  maxLife: number;
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  size: number;
+  text?: string;
+}
+
+interface RingEffect {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  lineWidth: number;
+  isFrostSnowflake?: boolean;
+}
+
+interface StarburstEffect {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  rays: number;
+  rotation: number;
+}
+
+interface PendingSpawn {
+  spawnAt: number;
+  lane: 0 | 1;
+  enemyType: EnemyType;
+  warned: boolean;
+}
+
+interface LaneWarning {
+  lane: 0 | 1;
+  label: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface BannerZone {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  pulseTimer: number;
+  kind?: 'banner' | 'ember';
+  dps?: number;
+}
+
+interface DeployedBuilding {
+  id: number;
+  cardId: CardId;
+  faction: FactionId;
+  kind: 'shrine' | 'spawner' | 'sniper' | 'splash' | 'manawell';
+  lane: 0 | 1;
+  x: number;
+  y: number;
+  radius: number;
+  drawSize: number;
+  hp: number;
+  maxHp: number;
+  duration: number;
+  elapsed: number;
+  pulseTimer: number;
+  pulseInterval: number;
+  pulseCount: number;
+  damage: number;
+  range: number;
+  splashRadius: number;
+  knockbackForce: number;
+  level: number;
+  hitFlash: number;
+  spriteKey: string;
+  fallbackSpriteKey: string;
+}
+
+type CacheKind = 'mana_crystal' | 'supply_crate' | 'war_drum';
+
+interface LaneCache {
+  id: number;
+  kind: CacheKind;
+  lane: 0 | 1;
+  x: number;
+  y: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+}
+
+const LANE_X: [number, number] = [240, 600];
+const RIVER_TOP = 596;
+const RIVER_BOTTOM = 680;
+const RIVER_CENTER_Y = 638;
+const PLAY_MIN_X = 94;
+const PLAY_MAX_X = 746;
+const ENEMY_GATE_Y = 175;
+const ENEMY_GATE_PORTAL_Y = 205;
+const KEEP_X = 420;
+const KEEP_Y = 1148;
+const COMMANDER_Y = 1085;
+const DEPLOY_MIN_Y_NORMAL = 690;
+const DEPLOY_MIN_Y_ANY = 205;
+export const DEPLOY_MAX_Y = 1246;
+export const KEEP_FOOTPRINT = { minX: 336, maxX: 504, minY: 1056, maxY: 1192 } as const;
+
+export function getBattleKeepDrawBox(): {
+  drawX: number;
+  drawY: number;
+  drawW: number;
+  drawH: number;
+} {
+  const drawW = 204;
+  const drawH = 204;
+  return {
+    drawX: KEEP_X - drawW / 2,
+    drawY: KEEP_Y + 68 - drawH,
+    drawW,
+    drawH,
+  };
+}
+
+export function getCommanderAnchorPos(keepLevel: number): { x: number; footY: number } {
+  const clamped = Math.max(1, Math.min(5, Math.floor(keepLevel))) as 1 | 2 | 3 | 4 | 5;
+  const { drawX, drawY, drawW, drawH } = getBattleKeepDrawBox();
+  const anchor = BATTLE_KEEP_PLATFORM_ANCHORS[clamped];
+  return {
+    x: drawX + drawW * anchor.normX,
+    footY: drawY + drawH * anchor.normFootY,
+  };
+}
+
+export function isInsideKeepFootprint(x: number, y: number, pad = 0): boolean {
+  return (
+    x >= KEEP_FOOTPRINT.minX - pad &&
+    x <= KEEP_FOOTPRINT.maxX + pad &&
+    y >= KEEP_FOOTPRINT.minY - pad &&
+    y <= KEEP_FOOTPRINT.maxY + pad
+  );
+}
+
+export function computeUnitSpawnPositions(
+  cx: number,
+  cy: number,
+  spawnCount: number,
+  minY: number,
+  maxY: number,
+  keepPad = 0
+): Array<{ x: number; y: number }> {
+  const count = Math.max(1, Math.floor(spawnCount));
+  const spread = count === 1 ? 0 : count >= 4 ? 28 : 26;
+  const centerInsideKeep = isInsideKeepFootprint(cx, cy, keepPad);
+  const positions: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < count; i++) {
+    const ang = count === 1 ? 0 : (i / count) * Math.PI * 2 + Math.PI * 0.25;
+    let sx = Math.max(PLAY_MIN_X + 12, Math.min(PLAY_MAX_X - 12, cx + Math.cos(ang) * spread));
+    let sy = Math.max(minY, Math.min(maxY, cy + Math.sin(ang) * spread * 0.65));
+    if (!centerInsideKeep && isInsideKeepFootprint(sx, sy, keepPad)) {
+      const leftD = Math.abs(sx - (KEEP_FOOTPRINT.minX - keepPad));
+      const rightD = Math.abs(KEEP_FOOTPRINT.maxX + keepPad - sx);
+      const topD = Math.abs(sy - (KEEP_FOOTPRINT.minY - keepPad));
+      const botD = Math.abs(KEEP_FOOTPRINT.maxY + keepPad - sy);
+      const minD = Math.min(leftD, rightD, topD, botD);
+      if (minD === leftD) sx = KEEP_FOOTPRINT.minX - keepPad - 4;
+      else if (minD === rightD) sx = KEEP_FOOTPRINT.maxX + keepPad + 4;
+      else if (minD === topD) sy = KEEP_FOOTPRINT.minY - keepPad - 4;
+      else sy = KEEP_FOOTPRINT.maxY + keepPad + 4;
+      sx = Math.max(PLAY_MIN_X + 12, Math.min(PLAY_MAX_X - 12, sx));
+      sy = Math.max(minY, Math.min(maxY, sy));
+    }
+    positions.push({ x: sx, y: sy });
+  }
+  return positions;
+}
+
+const BIOME_BACKDROP: Record<ExpeditionId, string> = {
+  elven_greatwood: '#182417',
+  spartan_sun_gorge: '#201f1d',
+  orc_war_marsh: '#142622',
+  wizard_ember_spire: '#131726',
+};
+
+const GATE_FRAMING_BY_WORLD: Record<ExpeditionId, { flankKey: string; baseKey: string }> = {
+  elven_greatwood: { flankKey: 'prop_frame_pine', baseKey: 'prop_frame_shrub_rock' },
+  spartan_sun_gorge: { flankKey: 'prop_frame_quarry_cliff', baseKey: 'prop_frame_quarry_rubble' },
+  orc_war_marsh: { flankKey: 'prop_frame_ivy_ruin', baseKey: 'prop_frame_marsh_fern' },
+  wizard_ember_spire: { flankKey: 'prop_frame_crystal_outcrop', baseKey: 'prop_frame_crystal_rubble' },
+};
+
+const UNIT_VISUAL_MAP: Record<
+  EnemyType | 'guard',
+  { walk: string; attack: string; drawSize: number; mass: number }
+> = {
+  guard: { walk: 'unit_guard_walk', attack: 'unit_guard_attack', drawSize: 56, mass: 2.2 },
+  goblin: { walk: 'enemy_goblin_walk', attack: 'enemy_goblin_attack', drawSize: 48, mass: 0.7 },
+  archer: { walk: 'enemy_archer_walk', attack: 'enemy_archer_attack', drawSize: 54, mass: 1.0 },
+  orc: { walk: 'enemy_orc_walk', attack: 'enemy_orc_attack', drawSize: 66, mass: 3.8 },
+  sapper: { walk: 'enemy_sapper_walk', attack: 'enemy_sapper_attack', drawSize: 52, mass: 1.0 },
+  boss: { walk: 'enemy_boss_walk', attack: 'enemy_boss_attack', drawSize: 88, mass: 6.5 },
+};
+
+export class ExpeditionEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private def: ExpeditionDef;
+  private expeditionId: ExpeditionId;
+  private save: SaveDataV1;
+  private callbacks: ExpeditionCallbacks;
+
+  private readonly worldW = 840;
+  private readonly worldH = 1340;
+  private viewScale = 1;
+  private viewOffsetX = 0;
+  private viewOffsetY = 0;
+  private viewportW = 840;
+  private viewportH = 1340;
+
+  private phase: ExpeditionPhase = 'wave';
+  private waveNumber = 1;
+  private startWave = 1;
+  private wavesClearedThisRun = 0;
+  private currentWave!: GeneratedLaneWave;
+  private waveElapsed = 0;
+  private waveTotalEnemies = 0;
+  private waveClearTransitionTimer = 0;
+  private waveClearGateBreaker = false;
+  private lastOvertimeTick = 0;
+  private pendingSpawns: PendingSpawn[] = [];
+  private laneWarnings: LaneWarning[] = [];
+  private isHeadstartDraft = false;
+  private hasPlayedCardThisRun = false;
+  private hasUsedSkillThisRun = false;
+  private waveBanner: ExpeditionHudSnapshot['waveBanner'] = null;
+
+  private gateHp = 350;
+  private gateMaxHp = 350;
+  private gateHitFlash = 0;
+  private wasGateImmune = false;
+  private gateImmuneAlertAt = -10;
+
+  private keepHp = 1000;
+  private keepMaxHp = 1000;
+  private keepHitFlash = 0;
+
+  private mana = 5;
+  private readonly maxMana = 10;
+  private cardsPlayedForFrenzy = 0;
+  private frenzySurgeTimer = 0;
+  private cardsPlayedForDiscount = 0;
+  private hornHasteTimer = 0;
+  private bannerZones: BannerZone[] = [];
+  private buildings: DeployedBuilding[] = [];
+  private caches: LaneCache[] = [];
+  private activeCommander: CommanderId = 'monarch';
+  private gatesBrokenThisRun = 0;
+  private spellsCastThisRun = 0;
+  private spellsCastForWeaver = 0;
+  private critsTriggeredThisRun = 0;
+  private oakheartSpawnTimer = 12.0;
+  private shieldWallTimer = 0;
+  private timeWarpTimer = 0;
+  private vexDiscountCd = 0;
+  private vexDiscountReady = false;
+  private chainDiscountReady = false;
+
+  private deckQueue: CardId[] = [];
+  private hand: CardId[] = [];
+  private selectedHandIndex: number | null = null;
+  private draggingHandIndex: number | null = null;
+  private hoverWorldX = 420;
+  private hoverWorldY = 860;
+  private pointerInsideCanvas = false;
+
+  private battleSpeed: 1 | 2 = 1;
+  private timeScale = 1;
+  private hitstopTimer = 0;
+  private shakeTimer = 0;
+  private shakeIntensity = 0;
+
+  private monarchAtkCd = 0;
+  private monarchAttackAnim = 0;
+  private monarchFacingLeft = false;
+  private skill1Cd = 0;
+  private skill1MaxCd = 7;
+  private turretCds: [number, number] = [0.6, 0.9];
+
+  private units: BattleUnit[] = [];
+  private koUnits: KOUnit[] = [];
+  private projectiles: Projectile[] = [];
+  private particles: Particle[] = [];
+  private rings: RingEffect[] = [];
+  private starbursts: StarburstEffect[] = [];
+  private dropVfx: DropVfx[] = [];
+  private frostShards: FrostShardVfx[] = [];
+
+  private ownedPerks = new Map<string, number>();
+  private perkChoices: Array<{ perk: PerkDef; rolledRarity: PerkRarity; levelGain: number }> = [];
+  private bossChest: BossChestBanner | null = null;
+  private lastWaveHarvest: { resources: Resources; gateBreaker: boolean } | null = null;
+  private harvested: Resources = { coins: 0, wood: 0, stone: 0, gems: 0 };
+  private runScore = 0;
+  private enemiesKilled = 0;
+  private checkpointsUnlocked = new Set<number>();
+  private bestWaveSoFar = 0;
+
+  private nextEntityId = 1;
+  private rafId = 0;
+  private lastTime = 0;
+  private elapsed = 0;
+  private hudSyncTimer = 0;
+  private userPaused = false;
+  private systemPaused = false;
+  private destroyed = false;
+  private resultEmitted = false;
+  private clouds: Array<{ x: number; y: number; scale: number; speed: number; alpha: number }> = [];
+
+  private readonly onResizeBound = () => this.resizeCanvas();
+  private readonly onPointerDownBound = (e: PointerEvent) => this.handleCanvasPointerDown(e);
+  private readonly onPointerMoveBound = (e: PointerEvent) => this.handleCanvasPointerMove(e);
+  private readonly onPointerLeaveBound = () => {
+    this.pointerInsideCanvas = false;
+  };
+  private readonly onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    expeditionId: ExpeditionId,
+    startWave: number,
+    save: SaveDataV1,
+    callbacks: ExpeditionCallbacks,
+    resumeCheckpoint?: SavedRunCheckpoint | null
+  ) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Could not initialize Expedition 2D context');
+    this.ctx = ctx;
+    this.expeditionId = expeditionId;
+    this.def = EXPEDITIONS[expeditionId];
+    this.save = save;
+    this.callbacks = callbacks;
+    this.bestWaveSoFar = save.expeditionBestWave[expeditionId] ?? 0;
+
+    // Base Keep HP & Monarch Skill cooldown
+    const keepLv = save.castleLevels.keep;
+    const keepMult = 1 + (keepLv === 5 ? 0.75 : keepLv === 4 ? 0.5 : (keepLv - 1) * 0.15);
+    const wardBonus = save.equippedBlessings.includes('masonry_ward') ? 1.2 : 1;
+    this.keepMaxHp = Math.round(1150 * keepMult * wardBonus);
+    this.keepHp = this.keepMaxHp;
+
+    const rawCmd = save.equippedCommander;
+    this.activeCommander =
+      rawCmd && COMMANDER_DEFS[rawCmd]?.implemented ? rawCmd : 'monarch';
+    const cmdDef = COMMANDER_DEFS[this.activeCommander];
+    const kit = ROYAL_KITS[save.equippedKit];
+    const spireLv = save.castleLevels.spire;
+    const cdMult = spireLv >= 5 ? 0.7 : spireLv === 4 ? 0.78 : spireLv === 3 ? 0.85 : spireLv === 2 ? 0.92 : 1;
+    const blessingCdMult = save.equippedBlessings.includes('windstride_crest') ? 0.85 : 1;
+    const baseCd = this.activeCommander === 'monarch' ? kit.skillCooldown : cmdDef.activeCooldown;
+    this.skill1MaxCd = Math.max(3.0, baseCd * cdMult * blessingCdMult);
+
+    this.initClouds();
+    this.initDeck();
+
+    if (resumeCheckpoint && resumeCheckpoint.expeditionId === expeditionId) {
+      this.startWave = resumeCheckpoint.startWave;
+      this.waveNumber = Math.max(1, Math.min(100, resumeCheckpoint.waveNumber));
+      this.keepMaxHp = Math.max(this.keepMaxHp, resumeCheckpoint.keepMaxHp);
+      this.keepHp = Math.min(this.keepMaxHp, Math.max(1, resumeCheckpoint.keepHp));
+      this.harvested = { ...resumeCheckpoint.harvested };
+      this.runScore = resumeCheckpoint.runScore;
+      this.enemiesKilled = resumeCheckpoint.enemiesKilled;
+      for (const [k, v] of Object.entries(resumeCheckpoint.ownedPerks)) {
+        if (v > 0) this.ownedPerks.set(k, v);
+      }
+      this.beginWave(this.waveNumber);
+    } else {
+      this.startWave = Math.max(1, Math.min(90, Math.floor(startWave)));
+      this.waveNumber = this.startWave;
+      if (this.startWave >= 10) {
+        this.grantCheckpointBaselinePerks(this.startWave);
+        this.isHeadstartDraft = true;
+        this.bossChest = null;
+        this.lastWaveHarvest = null;
+        this.rollPerkChoices(false, true);
+        this.phase = 'perk_draft';
+        this.currentWave = generateLaneWave(this.expeditionId, this.waveNumber);
+        this.gateMaxHp = this.currentWave.gateHp;
+        this.gateHp = this.gateMaxHp;
+      } else {
+        this.beginWave(this.waveNumber);
+      }
+    }
+
+    this.resizeCanvas();
+    window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('keydown', this.onKeyDownBound);
+    this.canvas.addEventListener('pointerdown', this.onPointerDownBound);
+    this.canvas.addEventListener('pointermove', this.onPointerMoveBound);
+    this.canvas.addEventListener('pointerleave', this.onPointerLeaveBound);
+
+    soundEngine.setMusicMode(COMMANDER_DEFS[this.activeCommander].factionId);
+    this.lastTime = performance.now();
+    this.pushHudSnapshot();
+    this.loop(this.lastTime);
+  }
+
+  private initClouds(): void {
+    this.clouds = [
+      { x: 90, y: 120, scale: 1.0, speed: 9, alpha: 0.14 },
+      { x: 520, y: 310, scale: 1.3, speed: 7, alpha: 0.12 },
+      { x: 260, y: 740, scale: 1.15, speed: 8, alpha: 0.1 },
+      { x: 640, y: 980, scale: 1.25, speed: 6, alpha: 0.11 },
+    ];
+  }
+
+  private initDeck(): void {
+    const rawDeck =
+      this.save.equippedDeck.length >= 4
+        ? this.save.equippedDeck.filter((id) => Boolean(CARD_DEFS[id]))
+        : [...STARTER_CARDS];
+    // Deterministic-ish shuffle for fresh start variety
+    const pool = [...rawDeck];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+    }
+    this.hand = pool.slice(0, 4);
+    this.deckQueue = pool.slice(4);
+    if (this.deckQueue.length === 0 && this.hand.length > 0) {
+      this.deckQueue = [...this.hand];
+    }
+  }
+
+  private grantCheckpointBaselinePerks(wave: number): void {
+    const tier = Math.floor(wave / 10);
+    if (tier <= 0) return;
+    this.ownedPerks.set('vanguard_steel', Math.min(MAX_PERK_LEVEL, tier * 2));
+    this.ownedPerks.set('iron_bastion', Math.min(MAX_PERK_LEVEL, tier * 2));
+    this.ownedPerks.set('mana_spring', Math.min(MAX_PERK_LEVEL, tier));
+    this.ownedPerks.set('keep_masonry', Math.min(MAX_PERK_LEVEL, tier));
+    this.keepMaxHp = Math.round(this.keepMaxHp * (1 + 0.16 * tier));
+    this.keepHp = this.keepMaxHp;
+  }
+
+  private getPerkLevel(id: string): number {
+    return this.ownedPerks.get(id) ?? 0;
+  }
+
+  private getStartingMana(): number {
+    const keepLv = this.save.castleLevels.keep;
+    const bonus = (keepLv - 1) * 0.5;
+    const purseBonus = this.save.equippedBlessings.includes('royal_purse') ? 1.5 : 0;
+    return Math.min(this.maxMana, 5 + bonus + purseBonus);
+  }
+
+  private getManaRegenRate(): number {
+    const springLv = this.getPerkLevel('mana_spring');
+    const springMult = 1 + 0.1 * springLv;
+    const commanderBonus = this.activeCommander === 'monarch' ? 1.1 : 1.0;
+    const bossOrLateFrenzy = this.currentWave?.isBoss || this.waveElapsed >= 32;
+    let frenzyMult = bossOrLateFrenzy ? 1.5 : this.currentWave?.isMiniboss ? 1.22 : 1;
+    if (this.timeWarpTimer > 0) frenzyMult = Math.max(frenzyMult, 2.0);
+    if (this.frenzySurgeTimer > 0) {
+      const surgeLv = this.getPerkLevel('frenzy_surge');
+      const surgeBonus = surgeLv === 1 ? 0.35 : surgeLv === 2 ? 0.55 : 0.75;
+      frenzyMult = Math.max(frenzyMult, 1 + surgeBonus);
+    }
+    return 0.62 * springMult * commanderBonus * frenzyMult;
+  }
+
+  private getActiveSynergies(): ActiveSynergy[] {
+    const deck =
+      this.save.equippedDeck.length >= 4
+        ? this.save.equippedDeck.filter((id) => Boolean(CARD_DEFS[id]))
+        : [...STARTER_CARDS];
+    return computeDeckSynergies(deck, {
+      crownward: this.getPerkLevel('crownward_emblem'),
+      orcs: this.getPerkLevel('orc_emblem'),
+      sylvan: this.getPerkLevel('elf_emblem'),
+      solar: this.getPerkLevel('spartan_emblem'),
+      pyre: this.getPerkLevel('wizard_emblem'),
+    });
+  }
+
+  private getSynergyTier(factionId: FactionId): 0 | 2 | 4 | 6 {
+    return this.getActiveSynergies().find((s) => s.factionId === factionId)?.tier ?? 0;
+  }
+
+  private getEffectiveManaCost(cardId: CardId, handIdx?: number): number {
+    let cost = CARD_DEFS[cardId].manaCost;
+    if (this.activeCommander === 'tinkerspark' && this.cardsPlayedForDiscount >= 3) {
+      cost = Math.max(1, cost - 1);
+    }
+    if (this.chainDiscountReady) {
+      cost = Math.max(1, cost - 1);
+    }
+    if (
+      this.vexDiscountReady &&
+      handIdx !== undefined &&
+      handIdx === this.hand.length - 1
+    ) {
+      cost = Math.max(1, cost - 1);
+    }
+    return cost;
+  }
+
+  private getFrenzyReason(): string {
+    if (this.frenzySurgeTimer > 0) return 'Royal Frenzy';
+    if (this.currentWave?.isBoss) return 'Boss Frenzy';
+    if (this.waveElapsed >= 32) return 'Overtime';
+    if (this.currentWave?.isMiniboss) return 'Miniboss Surge';
+    return '';
+  }
+
+  private getTreasuryMultiplier(): number {
+    const tLv = this.save.castleLevels.treasury;
+    const castleMult =
+      tLv >= 5 ? 1.7 : tLv === 4 ? 1.48 : tLv === 3 ? 1.3 : tLv === 2 ? 1.15 : 1;
+    const tithePerk = 1 + 0.12 * this.getPerkLevel('bountiful_tithe');
+    const crownTithe = this.save.equippedBlessings.includes('crown_tithe') ? 1.2 : 1;
+    return castleMult * tithePerk * crownTithe;
+  }
+
+  private getWarCollegeMult(): number {
+    const wcLv = this.save.castleLevels.warCollege;
+    return 1 + (wcLv - 1) * 0.1;
+  }
+
+  private isEnemyGateImmune(): boolean {
+    if (!this.currentWave?.isBoss) return false;
+    const bossQueued = this.pendingSpawns.some((ps) => ps.enemyType === 'boss');
+    const bossAlive = this.units.some((u) => u.team === 'enemy' && u.isBoss && u.hp > 0);
+    return bossQueued || bossAlive;
+  }
+
+  private beginWave(waveNum: number): void {
+    this.waveNumber = Math.max(1, Math.min(100, waveNum));
+    this.currentWave = generateLaneWave(this.expeditionId, this.waveNumber);
+    this.waveElapsed = 0;
+    this.gateMaxHp = this.currentWave.gateHp;
+    this.gateHp = this.gateMaxHp;
+    this.gateHitFlash = 0;
+    this.gateImmuneAlertAt = -10;
+    this.units = [];
+    this.projectiles = [];
+    this.koUnits = [];
+    this.bannerZones = [];
+    this.frenzySurgeTimer = 0;
+    this.hornHasteTimer = 0;
+    this.shieldWallTimer = 0;
+    this.timeWarpTimer = 0;
+    this.vexDiscountCd = 0;
+    this.vexDiscountReady = false;
+    this.chainDiscountReady = false;
+    this.oakheartSpawnTimer = 12.0;
+    this.cardsPlayedForFrenzy = 0;
+    this.cardsPlayedForDiscount = 0;
+    this.spellsCastForWeaver = 0;
+    this.dropVfx = [];
+    this.frostShards = [];
+    this.laneWarnings = [];
+    this.pendingSpawns = [];
+    this.caches = [];
+
+    // Spawn 1 neutral in-lane destructible cache every 3rd non-boss wave (starting Wave 2)
+    if (!this.currentWave.isBoss && !this.currentWave.isMiniboss && waveNum % 3 === 2) {
+      const cacheLane: 0 | 1 = Math.floor(waveNum / 3) % 2 === 0 ? 0 : 1;
+      const kinds: CacheKind[] = ['mana_crystal', 'supply_crate', 'war_drum'];
+      const kind = kinds[Math.floor(waveNum / 3) % kinds.length];
+      const maxHp = Math.round(135 + waveNum * 18);
+      this.caches.push({
+        id: this.nextEntityId++,
+        kind,
+        lane: cacheLane,
+        x: this.getLaneX(cacheLane, 488),
+        y: 488,
+        radius: 26,
+        hp: maxHp,
+        maxHp,
+        hitFlash: 0,
+      });
+    }
+
+    for (const c of this.currentWave.clusters) {
+      this.scheduleCluster(c);
+    }
+    this.pendingSpawns.sort((a, b) => a.spawnAt - b.spawnAt);
+    this.waveTotalEnemies = this.pendingSpawns.length;
+    this.wasGateImmune = this.isEnemyGateImmune();
+    this.lastOvertimeTick = 0;
+    this.waveClearTransitionTimer = 0;
+
+    this.mana = Math.max(this.mana, this.getStartingMana());
+    this.selectedHandIndex = null;
+    this.draggingHandIndex = null;
+    this.phase = 'wave';
+    this.waveBanner = null;
+    if (this.currentWave.isBoss || this.currentWave.isMiniboss) {
+      const isBoss = this.currentWave.isBoss;
+      this.waveBanner = {
+        title: isBoss ? `BOSS WAVE ${this.waveNumber}` : `MINIBOSS WAVE ${this.waveNumber}`,
+        subtitle: this.currentWave.title,
+        kind: isBoss ? 'boss' : 'miniboss',
+        remainingSec: 2.6,
+      };
+      this.triggerShake(isBoss ? 0.35 : 0.2, isBoss ? 6 : 4);
+      this.spawnRing(420, ENEMY_GATE_Y, isBoss ? 220 : 165, isBoss ? '#ff5a52' : '#ffb74d', 6);
+      const warnLabel = isBoss ? '⚠ BOSS' : '⚠ MINIBOSS';
+      const warnColor = isBoss ? '#ff5a52' : '#ffb74d';
+      this.laneWarnings.push(
+        { lane: 0, label: warnLabel, color: warnColor, life: 2.2, maxLife: 2.2 },
+        { lane: 1, label: warnLabel, color: warnColor, life: 2.2, maxLife: 2.2 }
+      );
+      soundEngine.playBossWaveStart(isBoss);
+    } else {
+      soundEngine.playWaveStart();
+    }
+    this.pushHudSnapshot();
+  }
+
+  private scheduleCluster(c: LaneSpawnCluster): void {
+    for (let i = 0; i < c.count; i++) {
+      this.pendingSpawns.push({
+        spawnAt: c.delay + i * c.interval,
+        lane: c.lane,
+        enemyType: c.enemyType,
+        warned: false,
+      });
+    }
+  }
+
+  private resizeCanvas(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.viewportW = Math.max(320, rect.width || window.innerWidth);
+    this.viewportH = Math.max(320, rect.height || window.innerHeight);
+    this.canvas.width = Math.round(this.viewportW * dpr);
+    this.canvas.height = Math.round(this.viewportH * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const isNarrow = this.viewportW < 560;
+    const topPad = isNarrow
+      ? Math.max(76, Math.min(92, this.viewportH * 0.1))
+      : Math.max(54, Math.min(68, this.viewportH * 0.072));
+    const botPad = isNarrow
+      ? Math.max(194, Math.min(212, this.viewportH * 0.24))
+      : Math.max(202, Math.min(224, this.viewportH * 0.24));
+    const worldSpanY = 1272 - 45;
+    this.viewScale = Math.min(
+      this.viewportW / this.worldW,
+      Math.max(120, this.viewportH - topPad - botPad) / worldSpanY
+    );
+    this.viewOffsetX = (this.viewportW - this.worldW * this.viewScale) * 0.5;
+    this.viewOffsetY = topPad - 45 * this.viewScale;
+  }
+
+  private screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    return {
+      x: (sx - this.viewOffsetX) / Math.max(0.001, this.viewScale),
+      y: (sy - this.viewOffsetY) / Math.max(0.001, this.viewScale),
+    };
+  }
+
+  // ===== Public Control API =====
+
+  public getEnemiesToSpawn(): number {
+    return this.phase === 'wave' ? this.pendingSpawns.length : 0;
+  }
+
+  public setUserPaused(paused: boolean): void {
+    this.userPaused = paused;
+    this.pushHudSnapshot();
+  }
+
+  public setSystemPaused(paused: boolean): void {
+    this.systemPaused = paused;
+    this.pushHudSnapshot();
+  }
+
+  public setBattleSpeed(speed: 1 | 2): void {
+    soundEngine.playClick();
+    this.battleSpeed = speed;
+    this.pushHudSnapshot();
+  }
+
+  public selectHandCard(handIdx: number | null): void {
+    if (this.phase !== 'wave') return;
+    if (handIdx === null || handIdx < 0 || handIdx >= this.hand.length) {
+      this.selectedHandIndex = null;
+      this.pushHudSnapshot();
+      return;
+    }
+    const cardId = this.hand[handIdx];
+    if (this.mana < this.getEffectiveManaCost(cardId)) return;
+    soundEngine.playClick();
+    this.selectedHandIndex = this.selectedHandIndex === handIdx ? null : handIdx;
+    this.pushHudSnapshot();
+  }
+
+  public beginCardDrag(handIdx: number, clientX: number, clientY: number): void {
+    if (this.phase !== 'wave') return;
+    if (handIdx < 0 || handIdx >= this.hand.length) return;
+    if (this.mana < this.getEffectiveManaCost(this.hand[handIdx])) return;
+    this.draggingHandIndex = handIdx;
+    this.selectedHandIndex = handIdx;
+    const w = this.screenToWorld(clientX, clientY);
+    this.hoverWorldX = w.x;
+    this.hoverWorldY = w.y;
+    this.pointerInsideCanvas = true;
+    this.pushHudSnapshot();
+  }
+
+  public updateCardDrag(clientX: number, clientY: number): void {
+    if (this.draggingHandIndex === null) return;
+    const w = this.screenToWorld(clientX, clientY);
+    this.hoverWorldX = w.x;
+    this.hoverWorldY = w.y;
+    this.pointerInsideCanvas = true;
+  }
+
+  public endCardDrag(clientX: number, clientY: number): void {
+    const idx = this.draggingHandIndex;
+    this.draggingHandIndex = null;
+    if (idx === null || this.phase !== 'wave') {
+      this.pushHudSnapshot();
+      return;
+    }
+    const w = this.screenToWorld(clientX, clientY);
+    const deployed = this.tryDeployCardAt(idx, w.x, w.y);
+    if (deployed) {
+      this.selectedHandIndex = null;
+    }
+    this.pushHudSnapshot();
+  }
+
+  public cancelCardDrag(): void {
+    this.draggingHandIndex = null;
+    this.pushHudSnapshot();
+  }
+
+  private handleCanvasPointerMove(e: PointerEvent): void {
+    const w = this.screenToWorld(e.clientX, e.clientY);
+    this.hoverWorldX = w.x;
+    this.hoverWorldY = w.y;
+    this.pointerInsideCanvas = true;
+  }
+
+  private handleCanvasPointerDown(e: PointerEvent): void {
+    if (this.phase !== 'wave' || this.userPaused || this.systemPaused) return;
+    if (this.selectedHandIndex === null) return;
+    const w = this.screenToWorld(e.clientX, e.clientY);
+    if (this.tryDeployCardAt(this.selectedHandIndex, w.x, w.y)) {
+      this.selectedHandIndex = null;
+      this.pushHudSnapshot();
+    }
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (this.phase !== 'wave' || this.userPaused || this.systemPaused) return;
+    if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
+      this.selectHandCard(Number(e.key) - 1);
+    } else if (e.key === ' ' || e.key.toLowerCase() === 'q') {
+      e.preventDefault();
+      this.triggerSkill1();
+    } else if (e.key === 'Escape') {
+      this.selectedHandIndex = null;
+      this.draggingHandIndex = null;
+      this.pushHudSnapshot();
+    }
+  }
+
+  private canDeployCardAt(cardId: CardId, x: number, y: number): boolean {
+    if (x < PLAY_MIN_X - 24 || x > PLAY_MAX_X + 24) return false;
+    const def = CARD_DEFS[cardId];
+    const anyZone = def.kind === 'spell' || this.getPerkLevel('ambush_deployment') > 0;
+    const minY = anyZone ? DEPLOY_MIN_Y_ANY : DEPLOY_MIN_Y_NORMAL;
+    if (y < minY || y > DEPLOY_MAX_Y + 40) return false;
+    if (def.kind !== 'spell') {
+      const pad = def.kind === 'building' ? 18 : 0;
+      if (isInsideKeepFootprint(x, y, pad)) return false;
+    }
+    return true;
+  }
+
+  private tryDeployCardAt(handIdx: number, rawX: number, rawY: number): boolean {
+    if (handIdx < 0 || handIdx >= this.hand.length) return false;
+    const cardId = this.hand[handIdx];
+    const def = CARD_DEFS[cardId];
+    const cost = this.getEffectiveManaCost(cardId, handIdx);
+    if (this.mana < cost) return false;
+    if (!this.canDeployCardAt(cardId, rawX, rawY)) return false;
+
+    const x = Math.max(PLAY_MIN_X + 12, Math.min(PLAY_MAX_X - 12, rawX));
+    const anyZone = def.kind === 'spell' || this.getPerkLevel('ambush_deployment') > 0;
+    const minY = anyZone ? DEPLOY_MIN_Y_ANY + 14 : DEPLOY_MIN_Y_NORMAL + 6;
+    const y = Math.max(minY, Math.min(DEPLOY_MAX_Y, rawY));
+    const deployY =
+      def.kind === 'building'
+        ? Math.max(DEPLOY_MIN_Y_NORMAL + 18, Math.min(DEPLOY_MAX_Y - 22, y))
+        : y;
+    if (def.kind !== 'spell') {
+      const pad = def.kind === 'building' ? 18 : 0;
+      if (isInsideKeepFootprint(x, deployY, pad)) return false;
+    }
+
+    this.mana -= cost;
+    this.hasPlayedCardThisRun = true;
+    if (this.chainDiscountReady) this.chainDiscountReady = false;
+    if (this.vexDiscountReady && handIdx === this.hand.length - 1) {
+      this.vexDiscountReady = false;
+    }
+    if (this.activeCommander === 'tinkerspark') {
+      this.cardsPlayedForDiscount =
+        this.cardsPlayedForDiscount >= 3 ? 0 : this.cardsPlayedForDiscount + 1;
+    }
+    const level = this.save.cardLevels[cardId] ?? 1;
+    const stats = getCardStatsAtLevel(cardId, level);
+
+    // Wizard Spellfire Charge (Incant): playing ANY Spell or Wizard card adds +1 Charge to active Wizards!
+    const emberOverflowLv = this.getPerkLevel('wiz_ember_overflow');
+    if (def.kind === 'spell' || def.faction === 'pyre') {
+      const chargeGain = def.kind === 'spell' && emberOverflowLv > 0 ? 2 : 1;
+      for (const u of this.units) {
+        if (u.team === 'player' && u.faction === 'pyre' && u.hp > 0) {
+          u.arcaneCharges = Math.min(3, u.arcaneCharges + chargeGain);
+        }
+      }
+    }
+
+    if (def.kind === 'spell') {
+      this.spellsCastThisRun++;
+      // Wizard Spellfire mana refund (0.5 / 1.0 / 1.5)
+      const pyreTier = this.getSynergyTier('pyre');
+      if (pyreTier >= 2) {
+        const refund = pyreTier >= 6 ? 1.5 : pyreTier >= 4 ? 1.0 : 0.5;
+        this.mana = Math.min(this.maxMana, this.mana + refund);
+      }
+      // Role Boon: Spellweaver refunds 1 Mana every 3rd spell
+      if (this.getPerkLevel('role_spellweaver') > 0) {
+        this.spellsCastForWeaver++;
+        if (this.spellsCastForWeaver >= 3) {
+          this.spellsCastForWeaver = 0;
+          this.mana = Math.min(this.maxMana, this.mana + 1);
+          this.spawnFloatingText(x, y - 56, '+1 MANA', '#7eeeff');
+        }
+      }
+      // Chronomancer Vex passive: discount rightmost card after spell
+      if (this.activeCommander === 'vex' && this.vexDiscountCd <= 0) {
+        this.vexDiscountReady = true;
+        this.vexDiscountCd = 6.0;
+      }
+      this.castSpellCard(cardId, x, y, stats);
+      soundEngine.playCardDeploy(def.faction, 'spell');
+    } else if (def.kind === 'building') {
+      const lane: 0 | 1 = x < 420 ? 0 : 1;
+      this.spawnPlayerBuilding(cardId, lane, x, deployY, stats);
+      soundEngine.playCardDeploy(def.faction, 'building');
+      this.spawnRing(x, deployY, 72, def.accentColor, 4);
+    } else {
+      const lane: 0 | 1 = x < 420 ? 0 : 1;
+      this.spawnPlayerCardUnits(cardId, lane, x, y, stats);
+      soundEngine.playCardDeploy(def.faction, 'unit');
+      this.spawnRing(x, y, 56, def.accentColor, 3.5);
+    }
+
+    // Track Royal Frenzy surge perk
+    if (this.getPerkLevel('frenzy_surge') > 0) {
+      this.cardsPlayedForFrenzy++;
+      if (this.cardsPlayedForFrenzy >= 4) {
+        this.cardsPlayedForFrenzy = 0;
+        this.frenzySurgeTimer = 4.0;
+        const cmdPos = this.getCommanderWorldPos();
+        this.spawnRing(cmdPos.x, cmdPos.footY - 34, 210, '#ffd54f', 5);
+        this.spawnFloatingText(cmdPos.x, cmdPos.footY - 88, 'ROYAL FRENZY!', '#ffd54f');
+        soundEngine.playRally();
+      }
+    }
+
+    // Bottom-of-deck FIFO cycling
+    this.deckQueue.push(cardId);
+    const next = this.deckQueue.shift() ?? cardId;
+    this.hand[handIdx] = next;
+    return true;
+  }
+
+  private castSpellCard(
+    cardId: CardId,
+    x: number,
+    y: number,
+    stats: ReturnType<typeof getCardStatsAtLevel>
+  ): void {
+    const def = CARD_DEFS[cardId];
+    const surgeLv = this.getPerkLevel('spell_surge');
+    const weaverLv = this.getPerkLevel('role_spellweaver');
+    const overflowLv = this.getPerkLevel('wiz_ember_overflow');
+    const kegLv = cardId === 'barrel_roll' ? this.getPerkLevel('orc_volatile_kegs') : 0;
+    const ignisMult = this.activeCommander === 'ignis' ? 1.2 : 1.0;
+    const dmgMult = (1 + 0.2 * surgeLv + 0.14 * weaverLv + 0.12 * overflowLv + 0.2 * kegLv) * ignisMult;
+    const radiusMult = 1 + Math.min(0.7, 0.05 * surgeLv + 0.25 * kegLv);
+    const radius = stats.spellRadius * radiusMult;
+    const damage = Math.round(stats.damage * dmgMult);
+    const cardLv = this.save.cardLevels[cardId] ?? 1;
+
+    if (cardId === 'frost_nova') {
+      soundEngine.playFrost();
+      this.spawnRing(x, y, radius, '#6ce2ff', 6);
+      this.spawnStarburst(x, y, radius * 0.72, '#c8f6ff', 10);
+      this.spawnFrostBurst(x, y, radius);
+      this.triggerShake(0.16, 5);
+    } else if (cardId === 'wiz_fireball') {
+      soundEngine.playFireball();
+      this.spawnDropVfx('meteor', x, y);
+      this.spawnRing(x, y, radius, '#ff8a42', 6);
+      this.spawnStarburst(x, y, radius * 0.85, '#ffe082', 12);
+      this.triggerShake(0.22, 6);
+      this.bannerZones.push({
+        x,
+        y,
+        radius: radius * 0.82,
+        life: cardLv >= 3 ? 5.0 : 3.0,
+        maxLife: cardLv >= 3 ? 5.0 : 3.0,
+        pulseTimer: 0.4,
+        kind: 'ember',
+        dps: Math.round(damage * 0.28),
+      });
+    } else if (cardId === 'spartan_flare') {
+      soundEngine.playBombardImpact();
+      this.spawnRing(x, y, radius, '#ffd54f', 6);
+      this.spawnStarburst(x, y, radius * 0.9, '#fff7c2', 12);
+      this.triggerShake(0.18, 5);
+    } else if (cardId === 'barrel_roll') {
+      soundEngine.playBombardImpact();
+      this.spawnDropVfx('keg', x, y);
+      this.spawnRing(x, y, radius, '#ff9f43', 5);
+      this.spawnStarburst(x, y, radius * 0.75, '#ffe694', 10);
+      const gobStats = getCardStatsAtLevel('goblin_swarm', this.save.cardLevels.goblin_swarm ?? 1);
+      this.spawnPlayerCardUnits(
+        'goblin_swarm',
+        x < 420 ? 0 : 1,
+        x,
+        Math.min(DEPLOY_MAX_Y, y + 12),
+        {
+          ...gobStats,
+          spawnCount: cardLv >= 3 ? 3 : 2,
+        },
+        true
+      );
+    } else {
+      soundEngine.playArrow();
+      this.spawnRing(x, y, radius, cardId === 'elf_volley' ? '#4fd18a' : '#73f09b', 5);
+      for (let i = 0; i < 12; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = Math.random() * radius * 0.85;
+        this.projectiles.push({
+          team: 'player',
+          x: x + Math.cos(ang) * r,
+          y: y + Math.sin(ang) * r - 240,
+          startX: x + Math.cos(ang) * r,
+          startY: y + Math.sin(ang) * r - 240,
+          targetX: x + Math.cos(ang) * r,
+          targetY: y + Math.sin(ang) * r,
+          kind: 'arrow',
+          style: 'arrow',
+          progress: 0,
+          duration: 0.22 + Math.random() * 0.14,
+          damage: 0,
+          slowFactor: 0,
+          slowDuration: 0,
+          splashRadius: 0,
+        });
+      }
+    }
+
+    for (const u of this.units) {
+      if (u.team !== 'enemy') continue;
+      if (Math.hypot(u.x - x, u.y - y) <= radius + u.radius) {
+        this.damageUnit(u, damage, 0, cardId === 'barrel_roll' ? -160 : -60);
+        if (this.activeCommander === 'ignis' || cardId === 'wiz_fireball') {
+          u.burnTimer = Math.max(u.burnTimer, 3.0);
+          u.burnDps = Math.max(u.burnDps, Math.round(damage * 0.22));
+        }
+        if (cardId === 'frost_nova') {
+          const spireFrost = this.save.castleLevels.spire >= 5 ? 0.5 : 0;
+          u.stunTimer = Math.max(u.stunTimer, stats.freezeDuration + spireFrost);
+          u.slowTimer = Math.max(u.slowTimer, def.spellSlowDuration ?? 3);
+          u.slowFactor = Math.max(u.slowFactor, def.spellSlowFactor ?? 0.55);
+        } else if (cardId === 'spartan_flare') {
+          u.stunTimer = Math.max(u.stunTimer, cardLv >= 3 ? 2.4 : 1.6);
+          u.shatterTimer = Math.max(u.shatterTimer, 4.0);
+        } else if (cardId === 'elf_volley') {
+          u.markStacks = Math.min(3, u.markStacks + (cardLv >= 3 ? 3 : 2));
+        } else if (cardId === 'arrow_rain') {
+          u.slowTimer = Math.max(u.slowTimer, def.spellSlowDuration ?? 3.5);
+          u.slowFactor = Math.max(u.slowFactor, def.spellSlowFactor ?? 0.42);
+        }
+      }
+    }
+
+    // Spells can also break in-lane destructible caches
+    for (const c of this.caches) {
+      if (c.hp <= 0) continue;
+      if (Math.hypot(c.x - x, c.y - y) <= radius + c.radius) {
+        c.hp -= damage;
+        c.hitFlash = 0.14;
+      }
+    }
+
+    // Spells can also chip the Enemy Gate if aimed on it
+    if (Math.hypot(420 - x, ENEMY_GATE_Y - y) <= radius + 120 || y <= 265) {
+      this.damageGate(Math.round(damage * 0.65));
+    }
+  }
+
+  private getLaneX(lane: 0 | 1, y: number): number {
+    const base = this.def.layout?.laneX?.[lane] ?? LANE_X[lane];
+    const cr = this.def.layout?.crossroadCenter;
+    if (!cr) return base;
+    const dist = Math.abs(y - cr.y);
+    if (dist > 260) return base;
+    const factor = 0.5 * (1 + Math.cos((dist / 260) * Math.PI));
+    return base + (420 - base) * cr.pullStrength * factor;
+  }
+
+  private getBridgeHalfW(lane: 0 | 1): number {
+    return this.def.layout?.bridgeHalfWidths?.[lane] ?? 72;
+  }
+
+  private getLaneBuff(lane: 0 | 1): 'haste' | 'ward' | null {
+    return this.def.layout?.laneBuffs?.[lane] ?? null;
+  }
+
+  private spawnPlayerBuilding(
+    cardId: CardId,
+    lane: 0 | 1,
+    x: number,
+    y: number,
+    stats: ReturnType<typeof getCardStatsAtLevel>
+  ): void {
+    const def = CARD_DEFS[cardId];
+    if (!def.buildingKind) return;
+    // Max 2 active structures: expire oldest cleanly when deploying a 3rd
+    if (this.buildings.length >= 2) {
+      const oldest = this.buildings.shift()!;
+      this.spawnDustBurst(oldest.x, oldest.y, 10, '#d7ccc8');
+    }
+
+    const level = this.save.cardLevels[cardId] ?? 1;
+    const wcMult = this.getWarCollegeMult();
+    const archLv = this.getPerkLevel('role_architect');
+    const hpPerk = 1 + 0.25 * archLv;
+    const duration = (def.buildingDuration ?? 26) * (1 + 0.25 * archLv);
+    const basePulse = def.buildingPulseInterval ?? 2.0;
+    const elfLv5Spd = cardId === 'elf_watchtower' && level >= 5 ? 0.8 : 1;
+    const pulseInterval = Math.max(0.45, (basePulse * elfLv5Spd) / (1 + 0.15 * archLv));
+    const maxHp = Math.round(stats.hp * wcMult * hpPerk);
+    const medicLv = this.getPerkLevel('role_field_medic');
+    const eagleLv = this.getPerkLevel('role_eagle_eye');
+    const salvoLv = def.faction === 'solar' ? this.getPerkLevel('spartan_siege_salvo') : 0;
+
+    this.buildings.push({
+      id: this.nextEntityId++,
+      cardId,
+      faction: def.faction,
+      kind: def.buildingKind,
+      lane,
+      x,
+      y,
+      radius: def.radius,
+      drawSize: def.drawSize,
+      hp: maxHp,
+      maxHp,
+      duration,
+      elapsed: 0,
+      pulseTimer: Math.min(1.1, pulseInterval * 0.6),
+      pulseInterval,
+      pulseCount: 0,
+      damage:
+        def.buildingKind === 'shrine'
+          ? Math.round(stats.damage * wcMult * (1 + 0.22 * medicLv + 0.25 * this.getPerkLevel('human_divine_mend')))
+          : def.buildingKind === 'spawner' || def.buildingKind === 'manawell'
+          ? def.baseDamage
+          : Math.round(stats.damage * wcMult * (1 + 0.14 * eagleLv + 0.22 * salvoLv)),
+      range:
+        def.buildingKind === 'shrine' && level >= 5
+          ? Math.round(stats.attackRange * 1.25)
+          : def.buildingKind === 'sniper'
+          ? Math.round(stats.attackRange * (1 + 0.15 * eagleLv))
+          : stats.attackRange,
+      splashRadius:
+        def.buildingKind === 'splash' && level >= 5
+          ? Math.round(stats.splashRadius * 1.25)
+          : stats.splashRadius,
+      knockbackForce: stats.knockbackForce,
+      level,
+      hitFlash: 0,
+      spriteKey: def.buildingSpriteKey ?? def.buildingFallbackSpriteKey ?? 'tower_archer_lv3',
+      fallbackSpriteKey: def.buildingFallbackSpriteKey ?? 'tower_archer_lv3',
+    });
+    this.spawnFloatingText(x, y - 48, def.name.toUpperCase(), def.accentColor);
+  }
+
+  private spawnPlayerCardUnits(
+    cardId: CardId,
+    lane: 0 | 1,
+    cx: number,
+    cy: number,
+    stats: ReturnType<typeof getCardStatsAtLevel>,
+    allowAnyZone = false
+  ): void {
+    const def = CARD_DEFS[cardId];
+    const wcMult = this.getWarCollegeMult();
+    const isHeavy = def.baseHp >= 250;
+    const isSwarm = def.spawnCount >= 2;
+    const hpPerk =
+      1 +
+      0.16 * this.getPerkLevel('iron_bastion') +
+      (isHeavy ? 0.18 * this.getPerkLevel('role_juggernaut') : 0) +
+      (def.unitKind === 'orc' || def.unitKind === 'boss' ? 0.2 * this.getPerkLevel('orc_ironhide_charge') : 0);
+    const dmgPerk =
+      1 +
+      0.14 * this.getPerkLevel('vanguard_steel') +
+      (def.isRanged ? 0.14 * this.getPerkLevel('role_eagle_eye') : 0) +
+      (cardId === 'guard' || cardId === 'squire_trio' || cardId === 'sun_knight'
+        ? 0.22 * this.getPerkLevel('human_lance_impact')
+        : 0) +
+      (def.isSapper ? 0.2 * this.getPerkLevel('orc_volatile_kegs') : 0);
+    const hasteLv = this.getPerkLevel('battle_haste');
+    const elfStrideLv = def.faction === 'sylvan' ? this.getPerkLevel('elf_forest_stride') : 0;
+    const wizRekindleLv = def.faction === 'pyre' ? this.getPerkLevel('wiz_phoenix_rekindle') : 0;
+    const swarmRushLv = isSwarm ? this.getPerkLevel('role_swarm_rush') : 0;
+    const atkSpdMult = 1 + 0.1 * hasteLv + 0.12 * elfStrideLv + 0.18 * wizRekindleLv + 0.18 * swarmRushLv;
+    const moveSpdMult = 1 + Math.min(0.6, 0.04 * hasteLv + 0.15 * elfStrideLv + 0.12 * swarmRushLv);
+    const siegeMult =
+      1 +
+      0.22 * this.getPerkLevel('siege_breaker') +
+      (def.faction === 'solar' && (def.isPiercing || def.targetGateOnly)
+        ? 0.22 * this.getPerkLevel('spartan_siege_salvo')
+        : 0);
+    const medicBoost = 1 + 0.22 * this.getPerkLevel('role_field_medic');
+
+    const frostShieldLv = this.getPerkLevel('frost_shields');
+    const frostShieldPct =
+      frostShieldLv > 0 && (cardId === 'guard' || cardId === 'warlord')
+        ? frostShieldLv === 1
+          ? 0.25
+          : frostShieldLv === 2
+          ? 0.45
+          : 0.65
+        : 0;
+    const cwTier = this.getSynergyTier('crownward');
+    const aegisPct =
+      def.faction === 'crownward'
+        ? cwTier >= 6
+          ? 0.4
+          : cwTier >= 4
+          ? 0.28
+          : cwTier >= 2
+          ? 0.15
+          : 0
+        : 0;
+    const shieldPct = frostShieldPct + aegisPct;
+
+    const grimgutHeavy =
+      this.activeCommander === 'grimgut' && (def.unitKind === 'orc' || def.unitKind === 'boss');
+    const splashMult = grimgutHeavy ? 1.2 : 1;
+    const kbMult = grimgutHeavy ? 1.2 : 1;
+
+    const hasAmbush = allowAnyZone || this.getPerkLevel('ambush_deployment') > 0;
+    const positions = computeUnitSpawnPositions(
+      cx,
+      cy,
+      stats.spawnCount,
+      (hasAmbush ? DEPLOY_MIN_Y_ANY : DEPLOY_MIN_Y_NORMAL) + 12,
+      DEPLOY_MAX_Y,
+      0
+    );
+    for (const pos of positions) {
+      const sx = pos.x;
+      const sy = pos.y;
+      const maxHp = Math.round(stats.hp * wcMult * hpPerk);
+      const damage = Math.round(stats.damage * wcMult * dmgPerk);
+      const maxShieldHp = Math.round(maxHp * shieldPct * medicBoost);
+
+      this.units.push({
+        id: this.nextEntityId++,
+        team: 'player',
+        unitKind: def.unitKind ?? 'guard',
+        cardId,
+        faction: def.faction,
+        lane,
+        x: sx,
+        y: sy,
+        kbVx: 0,
+        kbVy: 0,
+        hp: maxHp,
+        maxHp,
+        shieldHp: maxShieldHp,
+        maxShieldHp,
+        outOfCombatTimer: 0,
+        rampageStacks: 0,
+        rampageTimer: 0,
+        hasteTimer: 0,
+        markStacks: 0,
+        arcaneCharges: def.faction === 'pyre' ? 1 : 0,
+        phalanxLinked: false,
+        attackCounter: 0,
+        chargeReady: Boolean(def.isCharger),
+        burnTimer: 0,
+        burnDps: 0,
+        shatterTimer: 0,
+        firstHitShield: stats.firstHitShield,
+        armorPct: stats.armorPct,
+        damage,
+        speed: stats.speed * moveSpdMult,
+        attackRange:
+          def.isRanged
+            ? Math.round(
+                stats.attackRange *
+                  (this.activeCommander === 'lyra' ? 1.18 : 1) *
+                  (1 + 0.15 * this.getPerkLevel('role_eagle_eye'))
+              )
+            : stats.attackRange,
+        sightRange: def.sightRange,
+        attackCooldown: Math.max(0.28, stats.attackCooldown / atkSpdMult),
+        mass: def.mass * (isHeavy && this.getPerkLevel('role_juggernaut') > 0 ? 1.4 : 1),
+        radius: def.radius,
+        drawSize: def.drawSize,
+        splashRadius: Math.round(
+          stats.splashRadius *
+            splashMult *
+            (def.isSapper ? 1 + 0.25 * this.getPerkLevel('orc_volatile_kegs') : 1)
+        ),
+        knockbackForce: Math.round(
+          stats.knockbackForce *
+            kbMult *
+            (def.unitKind === 'orc' || def.unitKind === 'boss'
+              ? 1 + 0.25 * this.getPerkLevel('orc_ironhide_charge')
+              : 1)
+        ),
+        gateDmgMult:
+          stats.gateDmgMult * siegeMult * (this.activeCommander === 'solon' && def.targetGateOnly ? 1.25 : 1),
+        stunOnHit: stats.stunOnHit,
+        isRanged: Boolean(def.isRanged),
+        isSapper: Boolean(def.isSapper),
+        isBoss: Boolean(def.isBoss),
+        isHealer: Boolean(def.isHealer),
+        isCharger: Boolean(def.isCharger),
+        ignoresRiver: Boolean(def.ignoresRiver),
+        isPiercing: Boolean(def.isPiercing),
+        targetGateOnly: Boolean(def.targetGateOnly),
+        walkSpriteKey: def.walkSpriteKey ?? 'unit_guard_walk',
+        attackSpriteKey: def.attackSpriteKey ?? 'unit_guard_attack',
+        fallbackWalkKey: def.fallbackWalkKey ?? 'unit_guard_walk',
+        fallbackAttackKey: def.fallbackAttackKey ?? 'unit_guard_attack',
+        placeholderTint: def.placeholderTint,
+        state: 'walk',
+        attackCd: 0.15,
+        attackElapsed: 0,
+        attackDuration: Math.min(0.62, Math.max(0.28, stats.attackCooldown / atkSpdMult) * 0.82),
+        attackHitDealt: false,
+        targetUnitId: null,
+        targetBuilding: false,
+        slowTimer: 0,
+        slowFactor: 0,
+        stunTimer: 0,
+        hitFlash: 0,
+        spawnAnimTimer: 0.26,
+        anim: { phase: Math.random(), isMoving: true },
+        facingLeft: false,
+      });
+      this.spawnDustBurst(sx, sy + 6, 4, '#b8e0ff');
+    }
+  }
+
+  private spawnEnemyUnit(lane: 0 | 1, type: EnemyType): void {
+    const def = ENEMY_DEFS[type];
+    const visual = UNIT_VISUAL_MAP[type];
+    const sx = this.getLaneX(lane, ENEMY_GATE_PORTAL_Y + 12) + (Math.random() - 0.5) * 44;
+    const sy = ENEMY_GATE_PORTAL_Y + 12 + Math.random() * 14;
+    const minibossHpMult = type === 'boss' && !this.currentWave.isBoss ? 0.72 : 1;
+    const maxHp = Math.round(def.baseHp * this.currentWave.hpScale * minibossHpMult);
+    const damage = Math.round(def.damage * this.currentWave.dmgScale);
+
+    this.units.push({
+      id: this.nextEntityId++,
+      team: 'enemy',
+      unitKind: type,
+      lane,
+      x: sx,
+      y: sy,
+      kbVx: 0,
+      kbVy: 0,
+      hp: maxHp,
+      maxHp,
+      shieldHp: 0,
+      maxShieldHp: 0,
+      outOfCombatTimer: 0,
+      rampageStacks: 0,
+      rampageTimer: 0,
+      hasteTimer: 0,
+      markStacks: 0,
+      arcaneCharges: 0,
+      phalanxLinked: false,
+      attackCounter: 0,
+      chargeReady: false,
+      burnTimer: 0,
+      burnDps: 0,
+      shatterTimer: 0,
+      faction: 'orcs',
+      firstHitShield: false,
+      armorPct: 0,
+      damage,
+      speed: def.speed * 0.82,
+      attackRange: def.isRanged ? 185 : def.isBoss ? 56 : 42,
+      sightRange: def.isRanged ? 225 : 185,
+      attackCooldown: Math.max(0.55, def.attackCooldown),
+      mass: visual.mass,
+      radius: def.radius,
+      drawSize: visual.drawSize,
+      splashRadius: def.isBoss ? 78 : def.isSapper ? 72 : type === 'orc' ? 48 : 0,
+      knockbackForce: def.isBoss ? 140 : type === 'orc' ? 95 : 35,
+      gateDmgMult: 1,
+      stunOnHit: 0,
+      isRanged: Boolean(def.isRanged),
+      isSapper: Boolean(def.isSapper),
+      isBoss: Boolean(def.isBoss),
+      isHealer: false,
+      isCharger: false,
+      ignoresRiver: false,
+      isPiercing: false,
+      targetGateOnly: Boolean(def.isSapper),
+      walkSpriteKey: visual.walk,
+      attackSpriteKey: visual.attack,
+      fallbackWalkKey: visual.walk,
+      fallbackAttackKey: visual.attack,
+      state: 'walk',
+      attackCd: 0.25,
+      attackElapsed: 0,
+      attackDuration: Math.min(0.66, def.attackCooldown * 0.78),
+      attackHitDealt: false,
+      targetUnitId: null,
+      targetBuilding: false,
+      slowTimer: 0,
+      slowFactor: 0,
+      stunTimer: 0,
+      hitFlash: 0,
+      spawnAnimTimer: 0.26,
+      anim: { phase: Math.random(), isMoving: true },
+      facingLeft: lane === 1,
+    });
+  }
+
+  private getCommanderWorldPos(): { x: number; footY: number } {
+    return getCommanderAnchorPos(this.save.castleLevels.keep);
+  }
+
+  public triggerSkill1(): void {
+    if (this.phase !== 'wave' || this.skill1Cd > 0) return;
+    const kit = ROYAL_KITS[this.save.equippedKit];
+    const surgeLv = this.getPerkLevel('spell_surge');
+    const forgeLv = this.save.castleLevels.forge;
+    const forgeMult =
+      forgeLv >= 5 ? 1.55 : forgeLv === 4 ? 1.38 : forgeLv === 3 ? 1.24 : forgeLv === 2 ? 1.12 : 1;
+    const dmg = Math.round(95 * forgeMult * (1 + 0.2 * surgeLv));
+    const radiusMult = 1 + Math.min(0.65, 0.05 * surgeLv);
+    const cmdPos = this.getCommanderWorldPos();
+
+    // Find densest enemy cluster, or fall back near front
+    let tx = cmdPos.x;
+    let ty = 640;
+    const enemies = this.units.filter((u) => u.team === 'enemy');
+    if (enemies.length > 0) {
+      let best = enemies[0];
+      let bestCount = -1;
+      for (const e of enemies) {
+        let count = 0;
+        for (const o of enemies) {
+          if (Math.hypot(o.x - e.x, o.y - e.y) <= 135) count++;
+        }
+        if (count > bestCount || (count === bestCount && e.y > best.y)) {
+          bestCount = count;
+          best = e;
+        }
+      }
+      tx = best.x;
+      ty = best.y;
+    }
+
+    this.skill1Cd = this.skill1MaxCd;
+    this.hasUsedSkillThisRun = true;
+    this.monarchAttackAnim = 1;
+    this.monarchFacingLeft = tx < cmdPos.x;
+
+    if (this.activeCommander === 'aurelia') {
+      const bx = enemies.length > 0 ? tx : cmdPos.x;
+      const by = enemies.length > 0 ? Math.min(920, Math.max(360, ty + 70)) : 820;
+      soundEngine.playRally();
+      this.bannerZones.push({ x: bx, y: by, radius: 135, life: 6.0, maxLife: 6.0, pulseTimer: 0 });
+      this.spawnRing(bx, by, 145, '#ffd54f', 5);
+      this.spawnFloatingText(bx, by - 46, 'DAWN BANNER!', '#ffd54f');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    if (this.activeCommander === 'grimgut') {
+      this.hornHasteTimer = 5.0;
+      soundEngine.playRally();
+      this.triggerShake(0.18, 4.5);
+      this.spawnRing(cmdPos.x, cmdPos.footY - 34, 260, '#9be066', 6);
+      for (const u of this.units) {
+        if (u.team === 'player') {
+          u.hasteTimer = Math.max(u.hasteTimer, 5.0);
+          this.spawnDustBurst(u.x, u.y - 12, 4, '#ffd54f');
+        }
+      }
+      this.spawnFloatingText(cmdPos.x, cmdPos.footY - 88, 'BATTLE HORN!', '#9be066');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    if (this.activeCommander === 'tinkerspark') {
+      soundEngine.playBombardImpact();
+      this.triggerShake(0.24, 6.5);
+      const kegR = 92 * radiusMult;
+      for (let i = 0; i < 3; i++) {
+        const kx = Math.max(PLAY_MIN_X + 24, Math.min(PLAY_MAX_X - 24, tx + (i - 1) * 76));
+        const ky = Math.max(250, Math.min(1020, ty + ((i % 2) * 32 - 16)));
+        this.spawnDropVfx('keg', kx, ky);
+        this.spawnRing(kx, ky, kegR, '#ff9f43', 5);
+        this.spawnStarburst(kx, ky, kegR * 0.78, '#fff0a8', 9);
+        for (const e of enemies) {
+          if (Math.hypot(e.x - kx, e.y - ky) <= kegR + e.radius) {
+            this.damageUnit(e, Math.round(dmg * 0.85), (e.x - kx) * 1.1, -135);
+            e.stunTimer = Math.max(e.stunTimer, 0.9);
+          }
+        }
+      }
+      this.spawnFloatingText(tx, ty - 48, 'KEG BARRAGE!', '#ffb74d');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    if (this.activeCommander === 'lyra') {
+      const r = 155 * radiusMult;
+      soundEngine.playArrow();
+      this.spawnRing(tx, ty, r, '#4fd18a', 6);
+      this.spawnStarburst(tx, ty, r * 0.72, '#c8ffd4', 10);
+      for (const e of enemies) {
+        if (Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
+          this.damageUnit(e, dmg, 0, -40);
+          e.markStacks = Math.min(3, e.markStacks + 2);
+        }
+      }
+      this.spawnFloatingText(tx, ty - 42, 'STARFALL VOLLEY!', '#76f0a5');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    if (this.activeCommander === 'oakheart') {
+      const r = 155 * radiusMult;
+      soundEngine.playRally();
+      this.spawnRing(tx, ty, r, '#76c442', 6);
+      for (const u of this.units) {
+        if (u.team === 'player' && u.hp > 0) {
+          u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.25);
+          u.shieldHp = Math.max(u.shieldHp, Math.round(u.maxHp * 0.18));
+        }
+      }
+      this.spawnFloatingText(cmdPos.x, 760, 'LIVING CANOPY!', '#9cf070');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    if (this.activeCommander === 'leos') {
+      this.shieldWallTimer = 3.5;
+      soundEngine.playRally();
+      this.triggerShake(0.16, 4.5);
+      this.spawnRing(cmdPos.x, 780, 260, '#f5b942', 6);
+      for (const u of this.units) {
+        if (u.team === 'player') {
+          u.hasteTimer = Math.max(u.hasteTimer, 3.5);
+          u.shieldHp = Math.max(u.shieldHp, Math.round(u.maxHp * 0.15));
+        }
+      }
+      this.spawnFloatingText(cmdPos.x, 720, 'SHIELD WALL!', '#ffe082');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    if (this.activeCommander === 'solon') {
+      const laneX = enemies.length > 0 ? (tx < 420 ? LANE_X[0] : LANE_X[1]) : LANE_X[0];
+      soundEngine.playBombardImpact();
+      this.triggerShake(0.24, 6);
+      this.spawnRing(laneX, 560, 120, '#ffd54f', 6);
+      this.spawnStarburst(laneX, 560, 110, '#fff7c2', 12);
+      for (const e of enemies) {
+        if (Math.abs(e.x - laneX) <= 88 + e.radius) {
+          this.damageUnit(e, Math.round(dmg * 1.15), 0, -90);
+          e.stunTimer = Math.max(e.stunTimer, 1.3);
+          e.shatterTimer = Math.max(e.shatterTimer, 4.0);
+        }
+      }
+      this.spawnFloatingText(laneX, 420, 'SOLAR BEAM!', '#ffd54f');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    if (this.activeCommander === 'ignis') {
+      soundEngine.playBombardImpact();
+      this.triggerShake(0.26, 7);
+      const r = 105 * radiusMult;
+      for (let i = 0; i < 3; i++) {
+        const mx = Math.max(PLAY_MIN_X + 24, Math.min(PLAY_MAX_X - 24, tx + (i - 1) * 72));
+        const my = Math.max(250, Math.min(1020, ty + ((i % 2) * 34 - 17)));
+        this.spawnDropVfx('meteor', mx, my);
+        this.spawnRing(mx, my, r, '#ff7b3b', 6);
+        this.spawnStarburst(mx, my, r * 0.85, '#ffe082', 12);
+        this.bannerZones.push({
+          x: mx,
+          y: my,
+          radius: r * 0.78,
+          life: 3.0,
+          maxLife: 3.0,
+          pulseTimer: 0.4,
+          kind: 'ember',
+          dps: Math.round(dmg * 0.22),
+        });
+        for (const e of enemies) {
+          if (Math.hypot(e.x - mx, e.y - my) <= r + e.radius) {
+            this.damageUnit(e, Math.round(dmg * 0.9), 0, -110);
+            e.burnTimer = Math.max(e.burnTimer, 3.0);
+            e.burnDps = Math.max(e.burnDps, 20);
+          }
+        }
+      }
+      this.spawnFloatingText(tx, ty - 48, 'METEOR SHOWER!', '#ff9842');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    if (this.activeCommander === 'vex') {
+      this.timeWarpTimer = 3.0;
+      soundEngine.playFrost();
+      this.spawnRing(cmdPos.x, 640, 380, '#ffb74d', 7);
+      for (const e of enemies) {
+        e.stunTimer = Math.max(e.stunTimer, 3.0);
+      }
+      this.spawnFloatingText(cmdPos.x, 580, 'TIME WARP! 2× MANA', '#ffd54f');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    if (kit.id === 'crossbow') {
+      const r = 140 * radiusMult;
+      soundEngine.playArrow();
+      soundEngine.playBombardImpact();
+      this.triggerShake(0.18, 5);
+      for (let i = 0; i < 5; i++) {
+        const targetBoltX = tx + (i - 2) * 34;
+        this.projectiles.push({
+          team: 'player',
+          x: cmdPos.x,
+          y: cmdPos.footY - 34,
+          startX: cmdPos.x,
+          startY: cmdPos.footY - 34,
+          targetX: targetBoltX,
+          targetY: ty,
+          kind: 'arrow',
+          style: 'piercing_bolt',
+          progress: 0,
+          duration: 0.18,
+          damage: 0,
+          slowFactor: 0,
+          slowDuration: 0,
+          splashRadius: 0,
+        });
+      }
+      this.spawnRing(tx, ty, r, '#ff9860', 6);
+      this.spawnStarburst(tx, ty, r * 0.72, '#fff0b3', 10);
+      for (const e of enemies) {
+        if (Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
+          this.damageUnit(e, dmg, (e.x - tx) * 1.1, -175);
+          e.stunTimer = Math.max(e.stunTimer, 1.5);
+        }
+      }
+      this.spawnFloatingText(tx, ty - 40, 'SIEGE VOLLEY!', '#ffd54f');
+    } else if (kit.id === 'longbow') {
+      const r = 155 * radiusMult;
+      soundEngine.playArrow();
+      this.spawnRing(tx, ty, r, '#5ee08e', 5);
+      for (const e of enemies) {
+        if (Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
+          this.damageUnit(e, dmg, 0, -45);
+          e.slowTimer = Math.max(e.slowTimer, 3.8);
+          e.slowFactor = Math.max(e.slowFactor, 0.48);
+        }
+      }
+      this.spawnFloatingText(tx, ty - 40, 'ARROW RAIN!', '#7ff5a6');
+    } else {
+      const r = 155 * radiusMult;
+      soundEngine.playFrost();
+      this.spawnRing(tx, ty, r, '#6be2ff', 6);
+      this.spawnStarburst(tx, ty, r * 0.78, '#d4f8ff', 10);
+      this.spawnFrostBurst(tx, ty, r);
+      for (const e of enemies) {
+        if (Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
+          this.damageUnit(e, dmg, 0, -50);
+          e.stunTimer = Math.max(e.stunTimer, 2.5);
+          e.slowTimer = Math.max(e.slowTimer, 4.0);
+          e.slowFactor = Math.max(e.slowFactor, 0.55);
+        }
+      }
+      this.spawnFloatingText(tx, ty - 40, 'FROST NOVA!', '#8ce9ff');
+    }
+    this.pushHudSnapshot();
+  }
+
+  public pickPerk(perkId: string): void {
+    if (this.phase !== 'perk_draft') return;
+    const picked = this.perkChoices.find((c) => c.perk.id === perkId);
+    if (!picked) return;
+
+    soundEngine.playBuild();
+    const prevLv = this.getPerkLevel(perkId);
+    const nextLv = Math.min(picked.perk.maxLevel, prevLv + picked.levelGain);
+    this.ownedPerks.set(perkId, nextLv);
+
+    // Immediate effects on pick
+    if (perkId === 'keep_masonry') {
+      const delta = nextLv - prevLv;
+      const newMax = Math.round(this.keepMaxHp * (1 + 0.16 * delta));
+      const heal = Math.round(newMax * Math.min(0.6, 0.12 + nextLv * 0.03));
+      this.keepMaxHp = newMax;
+      this.keepHp = Math.min(this.keepMaxHp, this.keepHp + heal);
+    }
+
+    this.bossChest = null;
+    if (this.isHeadstartDraft) {
+      this.isHeadstartDraft = false;
+      this.beginWave(this.waveNumber);
+    } else {
+      this.beginWave(this.waveNumber + 1);
+    }
+  }
+
+  public cashOutAndReturn(): void {
+    if (this.resultEmitted) return;
+    soundEngine.playVictory();
+    this.finishRun(this.bestWaveSoFar >= 100, true);
+  }
+
+  private finishRun(victory: boolean, cashedOut = false): void {
+    if (this.resultEmitted) return;
+    this.resultEmitted = true;
+    this.waveBanner = null;
+    this.phase = victory || cashedOut ? 'victory' : 'defeat';
+    this.callbacks.onRunComplete({
+      expeditionId: this.expeditionId,
+      victory,
+      cashedOut,
+      wavesCleared: this.wavesClearedThisRun,
+      bestWaveReached: this.bestWaveSoFar,
+      starsEarned: getStarsForWave(this.bestWaveSoFar),
+      checkpointsUnlocked: [...this.checkpointsUnlocked].sort((a, b) => a - b),
+      enemiesKilled: this.enemiesKilled,
+      gatesBroken: this.gatesBrokenThisRun,
+      spellsCast: this.spellsCastThisRun,
+      critsTriggered: this.critsTriggeredThisRun,
+      runScore: this.runScore,
+      harvested: { ...this.harvested },
+    });
+    this.pushHudSnapshot();
+  }
+
+  public destroy(): void {
+    this.destroyed = true;
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    this.canvas.removeEventListener('pointerdown', this.onPointerDownBound);
+    this.canvas.removeEventListener('pointermove', this.onPointerMoveBound);
+    this.canvas.removeEventListener('pointerleave', this.onPointerLeaveBound);
+  }
+
+  // ===== Main Loop =====
+
+  private loop(now: number): void {
+    if (this.destroyed) return;
+    const rawDt = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
+    this.lastTime = now;
+
+    if (!this.userPaused && !this.systemPaused) {
+      this.elapsed += rawDt;
+
+      for (const c of this.clouds) {
+        c.x += c.speed * rawDt;
+        if (c.x > 1540) c.x = -700;
+      }
+
+      if (this.phase === 'wave') {
+        const aimingSlowMo = this.draggingHandIndex !== null || this.selectedHandIndex !== null;
+        const targetScale = aimingSlowMo ? 0.35 : this.battleSpeed;
+        this.timeScale += (targetScale - this.timeScale) * Math.min(1, rawDt * 12);
+
+        if (this.hitstopTimer > 0) {
+          this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
+        } else {
+          const simDt = rawDt * this.timeScale;
+          this.updateSimulation(simDt);
+        }
+      } else if (this.phase === 'wave_clear') {
+        this.waveClearTransitionTimer -= rawDt;
+        if (this.waveClearTransitionTimer <= 0) {
+          this.rollPerkChoices(this.currentWave.isMiniboss, this.currentWave.isBoss);
+          this.isHeadstartDraft = false;
+          this.phase = 'perk_draft';
+          this.pushHudSnapshot();
+        }
+      }
+
+      if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
+      if (this.gateHitFlash > 0) this.gateHitFlash = Math.max(0, this.gateHitFlash - rawDt);
+      if (this.keepHitFlash > 0) this.keepHitFlash = Math.max(0, this.keepHitFlash - rawDt);
+      if (this.monarchAttackAnim > 0) {
+        this.monarchAttackAnim = Math.max(0, this.monarchAttackAnim - rawDt * 2.8);
+      }
+
+      this.updateVfx(rawDt * (this.phase === 'wave' ? Math.min(1.5, this.timeScale) : 1));
+    }
+
+    this.render();
+
+    this.hudSyncTimer += rawDt;
+    if (this.hudSyncTimer >= 0.08) {
+      this.hudSyncTimer = 0;
+      this.pushHudSnapshot();
+    }
+
+    this.rafId = requestAnimationFrame((t) => this.loop(t));
+  }
+
+  private updateSimulation(dt: number): void {
+    this.waveElapsed += dt;
+    if (!this.currentWave.isBoss && this.waveElapsed >= 29 && this.waveElapsed < 32) {
+      const tick = Math.ceil(32 - this.waveElapsed);
+      if (tick !== this.lastOvertimeTick) {
+        this.lastOvertimeTick = tick;
+        soundEngine.playClick();
+      }
+    }
+    if (this.waveBanner) {
+      this.waveBanner.remainingSec -= dt;
+      if (this.waveBanner.remainingSec <= 0) {
+        this.waveBanner = null;
+      }
+    }
+    if (this.skill1Cd > 0) this.skill1Cd = Math.max(0, this.skill1Cd - dt);
+    if (this.frenzySurgeTimer > 0) this.frenzySurgeTimer = Math.max(0, this.frenzySurgeTimer - dt);
+    if (this.hornHasteTimer > 0) this.hornHasteTimer = Math.max(0, this.hornHasteTimer - dt);
+    if (this.shieldWallTimer > 0) this.shieldWallTimer = Math.max(0, this.shieldWallTimer - dt);
+    if (this.timeWarpTimer > 0) this.timeWarpTimer = Math.max(0, this.timeWarpTimer - dt);
+    if (this.vexDiscountCd > 0) this.vexDiscountCd = Math.max(0, this.vexDiscountCd - dt);
+
+    // Elder Oakheart Passive: free Sapling tank every 12s in busiest lane
+    if (this.activeCommander === 'oakheart') {
+      this.oakheartSpawnTimer -= dt;
+      if (this.oakheartSpawnTimer <= 0) {
+        this.oakheartSpawnTimer = 12.0;
+        const leftCount = this.units.filter((u) => u.team === 'enemy' && u.lane === 0).length;
+        const rightCount = this.units.filter((u) => u.team === 'enemy' && u.lane === 1).length;
+        const lane: 0 | 1 = rightCount > leftCount ? 1 : 0;
+        const stats = getCardStatsAtLevel('guard', this.save.cardLevels.guard ?? 1);
+        this.spawnPlayerCardUnits('guard', lane, LANE_X[lane], 930, {
+          ...stats,
+          spawnCount: 1,
+          hp: Math.round(stats.hp * 1.45),
+          damage: Math.round(stats.damage * 1.15),
+        });
+        this.spawnFloatingText(LANE_X[lane], 880, 'SAPLING!', '#76c442');
+      }
+    }
+
+    // Consecrated Banner (Aurelia) & Ember Patch (Wizards) ground zones
+    for (let i = this.bannerZones.length - 1; i >= 0; i--) {
+      const bz = this.bannerZones[i];
+      bz.life -= dt;
+      bz.pulseTimer -= dt;
+      if (bz.pulseTimer <= 0) {
+        if (bz.kind === 'ember') {
+          bz.pulseTimer = 0.65;
+          this.spawnRing(bz.x, bz.y, bz.radius, '#ff8a42', 2.5);
+          for (const u of this.units) {
+            if (u.team !== 'enemy' || u.hp <= 0) continue;
+            if (Math.hypot(u.x - bz.x, u.y - bz.y) <= bz.radius + u.radius) {
+              this.damageUnit(u, bz.dps ?? 18);
+              u.burnTimer = Math.max(u.burnTimer, 2.0);
+              u.burnDps = Math.max(u.burnDps, bz.dps ?? 18);
+            }
+          }
+        } else {
+          bz.pulseTimer = 1.0;
+          this.spawnRing(bz.x, bz.y, bz.radius, '#ffe082', 3);
+          for (const u of this.units) {
+            if (u.team !== 'player' || u.hp <= 0) continue;
+            if (Math.hypot(u.x - bz.x, u.y - bz.y) <= bz.radius) {
+              u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.08);
+              if (u.maxShieldHp > 0) {
+                u.shieldHp = Math.min(u.maxShieldHp, u.shieldHp + u.maxShieldHp * 0.1);
+              }
+            }
+          }
+        }
+      }
+      if (bz.life <= 0) this.bannerZones.splice(i, 1);
+    }
+
+    // Mana regeneration
+    this.mana = Math.min(this.maxMana, this.mana + this.getManaRegenRate() * dt);
+
+    // Spawn scheduled enemy clusters + lane warnings
+    for (const ps of this.pendingSpawns) {
+      if (!ps.warned && ps.spawnAt - this.waveElapsed <= 1.6) {
+        ps.warned = true;
+        if (ps.enemyType === 'boss' || ps.enemyType === 'orc' || ps.enemyType === 'sapper') {
+          this.laneWarnings.push({
+            lane: ps.lane,
+            label:
+              ps.enemyType === 'boss'
+                ? '⚠ BOSS'
+                : ps.enemyType === 'orc'
+                ? '⚠ BRUTE'
+                : '⚠ SAPPER',
+            color: ps.enemyType === 'boss' ? '#ff5a52' : '#ffb74d',
+            life: 2.0,
+            maxLife: 2.0,
+          });
+        }
+      }
+    }
+
+    while (this.pendingSpawns.length > 0 && this.pendingSpawns[0].spawnAt <= this.waveElapsed) {
+      const ps = this.pendingSpawns.shift()!;
+      this.spawnEnemyUnit(ps.lane, ps.enemyType);
+    }
+
+    this.updateCommanderAndTurrets(dt);
+    this.updateBuildings(dt);
+    this.updateUnits(dt);
+    this.resolveMassSeparation(dt);
+    this.updateProjectiles(dt);
+    this.updateCaches(dt);
+
+    const gateImmuneNow = this.isEnemyGateImmune();
+    if (this.wasGateImmune && !gateImmuneNow) {
+      this.wasGateImmune = false;
+      this.spawnRing(420, ENEMY_GATE_Y, 175, '#ff8a42', 5);
+      this.spawnFloatingText(420, ENEMY_GATE_Y + 8, 'GATE VULNERABLE!', '#ffecb3');
+    } else {
+      this.wasGateImmune = gateImmuneNow;
+    }
+
+    // Defeat check
+    if (this.keepHp <= 0) {
+      this.keepHp = 0;
+      soundEngine.playDefeat();
+      this.finishRun(false, false);
+      return;
+    }
+
+    // Wave Clear Check: Gate Broken OR All Enemies Defeated
+    const enemiesAlive = this.units.some((u) => u.team === 'enemy' && u.hp > 0);
+    if (this.gateHp <= 0) {
+      this.onWaveCleared(true);
+    } else if (this.pendingSpawns.length === 0 && !enemiesAlive) {
+      this.onWaveCleared(false);
+    }
+  }
+
+  private updateCommanderAndTurrets(dt: number): void {
+    const enemies = this.units.filter((u) => u.team === 'enemy' && u.hp > 0);
+    const forgeLv = this.save.castleLevels.forge;
+    const forgeDmgMult =
+      forgeLv >= 5 ? 1.55 : forgeLv === 4 ? 1.38 : forgeLv === 3 ? 1.24 : forgeLv === 2 ? 1.12 : 1;
+    const forgeRateMult = forgeLv >= 5 ? 1.18 : 1;
+    const kit = ROYAL_KITS[this.save.equippedKit];
+
+    const cmdPos = this.getCommanderWorldPos();
+    if (this.monarchAtkCd > 0) this.monarchAtkCd -= dt;
+    if (this.monarchAtkCd <= 0 && enemies.length > 0) {
+      let closest: BattleUnit | null = null;
+      let bestDist = 360;
+      for (const e of enemies) {
+        const d = Math.hypot(e.x - cmdPos.x, e.y - cmdPos.footY);
+        if (d <= bestDist) {
+          bestDist = d;
+          closest = e;
+        }
+      }
+      if (closest) {
+        const blessingRateMult = this.save.equippedBlessings.includes('windstride_crest') ? 1.15 : 1;
+        this.monarchAtkCd = Math.max(0.28, kit.attackCooldown / (forgeRateMult * blessingRateMult));
+        this.monarchAttackAnim = 1;
+        this.monarchFacingLeft = closest.x < cmdPos.x;
+        this.projectiles.push({
+          team: 'player',
+          x: cmdPos.x,
+          y: cmdPos.footY - 34,
+          startX: cmdPos.x,
+          startY: cmdPos.footY - 34,
+          targetX: closest.x,
+          targetY: closest.y,
+          targetUnitId: closest.id,
+          kind: kit.id === 'warstaff' ? 'arcane' : 'arrow',
+          style: kit.id === 'warstaff' ? 'arcane_bolt' : kit.id === 'crossbow' ? 'piercing_bolt' : 'arrow',
+          knockbackY: kit.id === 'crossbow' ? -65 : 0,
+          progress: 0,
+          duration: Math.max(0.16, bestDist / 680),
+          damage: Math.round(kit.attackDamage * forgeDmgMult),
+          slowFactor: kit.id === 'warstaff' ? 0.35 : 0,
+          slowDuration: kit.id === 'warstaff' ? 2.0 : 0,
+          splashRadius: 0,
+        });
+        if (kit.id === 'warstaff') soundEngine.playArcane();
+        else soundEngine.playArrow();
+      }
+    }
+
+    // Masons' Guild Lv 2+ Flanking Keep Turrets
+    const masonsLv = this.save.castleLevels.masons;
+    if (masonsLv >= 2) {
+      const turretPos: [number, number][] = [
+        [240, 1065],
+        [600, 1065],
+      ];
+      const dmgMult =
+        masonsLv >= 5 ? 1.9 : masonsLv === 4 ? 1.55 : masonsLv === 3 ? 1.25 : 1.0;
+      const turretDmg = Math.round(16 * dmgMult);
+      for (let i = 0; i < 2; i++) {
+        this.turretCds[i] -= dt;
+        if (this.turretCds[i] > 0) continue;
+        const [tx, ty] = turretPos[i];
+        let best: BattleUnit | null = null;
+        let bestDist = 275;
+        for (const e of enemies) {
+          const d = Math.hypot(e.x - tx, e.y - ty);
+          if (d <= bestDist) {
+            bestDist = d;
+            best = e;
+          }
+        }
+        if (best) {
+          this.turretCds[i] = 0.85;
+          this.projectiles.push({
+            team: 'player',
+            x: tx,
+            y: ty - 34,
+            startX: tx,
+            startY: ty - 34,
+            targetX: best.x,
+            targetY: best.y,
+            targetUnitId: best.id,
+            kind: 'turret_bolt',
+            style: 'sunbolt',
+            progress: 0,
+            duration: Math.max(0.15, bestDist / 650),
+            damage: turretDmg,
+            slowFactor: 0,
+            slowDuration: 0,
+            splashRadius: 0,
+          });
+          soundEngine.playArrow();
+        }
+      }
+    }
+  }
+
+  private updateUnits(dt: number): void {
+    const frenzySpeedBonus = this.frenzySurgeTimer > 0 ? 1.2 : 1;
+    const cwTier = this.getSynergyTier('crownward');
+    const orcTier = this.getSynergyTier('orcs');
+    const rampagePerStack = orcTier >= 6 ? 0.3 : orcTier >= 4 ? 0.2 : orcTier >= 2 ? 0.12 : 0;
+
+    // Recompute Spartan Shield Wall spatial links
+    for (const u of this.units) {
+      u.phalanxLinked = false;
+    }
+    for (const u of this.units) {
+      if (u.team !== 'player' || u.faction !== 'solar' || u.hp <= 0) continue;
+      for (const o of this.units) {
+        if (o.team !== 'player' || o.id === u.id || o.hp <= 0) continue;
+        if (Math.hypot(o.x - u.x, o.y - u.y) <= 95) {
+          u.phalanxLinked = true;
+          break;
+        }
+      }
+    }
+
+    for (let i = this.units.length - 1; i >= 0; i--) {
+      const u = this.units[i];
+      if (u.hp <= 0) {
+        this.onUnitDefeated(u);
+        this.units.splice(i, 1);
+        continue;
+      }
+
+      if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
+      if (u.spawnAnimTimer > 0) u.spawnAnimTimer = Math.max(0, u.spawnAnimTimer - dt);
+      if (u.attackCd > 0) u.attackCd -= dt;
+      if (u.shatterTimer > 0) u.shatterTimer = Math.max(0, u.shatterTimer - dt);
+      if (u.burnTimer > 0) {
+        u.burnTimer -= dt;
+        u.hp -= u.burnDps * dt;
+        if (u.hp <= 0) {
+          this.onUnitDefeated(u);
+          this.units.splice(i, 1);
+          continue;
+        }
+      }
+      u.outOfCombatTimer += dt;
+      if (u.hasteTimer > 0) u.hasteTimer = Math.max(0, u.hasteTimer - dt);
+      if (u.rampageTimer > 0) {
+        u.rampageTimer -= dt;
+        if (u.rampageTimer <= 0) u.rampageStacks = 0;
+      }
+      // Crownward (4+) out-of-combat shield regeneration
+      if (
+        u.team === 'player' &&
+        u.faction === 'crownward' &&
+        cwTier >= 4 &&
+        u.maxShieldHp > 0 &&
+        u.shieldHp < u.maxShieldHp &&
+        u.outOfCombatTimer >= 3.0
+      ) {
+        u.shieldHp = Math.min(u.maxShieldHp, u.shieldHp + u.maxShieldHp * 0.04 * dt);
+      }
+      if (u.slowTimer > 0) {
+        u.slowTimer -= dt;
+        if (u.slowTimer <= 0) u.slowFactor = 0;
+      }
+
+      // Apply decaying knockback impulse velocity
+      if (Math.abs(u.kbVx) > 1 || Math.abs(u.kbVy) > 1) {
+        u.x += u.kbVx * dt;
+        u.y += u.kbVy * dt;
+        const damp = Math.exp(-8 * dt);
+        u.kbVx *= damp;
+        u.kbVy *= damp;
+      }
+
+      if (u.stunTimer > 0) {
+        u.stunTimer -= dt;
+        u.anim.isMoving = false;
+        u.state = 'walk';
+        u.attackElapsed = 0;
+        continue;
+      }
+
+      const unitSpeedBuff =
+        u.team === 'player'
+          ? frenzySpeedBonus *
+            (u.hasteTimer > 0 || this.hornHasteTimer > 0 ? 1.3 : 1) *
+            (1 + u.rampageStacks * rampagePerStack)
+          : 1;
+
+      // Continue active 4-frame attack animation
+      if (u.state === 'attack') {
+        u.attackElapsed += dt * (u.team === 'player' ? unitSpeedBuff : 1);
+        const progress = u.attackElapsed / Math.max(0.12, u.attackDuration);
+        if (!u.attackHitDealt && progress >= 0.34) {
+          u.attackHitDealt = true;
+          this.executeUnitAttack(u);
+        }
+        if (progress >= 1) {
+          u.state = 'walk';
+          u.attackElapsed = 0;
+          u.attackHitDealt = false;
+          u.attackCd = Math.max(
+            0.08,
+            (u.attackCooldown - u.attackDuration * 0.65) / (u.team === 'player' ? unitSpeedBuff : 1)
+          );
+        }
+        continue;
+      }
+
+      // Healer AI (Royal Cleric): heal lowest-% injured ally inside range
+      if (u.isHealer && u.team === 'player') {
+        let injured: BattleUnit | null = null;
+        let worstPct = 0.99;
+        for (const ally of this.units) {
+          if (ally.team !== 'player' || ally.id === u.id || ally.hp <= 0) continue;
+          const pct = ally.hp / Math.max(1, ally.maxHp);
+          if (pct < worstPct && Math.hypot(ally.x - u.x, ally.y - u.y) <= u.attackRange) {
+            worstPct = pct;
+            injured = ally;
+          }
+        }
+        if (injured) {
+          u.facingLeft = injured.x < u.x;
+          u.anim.isMoving = false;
+          if (u.attackCd <= 0) {
+            u.state = 'attack';
+            u.attackElapsed = 0;
+            u.attackHitDealt = false;
+            u.targetUnitId = injured.id;
+            u.targetBuilding = false;
+          }
+          continue;
+        }
+      }
+
+      // Target acquisition
+      const goalY = u.team === 'player' ? ENEMY_GATE_PORTAL_Y : COMMANDER_Y;
+      const goalX = u.team === 'player' ? this.getLaneX(u.lane, goalY) : KEEP_X;
+      const keepDx = Math.max(KEEP_FOOTPRINT.minX - u.x, 0, u.x - KEEP_FOOTPRINT.maxX);
+      const keepDy = Math.max(KEEP_FOOTPRINT.minY - u.y, 0, u.y - KEEP_FOOTPRINT.maxY);
+      const distToKeepRect = Math.hypot(keepDx, keepDy);
+      const distToBuilding =
+        u.team === 'player'
+          ? Math.max(0, u.y - ENEMY_GATE_PORTAL_Y)
+          : Math.min(Math.hypot(KEEP_X - u.x, KEEPY_TARGET(u.lane) - u.y), distToKeepRect + 36);
+
+      // Enemy baiting toward nearby player deployed buildings (max 150px for gate-only units)
+      let targetDeployed: DeployedBuilding | null = null;
+      if (u.team === 'enemy' && this.buildings.length > 0) {
+        let bestBd = u.targetGateOnly ? 150 : Math.max(185, u.sightRange);
+        for (const b of this.buildings) {
+          if (b.hp <= 0) continue;
+          const d = Math.hypot(b.x - u.x, b.y - u.y);
+          if (d < bestBd) {
+            bestBd = d;
+            targetDeployed = b;
+          }
+        }
+      }
+
+      // Player in-lane destructible cache targeting (never detours off-lane!)
+      let targetCache: LaneCache | null = null;
+      if (u.team === 'player' && this.caches.length > 0) {
+        for (const c of this.caches) {
+          if (c.hp <= 0 || c.lane !== u.lane) continue;
+          const d = Math.hypot(c.x - u.x, c.y - u.y);
+          if (d <= u.attackRange + c.radius + 14) {
+            targetCache = c;
+            break;
+          }
+        }
+      }
+
+      let targetEnemy: BattleUnit | null = null;
+      if (!u.targetGateOnly) {
+        targetEnemy = this.findBestTargetUnit(u);
+      }
+
+      // Check attack range
+      const canHitBuilding =
+        u.team === 'player'
+          ? u.y <= ENEMY_GATE_PORTAL_Y + u.attackRange + 8
+          : distToBuilding <= u.attackRange + 42;
+
+      if (targetCache && !targetEnemy) {
+        u.facingLeft = targetCache.x < u.x;
+        u.anim.isMoving = false;
+        if (u.attackCd <= 0) {
+          u.state = 'attack';
+          u.attackElapsed = 0;
+          u.attackHitDealt = false;
+          u.targetUnitId = null;
+          u.targetBuilding = false;
+          targetCache.hp -= u.damage;
+          targetCache.hitFlash = 0.14;
+          soundEngine.playEnemyHit(false);
+        }
+        continue;
+      }
+
+      if (targetDeployed && !targetEnemy) {
+        const bd = Math.hypot(targetDeployed.x - u.x, targetDeployed.y - u.y);
+        u.facingLeft = targetDeployed.x < u.x;
+        if (bd <= u.attackRange + targetDeployed.radius + 4) {
+          u.anim.isMoving = false;
+          if (u.attackCd <= 0) {
+            u.state = 'attack';
+            u.attackElapsed = 0;
+            u.attackHitDealt = false;
+            u.targetUnitId = null;
+            u.targetBuilding = false;
+            targetDeployed.hp -= u.damage;
+            targetDeployed.hitFlash = 0.14;
+            soundEngine.playEnemyHit(u.isBoss);
+          }
+          continue;
+        }
+        const moveTarget = this.getBridgeSteeredTarget(
+          u.x,
+          u.y,
+          targetDeployed.x,
+          targetDeployed.y,
+          u.lane,
+          u.ignoresRiver
+        );
+        this.moveUnitToward(u, moveTarget.x, moveTarget.y, dt, frenzySpeedBonus);
+        continue;
+      }
+
+      if (targetEnemy) {
+        const d = Math.hypot(targetEnemy.x - u.x, targetEnemy.y - u.y);
+        u.facingLeft = targetEnemy.x < u.x;
+        if (d <= u.attackRange + targetEnemy.radius * 0.85) {
+          u.anim.isMoving = false;
+          if (u.attackCd <= 0) {
+            u.state = 'attack';
+            u.attackElapsed = 0;
+            u.attackHitDealt = false;
+            u.targetUnitId = targetEnemy.id;
+            u.targetBuilding = false;
+          }
+          continue;
+        }
+        // Chase target (with bridge funneling if crossing river, unless River-Glider)
+        const moveTarget = this.getBridgeSteeredTarget(
+          u.x,
+          u.y,
+          targetEnemy.x,
+          targetEnemy.y,
+          u.lane,
+          u.ignoresRiver
+        );
+        this.moveUnitToward(u, moveTarget.x, moveTarget.y, dt, frenzySpeedBonus);
+      } else if (canHitBuilding) {
+        u.facingLeft = goalX < u.x;
+        u.anim.isMoving = false;
+        if (u.attackCd <= 0) {
+          u.state = 'attack';
+          u.attackElapsed = 0;
+          u.attackHitDealt = false;
+          u.targetUnitId = null;
+          u.targetBuilding = true;
+        }
+      } else {
+        const moveTarget = this.getBridgeSteeredTarget(
+          u.x,
+          u.y,
+          goalX,
+          goalY,
+          u.lane,
+          u.ignoresRiver
+        );
+        this.moveUnitToward(u, moveTarget.x, moveTarget.y, dt, frenzySpeedBonus);
+      }
+    }
+  }
+
+  private findBestTargetUnit(u: BattleUnit): BattleUnit | null {
+    let best: BattleUnit | null = null;
+    let bestScore = Infinity;
+    for (const other of this.units) {
+      if (other.team === u.team || other.hp <= 0) continue;
+      const d = Math.hypot(other.x - u.x, other.y - u.y);
+      if (d > u.sightRange + other.radius) continue;
+      // Prefer targets in same lane / same side of river slightly
+      const lanePenalty = other.lane === u.lane ? 0 : 48;
+      const score = d + lanePenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        best = other;
+      }
+    }
+    return best;
+  }
+
+  private segmentIntersectsKeep(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    pad = 4
+  ): boolean {
+    const minX = KEEP_FOOTPRINT.minX - pad;
+    const maxX = KEEP_FOOTPRINT.maxX + pad;
+    const minY = KEEP_FOOTPRINT.minY - pad;
+    const maxY = KEEP_FOOTPRINT.maxY + pad;
+
+    let t0 = 0;
+    let t1 = 1;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const p = [-dx, dx, -dy, dy];
+    const q = [x1 - minX, maxX - x1, y1 - minY, maxY - y1];
+    for (let i = 0; i < 4; i++) {
+      if (Math.abs(p[i]) < 1e-6) {
+        if (q[i] < 0) return false;
+      } else {
+        const t = q[i] / p[i];
+        if (p[i] < 0) {
+          if (t > t1) return false;
+          if (t > t0) t0 = t;
+        } else {
+          if (t < t0) return false;
+          if (t < t1) t1 = t;
+        }
+      }
+    }
+    return t0 <= t1;
+  }
+
+  private steerAroundKeep(
+    x: number,
+    y: number,
+    tx: number,
+    ty: number,
+    lane: 0 | 1
+  ): { x: number; y: number } {
+    if (isInsideKeepFootprint(tx, ty, 0)) {
+      return { x: tx, y: ty };
+    }
+    if (!this.segmentIntersectsKeep(x, y, tx, ty, 4)) {
+      return { x: tx, y: ty };
+    }
+
+    const leftX = KEEP_FOOTPRINT.minX - 20;
+    const rightX = KEEP_FOOTPRINT.maxX + 20;
+    const topY = KEEP_FOOTPRINT.minY - 18;
+    const botY = KEEP_FOOTPRINT.maxY + 18;
+
+    // Case 1: Unit is inside the Keep's X-band — clear horizontally without flipping sides later
+    if (x > KEEP_FOOTPRINT.minX - 10 && x < KEEP_FOOTPRINT.maxX + 10) {
+      let sideX: number;
+      if (
+        ty >= KEEP_FOOTPRINT.minY - 10 &&
+        ty <= KEEP_FOOTPRINT.maxY + 10 &&
+        (tx < KEEP_FOOTPRINT.minX || tx > KEEP_FOOTPRINT.maxX)
+      ) {
+        sideX = tx < KEEP_X ? leftX : rightX;
+      } else {
+        const leftCost = Math.abs(x - leftX) + Math.abs(tx - leftX);
+        const rightCost = Math.abs(x - rightX) + Math.abs(tx - rightX);
+        sideX =
+          Math.abs(leftCost - rightCost) < 8
+            ? lane === 0
+              ? leftX
+              : rightX
+            : leftCost < rightCost
+            ? leftX
+            : rightX;
+      }
+      if (y >= KEEP_FOOTPRINT.maxY - 4) {
+        return { x: sideX, y: Math.max(botY, Math.min(DEPLOY_MAX_Y, y)) };
+      }
+      if (y <= KEEP_FOOTPRINT.minY + 4) {
+        return { x: sideX, y: Math.min(topY, y) };
+      }
+      return { x: sideX, y };
+    }
+
+    // Case 2: Unit is outside the Keep's X-band — keep it on its current side while clearing vertically
+    const curSideX = x < KEEP_X ? leftX : rightX;
+    if (y > KEEP_FOOTPRINT.minY - 4 && ty < KEEP_FOOTPRINT.minY - 4) {
+      return { x: curSideX, y: topY };
+    }
+    if (y < KEEP_FOOTPRINT.maxY + 4 && ty > KEEP_FOOTPRINT.maxY + 4) {
+      return { x: curSideX, y: botY };
+    }
+
+    // Same-band horizontal wrap (unit on one side of Keep, target on the opposite side)
+    const useTop =
+      Math.abs(y - topY) + Math.abs(ty - topY) <= Math.abs(y - botY) + Math.abs(ty - botY);
+    const cornerY = useTop ? topY : botY;
+    if (y > topY + 6 && y < botY - 6) {
+      return { x: curSideX, y: cornerY };
+    }
+    const farX = tx < KEEP_X ? leftX : rightX;
+    return { x: farX, y: cornerY };
+  }
+
+  private getBridgeSteeredTarget(
+    x: number,
+    y: number,
+    tx: number,
+    ty: number,
+    lane: 0 | 1,
+    ignoresRiver = false
+  ): { x: number; y: number } {
+    let targetX = tx;
+    let targetY = ty;
+    if (!ignoresRiver) {
+      const uAbove = y < RIVER_CENTER_Y;
+      const tAbove = ty < RIVER_CENTER_Y;
+      if (uAbove !== tAbove) {
+        const bridgeX = this.getLaneX(lane, RIVER_CENTER_Y);
+        const halfW = this.getBridgeHalfW(lane);
+        if (Math.abs(x - bridgeX) > halfW * 0.55) {
+          targetX = bridgeX;
+          targetY = uAbove ? RIVER_TOP - 8 : RIVER_BOTTOM + 8;
+        } else {
+          targetX = bridgeX;
+          targetY = tAbove ? RIVER_TOP - 16 : RIVER_BOTTOM + 16;
+        }
+      }
+    }
+    return this.steerAroundKeep(x, y, targetX, targetY, lane);
+  }
+
+  private moveUnitToward(
+    u: BattleUnit,
+    tx: number,
+    ty: number,
+    dt: number,
+    frenzySpeedBonus: number
+  ): void {
+    const dx = tx - u.x;
+    const dy = ty - u.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1) {
+      u.anim.isMoving = false;
+      return;
+    }
+    const slowMult = 1 - u.slowFactor;
+    const laneHaste = this.getLaneBuff(u.lane) === 'haste' ? 1.2 : 1.0;
+    const rampagePerStack =
+      u.team === 'player'
+        ? this.getSynergyTier('orcs') >= 6
+          ? 0.3
+          : this.getSynergyTier('orcs') >= 4
+          ? 0.2
+          : this.getSynergyTier('orcs') >= 2
+          ? 0.12
+          : 0
+        : 0;
+    const teamSpeed =
+      u.team === 'player'
+        ? frenzySpeedBonus *
+          laneHaste *
+          (u.hasteTimer > 0 || this.hornHasteTimer > 0 ? 1.3 : 1) *
+          (1 + u.rampageStacks * rampagePerStack)
+        : laneHaste;
+    const step = Math.min(dist, u.speed * slowMult * teamSpeed * dt);
+    u.x += (dx / dist) * step;
+    u.y += (dy / dist) * step;
+    if (Math.abs(dx) > 1.5) u.facingLeft = dx < 0;
+    const animCfg = u.isBoss ? BOSS_WALK_ANIM : u.team === 'player' ? SOLDIER_WALK_ANIM : ENEMY_WALK_ANIM;
+    advanceWalkState(u.anim, step, animCfg);
+  }
+
+  private executeUnitAttack(u: BattleUnit): void {
+    // Healer orb cast (Royal Cleric)
+    if (u.isHealer && u.team === 'player') {
+      const ally = u.targetUnitId ? this.units.find((o) => o.id === u.targetUnitId && o.hp > 0) : null;
+      if (ally) {
+        soundEngine.playArcane();
+        const dist = Math.hypot(ally.x - u.x, ally.y - u.y);
+        this.projectiles.push({
+          team: 'player',
+          x: u.x,
+          y: u.y - 22,
+          startX: u.x,
+          startY: u.y - 22,
+          targetX: ally.x,
+          targetY: ally.y - 14,
+          targetUnitId: ally.id,
+          attackerId: u.id,
+          isHeal: true,
+          kind: 'arcane',
+          style: 'heal_orb',
+          progress: 0,
+          duration: Math.max(0.14, dist / 520),
+          damage: u.damage,
+          slowFactor: 0,
+          slowDuration: 0,
+          splashRadius: 0,
+        });
+      }
+      return;
+    }
+
+    // Sapper suicidal detonation!
+    if (u.isSapper) {
+      soundEngine.playBombardImpact();
+      this.spawnRing(u.x, u.y, u.splashRadius, '#ff9f43', 5);
+      this.spawnStarburst(u.x, u.y, u.splashRadius * 0.85, '#ffe694', 10);
+      this.triggerShake(0.14, 4.5);
+
+      if (u.targetBuilding) {
+        if (u.team === 'player') {
+          this.damageGate(Math.round(u.damage * u.gateDmgMult));
+        } else {
+          this.damageKeep(u.damage);
+        }
+      }
+      for (const other of this.units) {
+        if (other.team === u.team || other.hp <= 0) continue;
+        if (Math.hypot(other.x - u.x, other.y - u.y) <= u.splashRadius + other.radius) {
+          const dx = other.x - u.x;
+          const dy = other.y - u.y;
+          const d = Math.max(1, Math.hypot(dx, dy));
+          this.damageUnit(other, u.damage, (dx / d) * u.knockbackForce, (dy / d) * u.knockbackForce);
+        }
+      }
+
+      // Splitting Sappers Heroic Perk!
+      if (u.team === 'player') {
+        const splitLv = this.getPerkLevel('splitting_sappers');
+        if (splitLv > 0) {
+          const gobStats = getCardStatsAtLevel('goblin_swarm', this.save.cardLevels.goblin_swarm ?? 1);
+          const customStats = { ...gobStats, spawnCount: splitLv };
+          this.spawnPlayerCardUnits('goblin_swarm', u.lane, u.x, u.y + 18, customStats, true);
+          this.spawnFloatingText(u.x, u.y - 30, `+${splitLv} GOBLINS!`, '#88f080');
+        }
+      }
+
+      u.hp = 0;
+      return;
+    }
+
+    if (u.isRanged) {
+      soundEngine.playArrow();
+      const target = u.targetUnitId ? this.units.find((o) => o.id === u.targetUnitId) : null;
+      const tx = target ? target.x : u.team === 'player' ? LANE_X[u.lane] : KEEP_X;
+      const ty = target ? target.y : u.team === 'player' ? ENEMY_GATE_Y : KEEP_Y - 35;
+      const dist = Math.hypot(tx - u.x, ty - u.y);
+      const empoweredWizard = u.team === 'player' && u.faction === 'pyre' && u.arcaneCharges >= 3;
+      if (empoweredWizard) u.arcaneCharges = 0;
+
+      const projStyle: ProjectileStyle = u.isPiercing
+        ? 'piercing_bolt'
+        : u.faction === 'pyre' || empoweredWizard
+        ? empoweredWizard || u.splashRadius > 0
+          ? 'ember_bolt'
+          : 'arcane_bolt'
+        : u.team === 'player'
+        ? 'arrow'
+        : 'enemy_bolt';
+
+      const fireBolt = (offsetX = 0) => {
+        this.projectiles.push({
+          team: u.team,
+          x: u.x,
+          y: u.y - 20,
+          startX: u.x,
+          startY: u.y - 20,
+          targetX: tx + offsetX,
+          targetY: ty,
+          targetUnitId: target?.id,
+          targetBuilding: u.targetBuilding ? (u.team === 'player' ? 'gate' : 'keep') : undefined,
+          attackerId: u.id,
+          isPiercing: u.isPiercing,
+          kind: u.faction === 'pyre' || empoweredWizard ? 'arcane' : u.team === 'player' ? 'arrow' : 'enemy_bolt',
+          style: projStyle,
+          progress: 0,
+          duration: Math.max(0.14, dist / 600),
+          damage: empoweredWizard ? Math.round(u.damage * 1.8) : u.damage,
+          slowFactor: 0,
+          slowDuration: 0,
+          splashRadius: empoweredWizard ? 85 : u.splashRadius,
+        });
+      };
+      fireBolt(0);
+
+      // Twin Bolts Epic perk
+      if (u.team === 'player' && u.cardId === 'crossbow') {
+        const twinLv = this.getPerkLevel('twin_bolts');
+        const chance = twinLv === 1 ? 0.35 : twinLv === 2 ? 0.65 : twinLv >= 3 ? 1 : 0;
+        if (Math.random() < chance) {
+          fireBolt((Math.random() - 0.5) * 14);
+        }
+      }
+      return;
+    }
+
+    // Melee Attack
+    if (u.isBoss || u.cardId === 'elf_treant' || u.cardId === 'wiz_golem') {
+      soundEngine.playHeavySlam();
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
+      this.triggerShake(0.12, 4);
+    } else {
+      soundEngine.playSword(u.team === 'player');
+    }
+
+    const heavyImpactLv = u.team === 'player' ? this.getPerkLevel('heavy_impact') : 0;
+    const orcCapstoneCleave =
+      u.team === 'player' && this.getSynergyTier('orcs') >= 6 && u.rampageStacks >= 3;
+    const extraSplash =
+      heavyImpactLv > 0
+        ? Math.max(u.splashRadius, 62)
+        : orcCapstoneCleave
+        ? Math.max(u.splashRadius, 56)
+        : u.splashRadius;
+    const splashPct =
+      heavyImpactLv === 1
+        ? 0.2
+        : heavyImpactLv === 2
+        ? 0.35
+        : heavyImpactLv >= 3
+        ? 0.5
+        : orcCapstoneCleave
+        ? 0.45
+        : 0;
+    const kbBoost = heavyImpactLv > 0 ? 1.45 : 1;
+
+    if (u.targetBuilding) {
+      if (u.team === 'player') {
+        this.damageGate(Math.round(u.damage * u.gateDmgMult));
+        this.spawnStarburst(u.x, ENEMY_GATE_PORTAL_Y, u.isBoss ? 48 : 30, '#fff2ad', 7);
+      } else {
+        this.damageKeep(u.damage);
+        this.spawnStarburst(u.x, COMMANDER_Y + 12, u.isBoss ? 48 : 28, '#ff9c8a', 7);
+        // Keep melee retaliatory thorns bounce (scaled by Masons' Guild)
+        const thornsDmg = 14 + this.save.castleLevels.masons * 10;
+        this.damageUnit(u, thornsDmg, 0, -95);
+        this.spawnRing(u.x, u.y, 30, '#ffd54f', 2.5);
+      }
+      return;
+    }
+
+    const primary = u.targetUnitId ? this.units.find((o) => o.id === u.targetUnitId && o.hp > 0) : null;
+    if (primary) {
+      u.attackCounter++;
+      const empoweredWizard = u.team === 'player' && u.faction === 'pyre' && u.arcaneCharges >= 3;
+      if (empoweredWizard) u.arcaneCharges = 0;
+      const isChargeHit = u.chargeReady;
+      if (isChargeHit) u.chargeReady = false;
+      const dmgMult = (isChargeHit ? 1.8 : 1) * (empoweredWizard ? 1.8 : 1);
+      const kbMult = isChargeHit ? 1.6 : 1;
+
+      const dx = primary.x - u.x;
+      const dy = primary.y - u.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const kbMag = (u.knockbackForce * kbBoost * kbMult) / Math.max(0.8, primary.mass * 0.55);
+      this.damageUnit(primary, Math.round(u.damage * dmgMult), (dx / d) * kbMag, (dy / d) * kbMag, u, empoweredWizard);
+      if (u.stunOnHit > 0 || (isChargeHit && u.cardId === 'sun_knight')) {
+        primary.stunTimer = Math.max(primary.stunTimer, Math.max(0.6, u.stunOnHit));
+      }
+      this.spawnStarburst(primary.x, primary.y - 16, u.isBoss || empoweredWizard ? 52 : 26, empoweredWizard ? '#ff9842' : '#fff3b8', 7);
+
+      // Spartan (6) Capstone: piercing spear thrust every 4th linked attack!
+      if (u.team === 'player' && u.faction === 'solar' && u.phalanxLinked && this.getSynergyTier('solar') >= 6 && u.attackCounter % 4 === 0) {
+        this.spawnRing(primary.x, primary.y - 18, 95, '#ffd54f', 4);
+        for (const other of this.units) {
+          if (other.team !== 'enemy' || other.id === primary.id || other.hp <= 0) continue;
+          if (other.y < u.y && Math.abs(other.x - u.x) <= 55 && Math.hypot(other.x - u.x, other.y - u.y) <= 135) {
+            this.damageUnit(other, Math.round(u.damage * 0.9), 0, -60, u);
+          }
+        }
+      }
+
+      if (extraSplash > 0 || empoweredWizard) {
+        const sRadius = empoweredWizard ? Math.max(extraSplash, 85) : extraSplash;
+        const sDmg = Math.round(u.damage * (empoweredWizard ? 0.9 : u.splashRadius > 0 ? 0.65 : splashPct));
+        for (const other of this.units) {
+          if (other.team === u.team || other.id === primary.id || other.hp <= 0) continue;
+          if (Math.hypot(other.x - primary.x, other.y - primary.y) <= sRadius) {
+            const ox = other.x - u.x;
+            const oy = other.y - u.y;
+            const od = Math.max(1, Math.hypot(ox, oy));
+            const okb = (u.knockbackForce * 0.75 * kbBoost) / Math.max(0.8, other.mass * 0.55);
+            this.damageUnit(other, sDmg, (ox / od) * okb, (oy / od) * okb, u, empoweredWizard);
+          }
+        }
+      }
+
+      if (empoweredWizard && this.getSynergyTier('pyre') >= 4) {
+        this.bannerZones.push({
+          x: primary.x,
+          y: primary.y,
+          radius: 75,
+          life: 3.0,
+          maxLife: 3.0,
+          pulseTimer: 0.4,
+          kind: 'ember',
+          dps: Math.round(u.damage * 0.35),
+        });
+      }
+    }
+  }
+
+  private damageUnit(
+    target: BattleUnit,
+    rawAmount: number,
+    kbX = 0,
+    kbY = 0,
+    attacker?: BattleUnit,
+    empoweredSpellfire = false
+  ): void {
+    if (target.hp <= 0) return;
+
+    if (target.firstHitShield) {
+      target.firstHitShield = false;
+      this.spawnRing(target.x, target.y - 10, 32, '#99dbff', 3);
+      this.spawnFloatingText(target.x, target.y - 38, 'BLOCK!', '#99dbff');
+      return;
+    }
+
+    let dmg = rawAmount;
+
+    // Elves Hunter's Mark -> Guaranteed Crit on every 3rd hit!
+    if (attacker && attacker.team === 'player' && attacker.faction === 'sylvan' && target.team === 'enemy') {
+      target.markStacks++;
+      if (target.markStacks >= 3) {
+        target.markStacks = 0;
+        const elfTier = this.getSynergyTier('sylvan');
+        const critMult = elfTier >= 6 ? 2.75 : elfTier >= 4 ? 2.1 : elfTier >= 2 ? 1.6 : 1.35;
+        dmg *= critMult;
+        this.critsTriggeredThisRun++;
+        soundEngine.playCrit();
+        this.spawnStarburst(target.x, target.y - 20, 42, '#76f0a5', 9);
+        this.spawnFloatingText(target.x, target.y - 46, 'CRIT!', '#76f0a5');
+
+        // Boon: Starleaf Burst (AoE splash on crit)
+        const critBurstLv = this.getPerkLevel('elf_crit_burst');
+        if (critBurstLv > 0) {
+          this.spawnRing(target.x, target.y, 68, '#4fd18a', 3.5);
+          const splash = Math.round(dmg * (0.35 + 0.15 * critBurstLv));
+          for (const near of this.units) {
+            if (near.team !== 'enemy' || near.id === target.id || near.hp <= 0) continue;
+            if (Math.hypot(near.x - target.x, near.y - target.y) <= 68) {
+              near.hp -= splash;
+              near.hitFlash = 0.1;
+            }
+          }
+        }
+        // Boon: Ricochet Marks
+        const ricoLv = this.getPerkLevel('elf_ricochet_marks');
+        if (ricoLv > 0) {
+          let jumped = 0;
+          for (const near of this.units) {
+            if (near.team !== 'enemy' || near.id === target.id || near.hp <= 0) continue;
+            if (Math.hypot(near.x - target.x, near.y - target.y) <= 135 && jumped < 1 + ricoLv) {
+              near.markStacks = Math.min(3, near.markStacks + 1);
+              jumped++;
+            }
+          }
+        }
+        if (target.hp - dmg <= 0 && elfTier >= 6) {
+          let bounced = 0;
+          for (const near of this.units) {
+            if (near.team !== 'enemy' || near.id === target.id || near.hp <= 0) continue;
+            if (Math.hypot(near.x - target.x, near.y - target.y) <= 135 && bounced < 2) {
+              near.markStacks = Math.min(3, near.markStacks + 2);
+              near.hp -= Math.round(dmg * 0.45);
+              bounced++;
+            }
+          }
+        }
+      }
+    }
+
+    // Spartan Shield Wall bonus dmg on attacker
+    if (attacker && attacker.team === 'player' && attacker.faction === 'solar' && attacker.phalanxLinked) {
+      const sTier = this.getSynergyTier('solar');
+      dmg *= sTier >= 6 ? 1.38 : sTier >= 4 ? 1.24 : sTier >= 2 ? 1.12 : 1;
+    }
+
+    // Wizard (6) Capstone Chain Ignition + Chain Sparks Boon
+    if (empoweredSpellfire && target.burnTimer > 0 && this.getSynergyTier('pyre') >= 6) {
+      dmg *= 1.5;
+      this.chainDiscountReady = true;
+      this.spawnStarburst(target.x, target.y - 18, 56, '#ff9842', 11);
+      this.spawnFloatingText(target.x, target.y - 48, 'IGNITE!', '#ff9842');
+    }
+    if (empoweredSpellfire && this.getPerkLevel('wiz_chain_sparks') > 0 && target.team === 'enemy') {
+      const chainCap = 1 + this.getPerkLevel('wiz_chain_sparks');
+      let chained = 0;
+      for (const near of this.units) {
+        if (near.team !== 'enemy' || near.id === target.id || near.hp <= 0) continue;
+        if (Math.hypot(near.x - target.x, near.y - target.y) <= 130 && chained < chainCap) {
+          near.hp -= Math.round(dmg * 0.45);
+          near.hitFlash = 0.1;
+          this.spawnRing(near.x, near.y, 28, '#ffb74d', 2.5);
+          chained++;
+        }
+      }
+    }
+
+    // Dawn Lance boon: Human melee opening hit stuns briefly
+    if (
+      attacker &&
+      attacker.team === 'player' &&
+      attacker.chargeReady &&
+      this.getPerkLevel('human_lance_impact') > 0 &&
+      (attacker.cardId === 'guard' || attacker.cardId === 'squire_trio' || attacker.cardId === 'sun_knight')
+    ) {
+      target.stunTimer = Math.max(target.stunTimer, 0.75);
+      attacker.chargeReady = false;
+    }
+
+    // Armor Shatter vulnerability (+20% non-stacking, boosted by Sun Shatter boon)
+    if (target.shatterTimer > 0) {
+      dmg *= 1.2 + 0.12 * this.getPerkLevel('spartan_sun_shatter');
+    }
+
+    // Solon passive or Sun Shatter boon applies shatter
+    if (
+      attacker &&
+      attacker.team === 'player' &&
+      target.team === 'enemy' &&
+      ((this.activeCommander === 'solon' && attacker.isRanged) ||
+        (attacker.faction === 'solar' && this.getPerkLevel('spartan_sun_shatter') > 0))
+    ) {
+      target.shatterTimer = Math.max(target.shatterTimer, 4.0);
+    }
+
+    // Target armor, Spartan Shield Wall, Ward lane buff & Leos Charge dmg reduction
+    let effArmor = target.armorPct;
+    if (this.getLaneBuff(target.lane) === 'ward') effArmor += 0.15;
+    if (target.team === 'player' && target.faction === 'solar' && target.phalanxLinked) {
+      const sTier = this.getSynergyTier('solar');
+      effArmor += sTier >= 6 ? 0.3 : sTier >= 4 ? 0.2 : sTier >= 2 ? 0.1 : 0;
+      const pWallLv = this.getPerkLevel('spartan_phalanx_wall');
+      if (pWallLv > 0) {
+        effArmor += 0.1 * pWallLv;
+        if (attacker && !attacker.isRanged && attacker.hp > 0) {
+          attacker.hp -= Math.round(rawAmount * 0.1 * pWallLv);
+        }
+      }
+    }
+    if (target.team === 'player' && this.shieldWallTimer > 0) effArmor += 0.35;
+    dmg *= 1 - Math.min(0.65, effArmor);
+
+    // Leos Unbroken Line: 30% damage shared across linked allies!
+    if (
+      target.team === 'player' &&
+      this.activeCommander === 'leos' &&
+      target.phalanxLinked
+    ) {
+      const allies = this.units.filter(
+        (a) => a.team === 'player' && a.id !== target.id && a.hp > 0 && Math.hypot(a.x - target.x, a.y - target.y) <= 105
+      );
+      if (allies.length > 0) {
+        const shared = dmg * 0.3;
+        dmg -= shared;
+        const perAlly = shared / allies.length;
+        for (const a of allies) a.hp -= perAlly;
+      }
+      kbX *= 0.2;
+      kbY *= 0.2;
+    }
+
+    const hadShield = target.shieldHp > 0;
+    if (hadShield) {
+      const absorbed = Math.min(target.shieldHp, dmg);
+      target.shieldHp -= absorbed;
+      dmg -= absorbed;
+      if (attacker && !attacker.isRanged) {
+        attacker.slowTimer = Math.max(attacker.slowTimer, 2.2);
+        attacker.slowFactor = Math.max(attacker.slowFactor, 0.35);
+      }
+      if (target.shieldHp <= 0 && target.team === 'player') {
+        soundEngine.playShieldBreak();
+        this.spawnRing(target.x, target.y, 125, '#ffe082', 4);
+        const healWave = this.getSynergyTier('crownward') >= 6;
+        const aureliaHaste = this.activeCommander === 'aurelia';
+        const novaLv = this.getPerkLevel('human_aegis_nova');
+        if (novaLv > 0) {
+          const novaDmg = Math.round(target.maxHp * 0.18 * novaLv);
+          for (const foe of this.units) {
+            if (foe.team !== 'enemy' || foe.hp <= 0) continue;
+            if (Math.hypot(foe.x - target.x, foe.y - target.y) <= 125) {
+              foe.hp -= novaDmg;
+              foe.kbVy -= 110;
+              foe.hitFlash = 0.12;
+            }
+          }
+          this.spawnFloatingText(target.x, target.y - 54, 'AEGIS NOVA!', '#ffe082');
+        }
+        if (healWave || aureliaHaste) {
+          for (const ally of this.units) {
+            if (ally.team !== 'player' || ally.hp <= 0) continue;
+            if (Math.hypot(ally.x - target.x, ally.y - target.y) <= 140) {
+              if (healWave) ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.12);
+              if (aureliaHaste) ally.hasteTimer = Math.max(ally.hasteTimer, 3.0);
+            }
+          }
+          if (healWave) this.spawnFloatingText(target.x, target.y - 44, 'AEGIS PULSE!', '#ffe082');
+        }
+      }
+    }
+
+    target.outOfCombatTimer = 0;
+    target.hp -= dmg;
+    target.hitFlash = 0.12;
+    target.kbVx += kbX;
+    target.kbVy += kbY;
+    soundEngine.playEnemyHit(rawAmount >= 45);
+  }
+
+  private damageGate(amount: number): void {
+    if (this.gateHp <= 0 || amount <= 0) return;
+    if (this.isEnemyGateImmune()) {
+      if (this.elapsed - this.gateImmuneAlertAt >= 0.65) {
+        this.gateImmuneAlertAt = this.elapsed;
+        this.spawnRing(420, ENEMY_GATE_Y, 130, '#ffd54f', 4);
+        this.spawnFloatingText(
+          420 + (Math.random() - 0.5) * 60,
+          ENEMY_GATE_Y - 14,
+          'IMMUNE! DEFEAT BOSS',
+          '#ffd54f'
+        );
+      }
+      return;
+    }
+    this.gateHp = Math.max(0, this.gateHp - amount);
+    this.gateHitFlash = 0.16;
+    this.spawnFloatingText(420 + (Math.random() - 0.5) * 80, ENEMY_GATE_Y - 12, `-${amount}`, '#ffd54f');
+  }
+
+  private damageKeep(rawAmount: number): void {
+    if (this.keepHp <= 0 || rawAmount <= 0) return;
+    const masonsLv = this.save.castleLevels.masons;
+    const armor =
+      masonsLv >= 5 ? 0.26 : masonsLv === 4 ? 0.2 : masonsLv === 3 ? 0.14 : masonsLv === 2 ? 0.08 : 0;
+    const ward = this.save.equippedBlessings.includes('masonry_ward') ? 0.15 : 0;
+    const dmg = Math.max(1, Math.round(rawAmount * (1 - Math.min(0.55, armor + ward))));
+    this.keepHp = Math.max(0, this.keepHp - dmg);
+    this.keepHitFlash = 0.18;
+    this.triggerShake(0.14, 5);
+    this.spawnFloatingText(KEEP_X + (Math.random() - 0.5) * 60, KEEP_Y - 72, `-${dmg}`, '#ff6b6b');
+  }
+
+  private onUnitDefeated(u: BattleUnit): void {
+    const pushDir = u.team === 'enemy' ? -1 : 1;
+    this.koUnits.push({
+      x: u.x,
+      y: u.y - 12,
+      vx: (Math.random() - 0.5) * 140 + (u.facingLeft ? 85 : -85),
+      vy: pushDir * 130 - 170,
+      rotation: 0,
+      vRot: (u.facingLeft ? 1 : -1) * (8 + Math.random() * 5),
+      life: 0.45,
+      maxLife: 0.45,
+      spriteKey: u.walkSpriteKey,
+      fallbackKey: u.fallbackWalkKey,
+      placeholderTint: u.placeholderTint,
+      drawSize: u.drawSize,
+      facingLeft: u.facingLeft,
+    });
+    this.spawnDustBurst(u.x, u.y, 7, u.team === 'enemy' ? '#ffe082' : '#9ad0ff');
+
+    if (u.team === 'enemy') {
+      const def = ENEMY_DEFS[u.unitKind as EnemyType];
+      soundEngine.playEnemyDeath(u.isBoss);
+      this.enemiesKilled++;
+      this.runScore += def?.scoreValue ?? 20;
+    } else {
+      // Orcs (2/4/6) Rampage on KO (capped at 3 stacks)
+      if (u.faction === 'orcs' && this.getSynergyTier('orcs') >= 2) {
+        const leechPct = 0.06 * this.getPerkLevel('orc_bloodlust_leech');
+        for (const ally of this.units) {
+          if (ally.team !== 'player' || ally.id === u.id || ally.hp <= 0) continue;
+          if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 165) {
+            ally.rampageStacks = Math.min(3, ally.rampageStacks + 1);
+            ally.rampageTimer = 3.5;
+            if (leechPct > 0) ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * leechPct);
+          }
+        }
+        this.spawnRing(u.x, u.y, 110, '#8fe05a', 3);
+      }
+      // Wizard Phoenix Rekindle boon: orange ember burst on KO
+      if (u.faction === 'pyre' && this.getPerkLevel('wiz_phoenix_rekindle') > 0) {
+        soundEngine.playFireball();
+        this.spawnRing(u.x, u.y, 82, '#ff8a42', 4);
+        const burst = Math.round(u.damage * 0.65);
+        for (const e of this.units) {
+          if (e.team !== 'enemy' || e.hp <= 0) continue;
+          if (Math.hypot(e.x - u.x, e.y - u.y) <= 82) {
+            e.hp -= burst;
+            e.hitFlash = 0.12;
+          }
+        }
+      }
+      // Chief Tinkerspark Passive: KO'd Goblins/Sappers stun nearby enemies
+      if (
+        this.activeCommander === 'tinkerspark' &&
+        (u.unitKind === 'goblin' || u.unitKind === 'sapper')
+      ) {
+        this.spawnRing(u.x, u.y, 90, '#d7ccc8', 4);
+        for (const e of this.units) {
+          if (e.team === 'enemy' && e.hp > 0 && Math.hypot(e.x - u.x, e.y - u.y) <= 90 + e.radius) {
+            e.stunTimer = Math.max(e.stunTimer, 1.4);
+          }
+        }
+      }
+    }
+  }
+
+  private resolveMassSeparation(dt: number): void {
+    const n = this.units.length;
+    for (let i = 0; i < n; i++) {
+      const a = this.units[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = this.units[j];
+        const minDist = (a.radius + b.radius) * 0.92;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.001 && dist < minDist) {
+          const overlap = minDist - dist;
+          const totalMass = a.mass + b.mass;
+          const pushA = (b.mass / totalMass) * overlap * Math.min(1, dt * 10);
+          const pushB = (a.mass / totalMass) * overlap * Math.min(1, dt * 10);
+          const nx = dx / dist;
+          const ny = dy / dist;
+          a.x -= nx * pushA;
+          a.y -= ny * pushA;
+          b.x += nx * pushB;
+          b.y += ny * pushB;
+        }
+      }
+    }
+
+    // Clamp all units inside playable corridor, push outside Keep footprint, and keep non-gliding river crossers on bridges
+    for (const u of this.units) {
+      if (!u.ignoresRiver && u.y > RIVER_TOP + 6 && u.y < RIVER_BOTTOM - 6) {
+        const bx = this.getLaneX(u.lane, RIVER_CENTER_Y);
+        const halfW = this.getBridgeHalfW(u.lane);
+        u.x = Math.max(bx - halfW + 14, Math.min(bx + halfW - 14, u.x));
+      } else {
+        u.x = Math.max(PLAY_MIN_X, Math.min(PLAY_MAX_X, u.x));
+      }
+      const keepPad = Math.min(10, u.radius * 0.35);
+      if (isInsideKeepFootprint(u.x, u.y, keepPad)) {
+        const leftD = Math.abs(u.x - (KEEP_FOOTPRINT.minX - keepPad));
+        const rightD = Math.abs(KEEP_FOOTPRINT.maxX + keepPad - u.x);
+        const topD = Math.abs(u.y - (KEEP_FOOTPRINT.minY - keepPad));
+        const botD = Math.abs(KEEP_FOOTPRINT.maxY + keepPad - u.y);
+        const minD = Math.min(leftD, rightD, topD, botD);
+        const pushFactor = Math.min(1, dt * 14);
+        if (minD === leftD) u.x += (KEEP_FOOTPRINT.minX - keepPad - 2 - u.x) * pushFactor;
+        else if (minD === rightD) u.x += (KEEP_FOOTPRINT.maxX + keepPad + 2 - u.x) * pushFactor;
+        else if (minD === topD) u.y += (KEEP_FOOTPRINT.minY - keepPad - 2 - u.y) * pushFactor;
+        else u.y += (KEEP_FOOTPRINT.maxY + keepPad + 2 - u.y) * pushFactor;
+      }
+      u.y = Math.max(ENEMY_GATE_PORTAL_Y - 12, Math.min(DEPLOY_MAX_Y, u.y));
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      // Time Warp freezes enemy projectiles
+      if (p.team === 'enemy' && this.timeWarpTimer > 0) continue;
+
+      p.progress += dt / Math.max(0.05, p.duration);
+      if (p.targetUnitId) {
+        const t = this.units.find((u) => u.id === p.targetUnitId && u.hp > 0);
+        if (t) {
+          p.targetX = t.x;
+          p.targetY = t.y - 16;
+        }
+      }
+      p.x = p.startX + (p.targetX - p.startX) * Math.min(1, p.progress);
+      p.y =
+        p.startY +
+        (p.targetY - p.startY) * Math.min(1, p.progress) -
+        Math.sin(Math.min(1, p.progress) * Math.PI) * 28;
+
+      if (p.progress >= 1) {
+        const attacker = p.attackerId ? this.units.find((u) => u.id === p.attackerId) : undefined;
+        if (p.isHeal && p.targetUnitId) {
+          const ally = this.units.find((u) => u.id === p.targetUnitId && u.hp > 0);
+          if (ally) {
+            const healAmt = Math.round(
+              p.damage *
+                (1 + 0.22 * this.getPerkLevel('role_field_medic') + 0.25 * this.getPerkLevel('human_divine_mend'))
+            );
+            ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+            const mendLv = this.getPerkLevel('human_divine_mend');
+            if (mendLv > 0) ally.hasteTimer = Math.max(ally.hasteTimer, mendLv);
+            if (attacker?.cardId === 'royal_cleric' && (this.save.cardLevels.royal_cleric ?? 1) >= 3) {
+              ally.shieldHp = Math.max(ally.shieldHp, Math.round(ally.maxHp * 0.12));
+            }
+            soundEngine.playHeal();
+            this.spawnRing(ally.x, ally.y - 8, 28, '#ffe082', 2.5);
+          }
+        } else if (p.damage > 0) {
+          if (p.targetBuilding === 'gate') {
+            this.damageGate(p.damage);
+          } else if (p.targetBuilding === 'keep') {
+            this.damageKeep(p.damage);
+          } else if (p.targetUnitId) {
+            const t = this.units.find((u) => u.id === p.targetUnitId && u.hp > 0);
+            if (t) {
+              const empowered = p.splashRadius >= 85;
+              this.damageUnit(t, p.damage, 0, p.knockbackY ?? 0, attacker, empowered);
+              if (p.slowFactor > 0) {
+                t.slowFactor = Math.max(t.slowFactor, p.slowFactor);
+                t.slowTimer = Math.max(t.slowTimer, p.slowDuration);
+              }
+              if (p.splashRadius > 0) {
+                const pStyle = this.resolveProjectileStyle(p);
+                if (pStyle === 'ember_bolt') {
+                  soundEngine.playFireball();
+                } else if (pStyle === 'sunbolt') {
+                  soundEngine.playBombardImpact();
+                }
+                this.spawnStarburst(
+                  t.x,
+                  t.y - 14,
+                  p.splashRadius * 0.72,
+                  pStyle === 'sunbolt' ? '#ffd54f' : '#ff9842',
+                  10
+                );
+                for (const other of this.units) {
+                  if (other.team === p.team || other.id === t.id || other.hp <= 0) continue;
+                  if (Math.hypot(other.x - t.x, other.y - t.y) <= p.splashRadius) {
+                    this.damageUnit(other, Math.round(p.damage * 0.65), 0, 0, attacker, empowered);
+                  }
+                }
+                if (empowered && this.getSynergyTier('pyre') >= 4) {
+                  this.bannerZones.push({
+                    x: t.x,
+                    y: t.y,
+                    radius: 72,
+                    life: 3.0,
+                    maxLife: 3.0,
+                    pulseTimer: 0.4,
+                    kind: 'ember',
+                    dps: Math.round(p.damage * 0.25),
+                  });
+                }
+              } else if (p.isPiercing) {
+                let pierced = 0;
+                for (const other of this.units) {
+                  if (other.team === p.team || other.id === t.id || other.hp <= 0) continue;
+                  if (other.y < t.y && Math.abs(other.x - t.x) <= 45 && pierced < 2) {
+                    this.damageUnit(other, Math.round(p.damage * 0.8), 0, 0, attacker);
+                    pierced++;
+                  }
+                }
+              }
+            }
+          }
+        }
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private onWaveCleared(gateBreaker: boolean): void {
+    if (gateBreaker) {
+      this.gatesBrokenThisRun++;
+      this.spawnRing(420, ENEMY_GATE_Y, 260, '#ffd54f', 8);
+      this.spawnStarburst(420, ENEMY_GATE_Y, 130, '#fff3b0', 12);
+      this.spawnFloatingText(420, ENEMY_GATE_Y + 20, 'GATE BROKEN! +25%', '#ffd54f');
+      this.triggerShake(0.3, 8);
+      for (let i = this.units.length - 1; i >= 0; i--) {
+        const u = this.units[i];
+        if (u.team === 'enemy') {
+          this.onUnitDefeated(u);
+          this.units.splice(i, 1);
+        }
+      }
+      this.pendingSpawns = [];
+    }
+
+    for (const u of this.units) {
+      if (u.team === 'player' && u.hp > 0) {
+        this.spawnDustBurst(u.x, u.y, 6, '#b8e0ff');
+      }
+    }
+    this.units = [];
+    this.projectiles = [];
+
+    this.wavesClearedThisRun++;
+    const cleared = this.waveNumber;
+    const prevBest = this.bestWaveSoFar;
+    if (cleared > this.bestWaveSoFar) {
+      this.bestWaveSoFar = cleared;
+    }
+    if (cleared % 10 === 0 && cleared <= 90 && prevBest < cleared) {
+      this.checkpointsUnlocked.add(cleared);
+    }
+
+    // Calculate Rewards
+    const mult =
+      this.getTreasuryMultiplier() *
+      (gateBreaker ? 1.25 + 0.08 * this.getPerkLevel('siege_breaker') : 1);
+    const waveLoot: Resources = {
+      coins: Math.round(this.currentWave.waveReward.coins * mult),
+      wood: Math.round(this.currentWave.waveReward.wood * mult),
+      stone: Math.round(this.currentWave.waveReward.stone * mult),
+      gems: Math.round(this.currentWave.waveReward.gems * mult),
+    };
+
+    let chestLoot: Resources | null = null;
+    if (this.currentWave.bossChestReward) {
+      chestLoot = {
+        coins: Math.round(this.currentWave.bossChestReward.coins * this.getTreasuryMultiplier()),
+        wood: Math.round(this.currentWave.bossChestReward.wood * this.getTreasuryMultiplier()),
+        stone: Math.round(this.currentWave.bossChestReward.stone * this.getTreasuryMultiplier()),
+        gems: Math.round(this.currentWave.bossChestReward.gems * this.getTreasuryMultiplier()),
+      };
+      this.bossChest = { waveNumber: cleared, resources: chestLoot };
+      this.harvested.coins += chestLoot.coins;
+      this.harvested.wood += chestLoot.wood;
+      this.harvested.stone += chestLoot.stone;
+      this.harvested.gems += chestLoot.gems;
+    } else {
+      this.bossChest = null;
+    }
+
+    this.harvested.coins += waveLoot.coins;
+    this.harvested.wood += waveLoot.wood;
+    this.harvested.stone += waveLoot.stone;
+    this.harvested.gems += waveLoot.gems;
+    this.lastWaveHarvest = { resources: waveLoot, gateBreaker };
+    this.runScore += 80 + cleared * 12 + (gateBreaker ? 45 : 0);
+    soundEngine.playHarvest();
+
+    // Auto-save checkpoint between waves
+    if (cleared < 100) {
+      const checkpoint: SavedRunCheckpoint = {
+        expeditionId: this.expeditionId,
+        waveNumber: cleared + 1,
+        startWave: this.startWave,
+        keepHp: Math.max(1, Math.round(this.keepHp)),
+        keepMaxHp: Math.max(100, Math.round(this.keepMaxHp)),
+        ownedPerks: Object.fromEntries(this.ownedPerks.entries()),
+        harvested: { ...this.harvested },
+        runScore: this.runScore,
+        enemiesKilled: this.enemiesKilled,
+      };
+      this.callbacks.onWaveCheckpoint(checkpoint, cleared, this.currentWave.isBoss);
+    }
+
+    if (cleared >= 100) {
+      soundEngine.playVictory();
+      this.finishRun(true, false);
+      return;
+    }
+
+    this.waveBanner = null;
+    this.waveClearGateBreaker = gateBreaker;
+    this.waveClearTransitionTimer = 1.4;
+    this.phase = 'wave_clear';
+    this.selectedHandIndex = null;
+    this.draggingHandIndex = null;
+    this.pushHudSnapshot();
+  }
+
+  private updateBuildings(dt: number): void {
+    for (let i = this.buildings.length - 1; i >= 0; i--) {
+      const b = this.buildings[i];
+      if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt);
+      b.elapsed += dt;
+      // Lifetime HP decay (like Clash Royale structures)
+      b.hp -= (b.maxHp / Math.max(4, b.duration)) * dt;
+
+      b.pulseTimer -= dt;
+      if (b.pulseTimer <= 0 && b.hp > 0) {
+        b.pulseTimer = b.pulseInterval;
+        b.pulseCount++;
+
+        if (b.kind === 'shrine') {
+          const medicBoost = 1 + 0.22 * this.getPerkLevel('role_field_medic');
+          const shieldPct = b.level >= 3 ? 0.16 : 0.12;
+          const mendLv = this.getPerkLevel('human_divine_mend');
+          let healedAny = false;
+          for (const ally of this.units) {
+            if (ally.team !== 'player' || ally.hp <= 0) continue;
+            if (Math.hypot(ally.x - b.x, ally.y - b.y) <= b.range) {
+              ally.hp = Math.min(ally.maxHp, ally.hp + b.damage);
+              ally.shieldHp = Math.min(
+                Math.max(ally.maxShieldHp, Math.round(ally.maxHp * 0.45)),
+                ally.shieldHp + Math.round(ally.maxHp * shieldPct * medicBoost)
+              );
+              if (mendLv > 0) ally.hasteTimer = Math.max(ally.hasteTimer, mendLv);
+              healedAny = true;
+            }
+          }
+          if (healedAny) soundEngine.playHeal();
+          this.spawnRing(b.x, b.y, b.range * 0.85, '#ffe082', 3);
+        } else if (b.kind === 'spawner') {
+          const gobStats = getCardStatsAtLevel('goblin_swarm', this.save.cardLevels.goblin_swarm ?? 1);
+          const count = b.pulseCount === 1 && b.level >= 3 ? 3 : 2;
+          this.spawnPlayerCardUnits('goblin_swarm', b.lane, b.x, b.y - 26, {
+            ...gobStats,
+            spawnCount: count,
+          });
+          soundEngine.playCardDeploy('orcs', 'unit');
+          this.spawnRing(b.x, b.y - 16, 48, '#6ec44f', 2.5);
+        } else if (b.kind === 'sniper' || b.kind === 'splash') {
+          let target: BattleUnit | null = null;
+          let bestDist = b.range;
+          for (const foe of this.units) {
+            if (foe.team !== 'enemy' || foe.hp <= 0) continue;
+            const d = Math.hypot(foe.x - b.x, foe.y - b.y);
+            if (d <= bestDist + foe.radius) {
+              bestDist = d;
+              target = foe;
+            }
+          }
+          if (target) {
+            const dist = Math.hypot(target.x - b.x, target.y - b.y);
+            if (b.kind === 'sniper') {
+              soundEngine.playArrow();
+              target.markStacks = Math.min(3, target.markStacks + (b.level >= 3 ? 2 : 1));
+              this.projectiles.push({
+                team: 'player',
+                x: b.x,
+                y: b.y - 42,
+                startX: b.x,
+                startY: b.y - 42,
+                targetX: target.x,
+                targetY: target.y - 16,
+                targetUnitId: target.id,
+                kind: 'arrow',
+                style: 'arrow',
+                progress: 0,
+                duration: Math.max(0.12, dist / 760),
+                damage: b.damage,
+                slowFactor: 0,
+                slowDuration: 0,
+                splashRadius: 0,
+              });
+            } else {
+              soundEngine.playBombardFire();
+              if (b.level >= 3) {
+                target.shatterTimer = Math.max(target.shatterTimer, 4.0);
+              }
+              this.projectiles.push({
+                team: 'player',
+                x: b.x,
+                y: b.y - 38,
+                startX: b.x,
+                startY: b.y - 38,
+                targetX: target.x,
+                targetY: target.y - 16,
+                targetUnitId: target.id,
+                kind: 'arcane',
+                style: 'sunbolt',
+                progress: 0,
+                duration: Math.max(0.18, dist / 500),
+                damage: b.damage,
+                slowFactor: 0,
+                slowDuration: 0,
+                splashRadius: b.splashRadius,
+              });
+            }
+          } else {
+            b.pulseTimer = 0.25;
+          }
+        } else if (b.kind === 'manawell') {
+          this.mana = Math.min(this.maxMana, this.mana + 1);
+          soundEngine.playArcane();
+          this.spawnRing(b.x, b.y, b.range * 0.72, '#ff9842', 3);
+          this.spawnFloatingText(b.x, b.y - 52, '+1 MANA', '#7eeeff');
+          const chargeAmt = b.level >= 3 ? 2 : 1;
+          for (const ally of this.units) {
+            if (ally.team !== 'player' || ally.faction !== 'pyre' || ally.hp <= 0) continue;
+            if (Math.hypot(ally.x - b.x, ally.y - b.y) <= b.range) {
+              ally.arcaneCharges = Math.min(3, ally.arcaneCharges + chargeAmt);
+            }
+          }
+        }
+      }
+
+      if (b.hp <= 0 || b.elapsed >= b.duration) {
+        this.spawnDustBurst(b.x, b.y, 12, '#d7ccc8');
+        if (b.cardId === 'orc_hut' && b.level >= 5) {
+          const gobStats = getCardStatsAtLevel('goblin_swarm', this.save.cardLevels.goblin_swarm ?? 1);
+          this.spawnPlayerCardUnits('goblin_swarm', b.lane, b.x, b.y, { ...gobStats, spawnCount: 2 });
+        } else if (b.cardId === 'wiz_manawell' && b.level >= 5) {
+          this.mana = Math.min(this.maxMana, this.mana + 1);
+          this.spawnFloatingText(b.x, b.y - 36, '+1 MANA', '#7eeeff');
+        }
+        this.buildings.splice(i, 1);
+      }
+    }
+  }
+
+  private updateCaches(dt: number): void {
+    for (let i = this.caches.length - 1; i >= 0; i--) {
+      const c = this.caches[i];
+      if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt);
+      if (c.hp <= 0) {
+        if (c.kind === 'mana_crystal') {
+          this.mana = Math.min(this.maxMana, this.mana + 3);
+          soundEngine.playCacheBreak('mana');
+          this.spawnRing(c.x, c.y, 92, '#7eeeff', 5);
+          this.spawnFloatingText(c.x, c.y - 42, '+3 MANA!', '#7eeeff');
+        } else if (c.kind === 'supply_crate') {
+          this.harvested.coins += 20;
+          this.harvested.gems += 1;
+          soundEngine.playCacheBreak('crate');
+          this.spawnRing(c.x, c.y, 92, '#ffd54f', 5);
+          this.spawnFloatingText(c.x, c.y - 42, '+20 COINS +1 GEM', '#ffd54f');
+        } else {
+          soundEngine.playCacheBreak('drum');
+          this.spawnRing(c.x, c.y, 165, '#ffab91', 5);
+          this.spawnFloatingText(c.x, c.y - 42, 'WAR DRUM!', '#ffab91');
+          for (const ally of this.units) {
+            if (ally.team !== 'player' || ally.hp <= 0) continue;
+            if (ally.lane === c.lane) {
+              ally.hasteTimer = Math.max(ally.hasteTimer, 6.0);
+              ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.25);
+            }
+          }
+        }
+        this.spawnDustBurst(c.x, c.y, 14, '#ffe082');
+        this.caches.splice(i, 1);
+      }
+    }
+  }
+
+  private rollPerkChoices(isMiniboss: boolean, isBoss: boolean): void {
+    const deck = this.save.equippedDeck;
+    const synergies = this.getActiveSynergies();
+    const cmdFaction = COMMANDER_DEFS[this.activeCommander].factionId;
+
+    // Option B weights: # cards of each faction in deck (+1 for Commander's faction)
+    const factionWeights: Record<FactionId, number> = {
+      crownward: 0,
+      orcs: 0,
+      sylvan: 0,
+      solar: 0,
+      pyre: 0,
+    };
+    const deckRoles = new Set<string>();
+    for (const cid of deck) {
+      const d = CARD_DEFS[cid];
+      if (!d) continue;
+      factionWeights[d.faction]++;
+      if (d.kind === 'spell') deckRoles.add('spell');
+      if (d.kind === 'building') deckRoles.add('building');
+      if (d.kind === 'unit') {
+        if (d.spawnCount >= 2) deckRoles.add('swarm');
+        if (d.isRanged) deckRoles.add('ranged');
+        if (d.baseHp >= 250) deckRoles.add('tank');
+        if (d.isHealer) deckRoles.add('healer');
+      }
+    }
+    factionWeights[cmdFaction] += 1;
+
+    const getCount = (fid: FactionId) => synergies.find((s) => s.factionId === fid)?.count ?? 0;
+
+    const eligible = PERK_DEFS.filter((p) => {
+      if (this.getPerkLevel(p.id) >= p.maxLevel) return false;
+      if (p.id === 'twin_bolts' && !deck.includes('crossbow')) return false;
+      if (p.id === 'splitting_sappers' && !deck.includes('sapper_duo')) return false;
+      if (p.id === 'frost_shields' && !deck.includes('guard') && !deck.includes('warlord')) return false;
+      if (p.id === 'crownward_emblem' && (getCount('crownward') === 0 || getCount('crownward') >= 6)) return false;
+      if (p.id === 'orc_emblem' && (getCount('orcs') === 0 || getCount('orcs') >= 6)) return false;
+      if (p.id === 'elf_emblem' && (getCount('sylvan') === 0 || getCount('sylvan') >= 6)) return false;
+      if (p.id === 'spartan_emblem' && (getCount('solar') === 0 || getCount('solar') >= 6)) return false;
+      if (p.id === 'wizard_emblem' && (getCount('pyre') === 0 || getCount('pyre') >= 6)) return false;
+      if (p.category === 'faction' && p.factionId && factionWeights[p.factionId] <= 0) return false;
+      if (p.category === 'role' && p.requiredRole && !deckRoles.has(p.requiredRole)) return false;
+      return true;
+    });
+
+    const usedIds = new Set<string>();
+    const pickWeightedFaction = (): PerkDef | null => {
+      const fPool = eligible.filter((p) => p.category === 'faction' && !usedIds.has(p.id));
+      if (fPool.length === 0) return null;
+      const totalW = fPool.reduce((acc, p) => acc + (p.factionId ? Math.max(1, factionWeights[p.factionId]) : 1), 0);
+      let r = Math.random() * totalW;
+      for (const p of fPool) {
+        r -= p.factionId ? Math.max(1, factionWeights[p.factionId]) : 1;
+        if (r <= 0) return p;
+      }
+      return fPool[fPool.length - 1];
+    };
+
+    const pickFrom = (cat: 'role' | 'universal'): PerkDef | null => {
+      const cPool = eligible.filter((p) => p.category === cat && !usedIds.has(p.id));
+      if (cPool.length === 0) return null;
+      return cPool[Math.floor(Math.random() * cPool.length)];
+    };
+
+    const rollRarityForPerk = (perk: PerkDef): { rolledRarity: PerkRarity; levelGain: number } => {
+      const roll = Math.random();
+      let rarity: PerkRarity = 'common';
+      if (isBoss) {
+        rarity = roll < 0.45 ? 'heroic' : 'epic';
+      } else if (isMiniboss) {
+        rarity = roll < 0.35 ? 'epic' : roll < 0.78 ? 'rare' : 'uncommon';
+      } else {
+        rarity = roll < 0.14 ? 'rare' : roll < 0.48 ? 'uncommon' : 'common';
+      }
+      const rawGain = perk.isMechanical ? 1 : RARITY_LEVEL_GAIN[rarity];
+      const remaining = perk.maxLevel - this.getPerkLevel(perk.id);
+      return { rolledRarity: rarity, levelGain: Math.max(1, Math.min(remaining, rawGain)) };
+    };
+
+    const picked: Array<{ perk: PerkDef; rolledRarity: PerkRarity; levelGain: number }> = [];
+    const slotOrder: Array<() => PerkDef | null> = [
+      () => pickWeightedFaction() ?? pickFrom('role') ?? pickFrom('universal'),
+      () => pickFrom('role') ?? pickWeightedFaction() ?? pickFrom('universal'),
+      () =>
+        isBoss || isMiniboss
+          ? pickWeightedFaction() ?? pickFrom('universal') ?? pickFrom('role')
+          : pickFrom('universal') ?? pickWeightedFaction() ?? pickFrom('role'),
+    ];
+
+    for (const chooser of slotOrder) {
+      const perk = chooser();
+      if (!perk) continue;
+      usedIds.add(perk.id);
+      const { rolledRarity, levelGain } = rollRarityForPerk(perk);
+      picked.push({ perk, rolledRarity, levelGain });
+    }
+    this.perkChoices = picked;
+  }
+
+  // ===== VFX Helpers =====
+
+  private triggerShake(duration: number, intensity: number): void {
+    this.shakeTimer = Math.max(this.shakeTimer, duration);
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+  }
+
+  private spawnRing(x: number, y: number, maxRadius: number, color: string, lineWidth = 4): void {
+    this.rings.push({ x, y, radius: 12, maxRadius, life: 0.36, maxLife: 0.36, color, lineWidth });
+  }
+
+  private spawnStarburst(
+    x: number,
+    y: number,
+    maxRadius: number,
+    color: string,
+    rays = 8
+  ): void {
+    this.starbursts.push({
+      x,
+      y,
+      radius: maxRadius * 0.35,
+      maxRadius,
+      life: 0.18,
+      maxLife: 0.18,
+      color,
+      rays,
+      rotation: Math.random() * Math.PI,
+    });
+  }
+
+  private spawnDustBurst(x: number, y: number, count: number, color: string): void {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 25 + Math.random() * 65;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 20,
+        life: 0.35 + Math.random() * 0.2,
+        maxLife: 0.55,
+        color,
+        size: 5 + Math.random() * 5,
+      });
+    }
+  }
+
+  private spawnDropVfx(kind: 'meteor' | 'keg', targetX: number, targetY: number): void {
+    const isMeteor = kind === 'meteor';
+    const startX = isMeteor ? targetX - 95 : targetX - 72;
+    const startY = isMeteor ? targetY - 290 : targetY - 195;
+    this.dropVfx.push({
+      kind,
+      x: startX,
+      y: startY,
+      startX,
+      startY,
+      targetX,
+      targetY,
+      elapsed: 0,
+      duration: isMeteor ? 0.26 : 0.28,
+      spin: isMeteor ? Math.atan2(targetY - startY, targetX - startX) : 0,
+      scale: 1,
+    });
+  }
+
+  private spawnFrostBurst(x: number, y: number, radius: number): void {
+    this.rings.push({
+      x,
+      y,
+      radius: 14,
+      maxRadius: radius * 0.92,
+      life: 0.42,
+      maxLife: 0.42,
+      color: '#b8f4ff',
+      lineWidth: 3.5,
+      isFrostSnowflake: true,
+    });
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+      const spd = 170 + Math.random() * 115;
+      this.frostShards.push({
+        x: x + Math.cos(ang) * 14,
+        y: y + Math.sin(ang) * 14,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        rot: ang,
+        vRot: (Math.random() - 0.5) * 10,
+        size: 11 + Math.random() * 6,
+        life: 0.44,
+        maxLife: 0.44,
+      });
+    }
+  }
+
+  private resolveProjectileStyle(p: Projectile): ProjectileStyle {
+    if (p.style) return p.style;
+    if (p.isHeal) return 'heal_orb';
+    if (p.isPiercing) return 'piercing_bolt';
+    if (p.kind === 'turret_bolt') return 'sunbolt';
+    if (p.kind === 'enemy_bolt' || p.team === 'enemy') return 'enemy_bolt';
+    if (p.kind === 'arcane') return p.splashRadius > 0 ? 'ember_bolt' : 'arcane_bolt';
+    return 'arrow';
+  }
+
+  private spawnFloatingText(x: number, y: number, text: string, color: string): void {
+    this.particles.push({ x, y, vx: 0, vy: -48, life: 0.9, maxLife: 0.9, color, size: 16, text });
+  }
+
+  private updateVfx(dt: number): void {
+    for (let i = this.koUnits.length - 1; i >= 0; i--) {
+      const k = this.koUnits[i];
+      k.life -= dt;
+      k.x += k.vx * dt;
+      k.y += k.vy * dt;
+      k.vy += 520 * dt;
+      k.rotation += k.vRot * dt;
+      if (k.life <= 0) this.koUnits.splice(i, 1);
+    }
+
+    for (let i = this.dropVfx.length - 1; i >= 0; i--) {
+      const d = this.dropVfx[i];
+      d.elapsed += dt;
+      const t = Math.min(1, d.elapsed / Math.max(0.05, d.duration));
+      if (d.kind === 'meteor') {
+        const ease = t * t * 0.4 + t * 0.6;
+        d.x = d.startX + (d.targetX - d.startX) * ease;
+        d.y = d.startY + (d.targetY - d.startY) * ease;
+        d.spin = Math.atan2(d.targetY - d.startY, d.targetX - d.startX);
+        this.particles.push({
+          x: d.x + (Math.random() - 0.5) * 14,
+          y: d.y + (Math.random() - 0.5) * 14,
+          vx: (d.startX - d.targetX) * 0.35 + (Math.random() - 0.5) * 30,
+          vy: (d.startY - d.targetY) * 0.35 + (Math.random() - 0.5) * 30,
+          life: 0.22,
+          maxLife: 0.22,
+          color: Math.random() < 0.5 ? '#ff9842' : '#ffe082',
+          size: 6 + Math.random() * 5,
+        });
+      } else {
+        d.x = d.startX + (d.targetX - d.startX) * t;
+        d.y = d.startY + (d.targetY - d.startY) * t - Math.sin(t * Math.PI) * 95;
+        d.spin += dt * 15;
+        this.particles.push({
+          x: d.x + (Math.random() - 0.5) * 10,
+          y: d.y - 10 + (Math.random() - 0.5) * 10,
+          vx: (Math.random() - 0.5) * 45,
+          vy: -35 - Math.random() * 35,
+          life: 0.18,
+          maxLife: 0.18,
+          color: Math.random() < 0.5 ? '#ffe082' : '#ff7043',
+          size: 3.5 + Math.random() * 3,
+        });
+      }
+      if (d.elapsed >= d.duration) {
+        this.dropVfx.splice(i, 1);
+      }
+    }
+
+    for (let i = this.frostShards.length - 1; i >= 0; i--) {
+      const f = this.frostShards[i];
+      f.life -= dt;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.vx *= 0.92;
+      f.vy *= 0.92;
+      f.rot += f.vRot * dt;
+      if (f.life <= 0) this.frostShards.splice(i, 1);
+    }
+
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (!p.text) {
+        p.vx *= 0.94;
+        p.vy *= 0.94;
+      }
+      if (p.life <= 0) this.particles.splice(i, 1);
+    }
+
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.life -= dt;
+      const t = 1 - Math.max(0, r.life / r.maxLife);
+      r.radius = 12 + (r.maxRadius - 12) * (1 - Math.pow(1 - t, 3));
+      if (r.life <= 0) this.rings.splice(i, 1);
+    }
+
+    for (let i = this.starbursts.length - 1; i >= 0; i--) {
+      const s = this.starbursts[i];
+      s.life -= dt;
+      const t = 1 - Math.max(0, s.life / s.maxLife);
+      s.radius = s.maxRadius * (0.4 + 0.6 * t);
+      if (s.life <= 0) this.starbursts.splice(i, 1);
+    }
+
+    for (let i = this.laneWarnings.length - 1; i >= 0; i--) {
+      this.laneWarnings[i].life -= dt;
+      if (this.laneWarnings[i].life <= 0) this.laneWarnings.splice(i, 1);
+    }
+  }
+
+  // ===== Rendering =====
+
+  private render(): void {
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.viewportW, this.viewportH);
+
+    // Biome-matched deep outer backdrop for ultrawide monitors
+    const backdrop = BIOME_BACKDROP[this.expeditionId] ?? '#120f17';
+    ctx.fillStyle = backdrop;
+    ctx.fillRect(0, 0, this.viewportW, this.viewportH);
+
+    ctx.save();
+    let sx = 0;
+    let sy = 0;
+    if (this.shakeTimer > 0) {
+      sx = (Math.random() - 0.5) * 2 * this.shakeIntensity;
+      sy = (Math.random() - 0.5) * 2 * this.shakeIntensity;
+    }
+    ctx.translate(this.viewOffsetX + sx, this.viewOffsetY + sy);
+    ctx.scale(this.viewScale, this.viewScale);
+
+    this.drawArenaTerrain(ctx);
+    this.drawRiverAndBridges(ctx);
+    this.drawDeploymentOverlay(ctx);
+    this.drawBannerZones(ctx);
+    this.drawProps(ctx);
+    this.drawEnemyGate(ctx);
+    this.drawKeepAndTurrets(ctx);
+    this.drawCaches(ctx);
+    this.drawBuildings(ctx);
+    this.drawUnits(ctx);
+    this.drawKOUnits(ctx);
+    this.drawMonarchCommander(ctx);
+    this.drawProjectiles(ctx);
+    this.drawVfx(ctx);
+    this.drawLaneWarnings(ctx);
+    this.drawClouds(ctx);
+
+    ctx.restore();
+  }
+
+  private drawArenaTerrain(ctx: CanvasRenderingContext2D): void {
+    const { palette, layout } = this.def;
+    const bgImg = layout?.bgSpriteKey ? spriteRegistry.get(layout.bgSpriteKey) : undefined;
+    if (bgImg && bgImg.width > 0) {
+      const aspect = bgImg.width / Math.max(1, bgImg.height);
+      const drawW = this.worldH * aspect;
+      const drawX = (this.worldW - drawW) * 0.5;
+      const visTop = -this.viewOffsetY / Math.max(0.001, this.viewScale);
+      const visBottom = (this.viewportH - this.viewOffsetY) / Math.max(0.001, this.viewScale);
+
+      // Subtle mirrored vertical continuation strips if landscape framing exposes above y=0 or below y=1340
+      if (visTop < 0) {
+        const stripH = Math.ceil(-visTop) + 2;
+        ctx.save();
+        ctx.translate(0, 0);
+        ctx.scale(1, -1);
+        ctx.drawImage(bgImg, 0, 0, bgImg.width, Math.min(90, bgImg.height), drawX, 0, drawW, stripH);
+        ctx.restore();
+      }
+      if (visBottom > this.worldH) {
+        const stripH = Math.ceil(visBottom - this.worldH) + 2;
+        ctx.save();
+        ctx.translate(0, this.worldH * 2);
+        ctx.scale(1, -1);
+        const srcY = Math.max(0, bgImg.height - 120);
+        ctx.drawImage(
+          bgImg,
+          0,
+          srcY,
+          bgImg.width,
+          bgImg.height - srcY,
+          drawX,
+          this.worldH - stripH,
+          drawW,
+          stripH
+        );
+        ctx.restore();
+      }
+
+      ctx.drawImage(bgImg, drawX, 0, drawW, this.worldH);
+
+      // Feathered vertical edge gradients crossing y = 0 and y = worldH seams smoothly
+      if (visTop < 0) {
+        const topGrad = ctx.createLinearGradient(0, visTop - 4, 0, 14);
+        topGrad.addColorStop(0, 'rgba(10, 12, 16, 0.38)');
+        topGrad.addColorStop(1, 'rgba(10, 12, 16, 0)');
+        ctx.fillStyle = topGrad;
+        ctx.fillRect(drawX - 40, visTop - 4, drawW + 80, Math.ceil(-visTop) + 18);
+      }
+      if (visBottom > this.worldH) {
+        const bottomGrad = ctx.createLinearGradient(0, this.worldH - 14, 0, visBottom + 4);
+        bottomGrad.addColorStop(0, 'rgba(10, 12, 16, 0)');
+        bottomGrad.addColorStop(1, 'rgba(10, 12, 16, 0.42)');
+        ctx.fillStyle = bottomGrad;
+        ctx.fillRect(
+          drawX - 40,
+          this.worldH - 14,
+          drawW + 80,
+          Math.ceil(visBottom - this.worldH) + 18
+        );
+      }
+
+      // Soft side-wing vignette so the central 840px playable combat corridor stays crisply focused
+      const wingLeftGrad = ctx.createLinearGradient(0, 0, -260, 0);
+      wingLeftGrad.addColorStop(0, 'rgba(10, 12, 16, 0)');
+      wingLeftGrad.addColorStop(1, 'rgba(10, 12, 16, 0.24)');
+      ctx.fillStyle = wingLeftGrad;
+      ctx.fillRect(drawX, visTop - 10, -drawX, visBottom - visTop + 20);
+
+      const wingRightGrad = ctx.createLinearGradient(this.worldW, 0, this.worldW + 260, 0);
+      wingRightGrad.addColorStop(0, 'rgba(10, 12, 16, 0)');
+      wingRightGrad.addColorStop(1, 'rgba(10, 12, 16, 0.24)');
+      ctx.fillStyle = wingRightGrad;
+      ctx.fillRect(this.worldW, visTop - 10, drawX + drawW - this.worldW, visBottom - visTop + 20);
+
+      // Ultrawide outer edge fade into biome backdrop (for 21:9 / 32:9 monitors)
+      const backdrop = BIOME_BACKDROP[this.expeditionId] ?? '#120f17';
+      const fadeW = 120;
+      const leftEdgeFade = ctx.createLinearGradient(drawX, 0, drawX + fadeW, 0);
+      leftEdgeFade.addColorStop(0, backdrop);
+      leftEdgeFade.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = leftEdgeFade;
+      ctx.fillRect(drawX - 2, visTop - 10, fadeW + 4, visBottom - visTop + 20);
+
+      const rightEdgeFade = ctx.createLinearGradient(drawX + drawW, 0, drawX + drawW - fadeW, 0);
+      rightEdgeFade.addColorStop(0, backdrop);
+      rightEdgeFade.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rightEdgeFade;
+      ctx.fillRect(drawX + drawW - fadeW - 2, visTop - 10, fadeW + 4, visBottom - visTop + 20);
+
+      // Keep Crystal Spire Haste/Ward ground pills readable over painted art
+      for (const lane of [0, 1] as const) {
+        const buff = this.getLaneBuff(lane);
+        if (buff) {
+          this.drawLaneBuffPill(ctx, this.getLaneX(lane, 795), 780, buff);
+        }
+      }
+      return;
+    }
+
+    ctx.fillStyle = palette.ground;
+    ctx.fillRect(0, 0, this.worldW, this.worldH);
+
+    for (let i = 0; i < 28; i++) {
+      const h = mixHash(i, 7, 19);
+      const px = (h % 780) + 30;
+      const py = ((h >>> 8) % 1240) + 50;
+      const rx = 55 + ((h >>> 16) % 75);
+      const ry = 28 + ((h >>> 20) % 45);
+      ctx.fillStyle = palette.groundAccent;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    if (layout?.crossroadCenter) {
+      ctx.fillStyle = palette.roadEdge;
+      ctx.beginPath();
+      ctx.ellipse(420, layout.crossroadCenter.y, 195, 168, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = palette.road;
+      ctx.beginPath();
+      ctx.ellipse(420, layout.crossroadCenter.y, 178, 150, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const lane of [0, 1] as const) {
+      const halfRoad = Math.max(46, this.getBridgeHalfW(lane));
+      ctx.strokeStyle = palette.roadEdge;
+      ctx.lineWidth = halfRoad * 2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let y = ENEMY_GATE_Y; y <= KEEP_Y - 12; y += 28) {
+        const lx = this.getLaneX(lane, y);
+        if (y === ENEMY_GATE_Y) ctx.moveTo(lx, y);
+        else ctx.lineTo(lx, y);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = palette.road;
+      ctx.lineWidth = halfRoad * 2 - 22;
+      ctx.beginPath();
+      for (let y = ENEMY_GATE_Y; y <= KEEP_Y - 12; y += 28) {
+        const lx = this.getLaneX(lane, y);
+        if (y === ENEMY_GATE_Y) ctx.moveTo(lx, y);
+        else ctx.lineTo(lx, y);
+      }
+      ctx.stroke();
+
+      const buff = this.getLaneBuff(lane);
+      if (buff) {
+        this.drawLaneBuffPill(ctx, this.getLaneX(lane, 795), 780, buff);
+      }
+    }
+
+    ctx.fillStyle = palette.roadEdge;
+    ctx.fillRect(168, 1020, 504, 100);
+    ctx.fillStyle = palette.road;
+    ctx.fillRect(180, 1030, 480, 80);
+
+    ctx.fillStyle = palette.roadEdge;
+    ctx.fillRect(168, 165, 504, 80);
+    ctx.fillStyle = palette.road;
+    ctx.fillRect(180, 175, 480, 62);
+  }
+
+  private drawLaneBuffPill(
+    ctx: CanvasRenderingContext2D,
+    lx: number,
+    topY: number,
+    buff: 'haste' | 'ward'
+  ): void {
+    ctx.fillStyle = 'rgba(20, 24, 36, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(lx - 48, topY, 96, 26, 13);
+    ctx.fill();
+    const iconImg = spriteRegistry.get(buff === 'haste' ? 'icon_bolt' : 'icon_shield');
+    if (iconImg && iconImg.width > 0) {
+      ctx.drawImage(iconImg, lx - 36, topY + 5, 16, 16);
+    }
+    ctx.fillStyle = buff === 'haste' ? '#7eeeff' : '#ffe082';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(buff === 'haste' ? 'HASTE' : 'WARD', lx + (iconImg ? 8 : 0), topY + 17);
+  }
+
+  private drawRiverAndBridges(ctx: CanvasRenderingContext2D): void {
+    const hasPaintedBg = Boolean(
+      this.def.layout?.bgSpriteKey && spriteRegistry.get(this.def.layout.bgSpriteKey)
+    );
+    if (hasPaintedBg) {
+      // Only draw animated water shimmer ripples clipped strictly inside painted map bounds & outside bridge spans
+      ctx.save();
+      ctx.beginPath();
+      const bgImg = this.def.layout?.bgSpriteKey
+        ? spriteRegistry.get(this.def.layout.bgSpriteKey)
+        : undefined;
+      const bgAspect = bgImg && bgImg.height > 0 ? bgImg.width / bgImg.height : this.worldW / this.worldH;
+      const bgDrawW = this.worldH * bgAspect;
+      const bgDrawX = (this.worldW - bgDrawW) * 0.5;
+      const visLeft = -this.viewOffsetX / Math.max(0.001, this.viewScale);
+      const visRight = (this.viewportW - this.viewOffsetX) / Math.max(0.001, this.viewScale);
+      const spanLeft = Math.max(bgDrawX + 24, visLeft - 20);
+      const spanRight = Math.min(bgDrawX + bgDrawW - 24, visRight + 20);
+      const b0x = this.getLaneX(0, RIVER_CENTER_Y);
+      const b0w = this.getBridgeHalfW(0) + 6;
+      const b1x = this.getLaneX(1, RIVER_CENTER_Y);
+      const b1w = this.getBridgeHalfW(1) + 6;
+      ctx.rect(spanLeft, RIVER_TOP, Math.max(0, b0x - b0w - spanLeft), RIVER_BOTTOM - RIVER_TOP);
+      ctx.rect(b0x + b0w, RIVER_TOP, Math.max(0, b1x - b1w - (b0x + b0w)), RIVER_BOTTOM - RIVER_TOP);
+      ctx.rect(b1x + b1w, RIVER_TOP, Math.max(0, spanRight - (b1x + b1w)), RIVER_BOTTOM - RIVER_TOP);
+      ctx.clip();
+
+      ctx.strokeStyle = 'rgba(220, 248, 255, 0.36)';
+      ctx.lineWidth = 3;
+      const shift = (this.elapsed * 32) % 120;
+      const startX = Math.floor((spanLeft - 120) / 120) * 120 + shift;
+      for (let x = startX; x < spanRight + 60; x += 120) {
+        ctx.beginPath();
+        ctx.moveTo(x, RIVER_TOP + 34);
+        ctx.lineTo(x + 42, RIVER_TOP + 34);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x + 35, RIVER_TOP + 52);
+        ctx.lineTo(x + 82, RIVER_TOP + 52);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    ctx.fillStyle = '#5c4b3a';
+    ctx.fillRect(0, RIVER_TOP - 8, this.worldW, RIVER_BOTTOM - RIVER_TOP + 16);
+
+    const wg = ctx.createLinearGradient(0, RIVER_TOP, 0, RIVER_BOTTOM);
+    wg.addColorStop(0, '#2a78b5');
+    wg.addColorStop(0.5, '#3b9bd6');
+    wg.addColorStop(1, '#26699e');
+    ctx.fillStyle = wg;
+    ctx.fillRect(0, RIVER_TOP, this.worldW, RIVER_BOTTOM - RIVER_TOP);
+
+    ctx.strokeStyle = 'rgba(210, 245, 255, 0.34)';
+    ctx.lineWidth = 3;
+    const shift = (this.elapsed * 32) % 120;
+    for (let x = -60 + shift; x < this.worldW + 60; x += 120) {
+      ctx.beginPath();
+      ctx.moveTo(x, RIVER_TOP + 22);
+      ctx.lineTo(x + 42, RIVER_TOP + 22);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x + 35, RIVER_TOP + 54);
+      ctx.lineTo(x + 82, RIVER_TOP + 54);
+      ctx.stroke();
+    }
+
+    for (const lane of [0, 1] as const) {
+      const bx = this.getLaneX(lane, RIVER_CENTER_Y);
+      const halfW = this.getBridgeHalfW(lane);
+      const left = bx - halfW;
+      const w = halfW * 2;
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(left - 4, RIVER_TOP - 2, w + 8, RIVER_BOTTOM - RIVER_TOP + 12);
+
+      ctx.fillStyle = '#8b6343';
+      ctx.fillRect(left, RIVER_TOP - 10, w, RIVER_BOTTOM - RIVER_TOP + 20);
+
+      ctx.strokeStyle = '#5a3d27';
+      ctx.lineWidth = 2.5;
+      for (let py = RIVER_TOP - 2; py <= RIVER_BOTTOM + 6; py += 14) {
+        ctx.beginPath();
+        ctx.moveTo(left + 4, py);
+        ctx.lineTo(left + w - 4, py);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#8f939e';
+      ctx.fillRect(left - 6, RIVER_TOP - 12, 12, RIVER_BOTTOM - RIVER_TOP + 24);
+      ctx.fillRect(left + w - 6, RIVER_TOP - 12, 12, RIVER_BOTTOM - RIVER_TOP + 24);
+      ctx.fillStyle = '#cfd4de';
+      ctx.fillRect(left - 6, RIVER_TOP - 14, 12, 10);
+      ctx.fillRect(left + w - 6, RIVER_TOP - 14, 12, 10);
+    }
+  }
+
+  private drawBuildings(ctx: CanvasRenderingContext2D): void {
+    for (const b of this.buildings) {
+      ctx.save();
+      if (b.kind === 'shrine' || b.kind === 'manawell') {
+        ctx.strokeStyle = b.kind === 'shrine' ? 'rgba(255,224,130,0.38)' : 'rgba(255,152,66,0.38)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.range * 0.85, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.beginPath();
+      ctx.ellipse(b.x, b.y + 18, b.radius * 1.1, b.radius * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const img = spriteRegistry.get(b.spriteKey) ?? spriteRegistry.get(b.fallbackSpriteKey);
+      if (img && img.width > 0) {
+        if (b.hitFlash > 0) ctx.filter = 'brightness(1.6)';
+        ctx.drawImage(img, b.x - b.drawSize / 2, b.y - b.drawSize * 0.78, b.drawSize, b.drawSize);
+        ctx.filter = 'none';
+      } else {
+        ctx.fillStyle = '#5a6378';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      this.drawHpBar(ctx, b.x, b.y - b.drawSize * 0.78 - 6, 48, Math.max(0, b.hp / b.maxHp), '#4aa8ff');
+      const lifePct = Math.max(0, 1 - b.elapsed / Math.max(1, b.duration));
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(b.x - 24, b.y - b.drawSize * 0.78, 48, 3);
+      ctx.fillStyle = '#ffe082';
+      ctx.fillRect(b.x - 24, b.y - b.drawSize * 0.78, 48 * lifePct, 3);
+      ctx.restore();
+    }
+  }
+
+  private drawCaches(ctx: CanvasRenderingContext2D): void {
+    for (const c of this.caches) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y + 12, 26, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const spriteKey =
+        c.kind === 'mana_crystal'
+          ? 'prop_cache_mana'
+          : c.kind === 'supply_crate'
+          ? 'prop_cache_crate'
+          : 'prop_cache_drum';
+      const img = spriteRegistry.get(spriteKey);
+
+      if (img && img.width > 0) {
+        if (c.hitFlash > 0) ctx.filter = 'brightness(1.7)';
+        ctx.drawImage(img, c.x - 32, c.y - 50, 64, 64);
+        ctx.filter = 'none';
+        this.drawHpBar(ctx, c.x, c.y - 56, 46, Math.max(0, c.hp / c.maxHp), '#ffd54f');
+      } else {
+        const flash = c.hitFlash > 0;
+        ctx.strokeStyle = '#2a1b14';
+        ctx.lineWidth = 2.8;
+        ctx.lineJoin = 'round';
+
+        if (c.kind === 'mana_crystal') {
+          // Stone socket base
+          ctx.fillStyle = flash ? '#ffffff' : '#525b6c';
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y + 6, 20, 9, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Left crystal shard
+          ctx.fillStyle = flash ? '#ffffff' : '#2c8ec4';
+          ctx.beginPath();
+          ctx.moveTo(c.x - 16, c.y + 5);
+          ctx.lineTo(c.x - 20, c.y - 14);
+          ctx.lineTo(c.x - 10, c.y - 24);
+          ctx.lineTo(c.x - 4, c.y + 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Right crystal shard
+          ctx.fillStyle = flash ? '#ffffff' : '#35a6db';
+          ctx.beginPath();
+          ctx.moveTo(c.x + 4, c.y + 4);
+          ctx.lineTo(c.x + 12, c.y - 22);
+          ctx.lineTo(c.x + 20, c.y - 10);
+          ctx.lineTo(c.x + 15, c.y + 5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Center tall crystal + specular facet
+          ctx.fillStyle = flash ? '#ffffff' : '#56c2f0';
+          ctx.beginPath();
+          ctx.moveTo(c.x - 9, c.y + 6);
+          ctx.lineTo(c.x - 11, c.y - 18);
+          ctx.lineTo(c.x, c.y - 34);
+          ctx.lineTo(c.x + 11, c.y - 17);
+          ctx.lineTo(c.x + 9, c.y + 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          if (!flash) {
+            ctx.fillStyle = '#c4f4ff';
+            ctx.beginPath();
+            ctx.moveTo(c.x, c.y - 30);
+            ctx.lineTo(c.x - 7, c.y - 16);
+            ctx.lineTo(c.x, c.y - 2);
+            ctx.lineTo(c.x + 2, c.y - 16);
+            ctx.closePath();
+            ctx.fill();
+          }
+        } else if (c.kind === 'supply_crate') {
+          // Oak chest/crate body
+          ctx.fillStyle = flash ? '#ffffff' : '#9c6434';
+          ctx.beginPath();
+          ctx.roundRect(c.x - 20, c.y - 22, 40, 34, 5);
+          ctx.fill();
+          ctx.stroke();
+
+          // Top lid highlight band
+          ctx.fillStyle = flash ? '#ffffff' : '#c4864b';
+          ctx.beginPath();
+          ctx.roundRect(c.x - 22, c.y - 25, 44, 12, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          // Diagonal plank slat
+          ctx.beginPath();
+          ctx.moveTo(c.x - 17, c.y - 12);
+          ctx.lineTo(c.x + 17, c.y + 10);
+          ctx.stroke();
+
+          // Iron corner straps
+          ctx.fillStyle = flash ? '#ffffff' : '#586270';
+          ctx.fillRect(c.x - 20, c.y - 22, 6, 34);
+          ctx.strokeRect(c.x - 20, c.y - 22, 6, 34);
+          ctx.fillRect(c.x + 14, c.y - 22, 6, 34);
+          ctx.strokeRect(c.x + 14, c.y - 22, 6, 34);
+
+          // Gold lockplate
+          ctx.fillStyle = flash ? '#ffffff' : '#ffd54f';
+          ctx.beginPath();
+          ctx.roundRect(c.x - 5, c.y - 16, 10, 11, 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          // War drum crimson barrel body
+          ctx.fillStyle = flash ? '#ffffff' : '#b83935';
+          ctx.beginPath();
+          ctx.moveTo(c.x - 19, c.y - 16);
+          ctx.quadraticCurveTo(c.x - 23, c.y - 1, c.x - 16, c.y + 11);
+          ctx.lineTo(c.x + 16, c.y + 11);
+          ctx.quadraticCurveTo(c.x + 23, c.y - 1, c.x + 19, c.y - 16);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Rope lacings
+          if (!flash) {
+            ctx.strokeStyle = '#e6c280';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(c.x - 15, c.y - 11);
+            ctx.lineTo(c.x - 8, c.y + 9);
+            ctx.lineTo(c.x, c.y - 11);
+            ctx.lineTo(c.x + 8, c.y + 9);
+            ctx.lineTo(c.x + 15, c.y - 11);
+            ctx.stroke();
+            ctx.strokeStyle = '#2a1b14';
+            ctx.lineWidth = 2.6;
+          }
+
+          // Tan drumhead
+          ctx.fillStyle = flash ? '#ffffff' : '#f2d8a7';
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y - 16, 19, 8, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Crossed drumsticks
+          ctx.strokeStyle = '#2a1b14';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(c.x - 14, c.y - 28);
+          ctx.lineTo(c.x + 12, c.y - 14);
+          ctx.moveTo(c.x + 14, c.y - 28);
+          ctx.lineTo(c.x - 12, c.y - 14);
+          ctx.stroke();
+          ctx.strokeStyle = flash ? '#ffffff' : '#c9985a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(c.x - 14, c.y - 28);
+          ctx.lineTo(c.x + 12, c.y - 14);
+          ctx.moveTo(c.x + 14, c.y - 28);
+          ctx.lineTo(c.x - 12, c.y - 14);
+          ctx.stroke();
+        }
+        this.drawHpBar(ctx, c.x, c.y - 42, 46, Math.max(0, c.hp / c.maxHp), '#ffd54f');
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawDeploymentOverlay(ctx: CanvasRenderingContext2D): void {
+    const activeIdx = this.draggingHandIndex ?? this.selectedHandIndex;
+    if (activeIdx === null || this.phase !== 'wave') return;
+    const cardId = this.hand[activeIdx];
+    const def = CARD_DEFS[cardId];
+    if (!def) return;
+
+    const anyZone = def.kind === 'spell' || this.getPerkLevel('ambush_deployment') > 0;
+    const minY = anyZone ? DEPLOY_MIN_Y_ANY : DEPLOY_MIN_Y_NORMAL;
+
+    ctx.save();
+    ctx.fillStyle = anyZone ? 'rgba(92, 224, 165, 0.14)' : 'rgba(72, 165, 255, 0.16)';
+    ctx.strokeStyle = anyZone ? 'rgba(110, 255, 190, 0.85)' : 'rgba(110, 195, 255, 0.85)';
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([12, 8]);
+    if (def.kind !== 'spell') {
+      const keepPad = def.kind === 'building' ? 18 : 0;
+      const kx = KEEP_FOOTPRINT.minX - keepPad;
+      const ky = KEEP_FOOTPRINT.minY - keepPad;
+      const kw = KEEP_FOOTPRINT.maxX + keepPad - kx;
+      const kh = KEEP_FOOTPRINT.maxY + keepPad - ky;
+      ctx.beginPath();
+      ctx.rect(PLAY_MIN_X, minY, PLAY_MAX_X - PLAY_MIN_X, DEPLOY_MAX_Y - minY);
+      ctx.rect(kx, ky, kw, kh);
+      ctx.fill('evenodd');
+      ctx.strokeRect(PLAY_MIN_X, minY, PLAY_MAX_X - PLAY_MIN_X, DEPLOY_MAX_Y - minY);
+
+      ctx.setLineDash([8, 6]);
+      ctx.fillStyle = 'rgba(255, 78, 78, 0.22)';
+      ctx.strokeStyle = 'rgba(255, 110, 110, 0.92)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(kx, ky, kw, kh, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#ffd4d4';
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        'KEEP',
+        (KEEP_FOOTPRINT.minX + KEEP_FOOTPRINT.maxX) * 0.5,
+        (KEEP_FOOTPRINT.minY + KEEP_FOOTPRINT.maxY) * 0.5
+      );
+    } else {
+      ctx.fillRect(PLAY_MIN_X, minY, PLAY_MAX_X - PLAY_MIN_X, DEPLOY_MAX_Y - minY);
+      ctx.strokeRect(PLAY_MIN_X, minY, PLAY_MAX_X - PLAY_MIN_X, DEPLOY_MAX_Y - minY);
+      ctx.setLineDash([]);
+    }
+
+    const isLaneCard =
+      def.kind === 'unit' || (def.kind === 'building' && def.buildingKind === 'spawner');
+
+    // Animated getLaneX chevrons while holding/selecting units or unit-spawning buildings
+    if (isLaneCard) {
+      const targetLanes: ReadonlyArray<0 | 1> = this.pointerInsideCanvas
+        ? [this.hoverWorldX < 420 ? 0 : 1]
+        : [0, 1];
+      const offset = (this.elapsed * 44) % 72;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(140, 225, 255, 0.55)';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([]);
+      for (const lane of targetLanes) {
+        for (let cy = DEPLOY_MAX_Y - 50 - offset; cy > ENEMY_GATE_PORTAL_Y + 40; cy -= 72) {
+          const lx = this.getLaneX(lane, cy);
+          ctx.beginPath();
+          ctx.moveTo(lx - 18, cy + 10);
+          ctx.lineTo(lx, cy - 6);
+          ctx.lineTo(lx + 18, cy + 10);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Cursor-tracked preview
+    if (this.pointerInsideCanvas) {
+      const valid = this.canDeployCardAt(cardId, this.hoverWorldX, this.hoverWorldY);
+      const px = Math.max(PLAY_MIN_X + 12, Math.min(PLAY_MAX_X - 12, this.hoverWorldX));
+      const py = Math.max(minY + 12, Math.min(DEPLOY_MAX_Y, this.hoverWorldY));
+
+      if (def.kind === 'spell') {
+        const stats = getCardStatsAtLevel(cardId, this.save.cardLevels[cardId] ?? 1);
+        const radiusMult =
+          1 +
+          Math.min(
+            0.7,
+            0.05 * this.getPerkLevel('spell_surge') +
+              (cardId === 'barrel_roll' ? 0.25 * this.getPerkLevel('orc_volatile_kegs') : 0)
+          );
+        const r = stats.spellRadius * radiusMult;
+        ctx.fillStyle = valid ? 'rgba(105, 225, 255, 0.22)' : 'rgba(255, 85, 85, 0.18)';
+        ctx.strokeStyle = valid ? '#7eeeff' : '#ff6b6b';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (def.kind === 'building') {
+        if (def.buildingKind === 'spawner') {
+          const lane: 0 | 1 = px < 420 ? 0 : 1;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(120, 200, 255, 0.14)';
+          ctx.lineWidth = 144;
+          ctx.lineCap = 'butt';
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          for (let y = minY; y <= DEPLOY_MAX_Y; y += 24) {
+            const lx = this.getLaneX(lane, y);
+            if (y === minY) ctx.moveTo(lx, y);
+            else ctx.lineTo(lx, y);
+          }
+          ctx.lineTo(this.getLaneX(lane, DEPLOY_MAX_Y), DEPLOY_MAX_Y);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const bImg =
+          (def.buildingSpriteKey ? spriteRegistry.get(def.buildingSpriteKey) : undefined) ??
+          (def.buildingFallbackSpriteKey ? spriteRegistry.get(def.buildingFallbackSpriteKey) : undefined);
+        ctx.fillStyle = valid ? 'rgba(255, 224, 130, 0.35)' : 'rgba(255, 95, 95, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(px, py + 12, def.radius * 1.15, def.radius * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (bImg && bImg.width > 0) {
+          ctx.globalAlpha = valid ? 0.78 : 0.48;
+          ctx.drawImage(bImg, px - def.drawSize / 2, py - def.drawSize * 0.78, def.drawSize, def.drawSize);
+          ctx.globalAlpha = 1;
+        }
+
+        if (def.buildingKind !== 'spawner') {
+          const cardLv = this.save.cardLevels[cardId] ?? 1;
+          const stats = getCardStatsAtLevel(cardId, cardLv);
+          const eagleLv = this.getPerkLevel('role_eagle_eye');
+          const previewRadius =
+            def.buildingKind === 'shrine' || def.buildingKind === 'manawell'
+              ? def.attackRange * 0.85
+              : def.buildingKind === 'sniper'
+              ? Math.round(stats.attackRange * (1 + 0.15 * eagleLv))
+              : stats.attackRange;
+          ctx.save();
+          ctx.strokeStyle = valid
+            ? def.buildingKind === 'manawell'
+              ? 'rgba(255, 152, 66, 0.78)'
+              : def.buildingKind === 'shrine'
+              ? 'rgba(255, 224, 130, 0.78)'
+              : 'rgba(126, 238, 255, 0.78)'
+            : 'rgba(255, 107, 107, 0.75)';
+          ctx.lineWidth = 2.8;
+          ctx.setLineDash([8, 6]);
+          ctx.beginPath();
+          ctx.arc(px, py, previewRadius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+      } else {
+        const lane: 0 | 1 = px < 420 ? 0 : 1;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(120, 200, 255, 0.14)';
+        ctx.lineWidth = 144;
+        ctx.lineCap = 'butt';
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        for (let y = minY; y <= DEPLOY_MAX_Y; y += 24) {
+          const lx = this.getLaneX(lane, y);
+          if (y === minY) ctx.moveTo(lx, y);
+          else ctx.lineTo(lx, y);
+        }
+        ctx.lineTo(this.getLaneX(lane, DEPLOY_MAX_Y), DEPLOY_MAX_Y);
+        ctx.stroke();
+        ctx.restore();
+
+        const stats = getCardStatsAtLevel(cardId, this.save.cardLevels[cardId] ?? 1);
+        const hasAmbush = this.getPerkLevel('ambush_deployment') > 0;
+        const positions = computeUnitSpawnPositions(
+          px,
+          py,
+          stats.spawnCount,
+          (hasAmbush ? DEPLOY_MIN_Y_ANY : DEPLOY_MIN_Y_NORMAL) + 12,
+          DEPLOY_MAX_Y,
+          0
+        );
+
+        ctx.fillStyle = valid ? 'rgba(82, 185, 255, 0.45)' : 'rgba(255, 95, 95, 0.45)';
+        for (const pos of positions) {
+          ctx.beginPath();
+          ctx.ellipse(
+            pos.x,
+            pos.y,
+            positions.length > 1 ? 26 : 34,
+            positions.length > 1 ? 11 : 15,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+        }
+
+        const sheet =
+          (def.walkSpriteKey ? spriteRegistry.get(def.walkSpriteKey) : undefined) ??
+          (def.fallbackWalkKey ? spriteRegistry.get(def.fallbackWalkKey) : undefined);
+        const usingFallback = Boolean(def.walkSpriteKey && !spriteRegistry.get(def.walkSpriteKey));
+        if (sheet && sheet.width > 0) {
+          const sortedPos = [...positions].sort((a, b) => a.y - b.y);
+          ctx.globalAlpha = valid ? 0.78 : 0.48;
+          for (const pos of sortedPos) {
+            drawAnimatedWalkSprite(
+              ctx,
+              sheet,
+              pos.x,
+              pos.y + 10,
+              def.drawSize,
+              false,
+              { phase: 0, isMoving: false },
+              SOLDIER_WALK_ANIM,
+              { filter: usingFallback ? def.placeholderTint : undefined }
+            );
+          }
+          ctx.globalAlpha = 1;
+        }
+
+        if (positions.length > 1) {
+          const minPosY = positions.reduce((acc, pos) => Math.min(acc, pos.y), py);
+          const pillY = Math.max(84, minPosY - def.drawSize - 10);
+          ctx.fillStyle = valid ? 'rgba(18, 26, 40, 0.88)' : 'rgba(60, 18, 20, 0.9)';
+          ctx.strokeStyle = valid ? '#73c6ff' : '#ff6b6b';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(px - 24, pillY - 12, 48, 24, 12);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = valid ? '#e8f5ff' : '#ffd4d4';
+          ctx.font = 'bold 14px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`×${positions.length}`, px, pillY + 0.5);
+        }
+      }
+    }
+
+    // Slow-mo tactical pill
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = 'rgba(20, 24, 34, 0.85)';
+    ctx.beginPath();
+    ctx.roundRect(245, 536, 350, 42, 21);
+    ctx.fill();
+    ctx.strokeStyle = '#73c6ff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#e8f5ff';
+    ctx.font = 'bold 17px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('0.35× SLOW-MO · DROP TO DEPLOY', 420, 563);
+    ctx.restore();
+  }
+
+  private drawBannerZones(ctx: CanvasRenderingContext2D): void {
+    for (const bz of this.bannerZones) {
+      const alpha = Math.min(1, bz.life / 0.8);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (bz.kind === 'ember') {
+        const pulse = 0.88 + Math.sin(this.elapsed * 6 + bz.x * 0.03) * 0.12;
+        const grad = ctx.createRadialGradient(bz.x, bz.y, 4, bz.x, bz.y, bz.radius);
+        grad.addColorStop(0, `rgba(255, 214, 102, ${0.34 * pulse})`);
+        grad.addColorStop(0.55, `rgba(255, 138, 42, ${0.26 * pulse})`);
+        grad.addColorStop(1, 'rgba(255, 102, 24, 0.04)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(bz.x, bz.y, bz.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Rotating dashed amber-orange ring
+        ctx.save();
+        ctx.translate(bz.x, bz.y);
+        ctx.rotate(this.elapsed * 1.15);
+        ctx.strokeStyle = 'rgba(255, 178, 68, 0.88)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([12, 8]);
+        ctx.beginPath();
+        ctx.arc(0, 0, bz.radius * 0.94, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // 5 animated rising stylized ember sparks (zero emoji, zero magenta/purple)
+        for (let s = 0; s < 5; s++) {
+          const cycle = (this.elapsed * 0.95 + s * 0.2 + bz.x * 0.01) % 1;
+          const angle = s * 1.256 + bz.y * 0.02;
+          const dist = (0.22 + (s % 3) * 0.2) * bz.radius;
+          const sx = bz.x + Math.cos(angle) * dist + Math.sin(cycle * Math.PI * 2 + s) * 6;
+          const sy = bz.y + Math.sin(angle) * dist * 0.65 - cycle * 32;
+          const sz = (1 - cycle) * 7 + 2;
+          ctx.fillStyle = cycle < 0.45 ? '#ffe082' : '#ff7043';
+          ctx.strokeStyle = '#2a1b14';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - sz * 1.4);
+          ctx.lineTo(sx + sz * 0.7, sy);
+          ctx.lineTo(sx, sy + sz * 0.8);
+          ctx.lineTo(sx - sz * 0.7, sy);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      } else {
+        const pulse = 0.86 + Math.sin(this.elapsed * 5) * 0.14;
+        const grad = ctx.createRadialGradient(bz.x, bz.y, 6, bz.x, bz.y, bz.radius);
+        grad.addColorStop(0, `rgba(255, 240, 175, ${0.32 * pulse})`);
+        grad.addColorStop(0.65, `rgba(255, 215, 80, ${0.18 * pulse})`);
+        grad.addColorStop(1, 'rgba(255, 200, 60, 0.02)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(bz.x, bz.y, bz.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255, 224, 130, 0.88)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(bz.x, bz.y, bz.radius * (0.94 + Math.sin(this.elapsed * 4) * 0.03), 0, Math.PI * 2);
+        ctx.stroke();
+
+        const bannerImg = spriteRegistry.get('prop_banner_dawn');
+        const sway = Math.sin(this.elapsed * 4) * 0.06;
+        ctx.save();
+        ctx.translate(bz.x, bz.y + 8);
+        ctx.rotate(sway);
+        if (bannerImg && bannerImg.width > 0) {
+          ctx.drawImage(bannerImg, -34, -64, 68, 68);
+        } else {
+          ctx.strokeStyle = '#2a1b14';
+          ctx.lineWidth = 2.6;
+          ctx.lineJoin = 'round';
+          // Pole
+          ctx.fillStyle = '#d9a441';
+          ctx.fillRect(-3, -60, 6, 62);
+          ctx.strokeRect(-3, -60, 6, 62);
+          // Crossbar
+          ctx.fillRect(-20, -48, 40, 5);
+          ctx.strokeRect(-20, -48, 40, 5);
+          // Spear finial
+          ctx.fillStyle = '#ffe588';
+          ctx.beginPath();
+          ctx.moveTo(0, -70);
+          ctx.lineTo(6, -58);
+          ctx.lineTo(-6, -58);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          // Swallowtail dawn cloth
+          ctx.fillStyle = '#e88b25';
+          ctx.beginPath();
+          ctx.moveTo(-16, -43);
+          ctx.lineTo(16, -43);
+          ctx.lineTo(16, -8);
+          ctx.lineTo(0, -17);
+          ctx.lineTo(-16, -8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          // Inner gold sunburst emblem
+          ctx.fillStyle = '#ffd54f';
+          ctx.beginPath();
+          for (let r = 0; r < 16; r++) {
+            const rad = r % 2 === 0 ? 11 : 5;
+            const ang = (r * Math.PI) / 8;
+            const px = Math.cos(ang) * rad;
+            const py = -28 + Math.sin(ang) * rad;
+            if (r === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#fff9d6';
+          ctx.beginPath();
+          ctx.arc(0, -28, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawProps(ctx: CanvasRenderingContext2D): void {
+    if (this.def.layout?.bgSpriteKey && spriteRegistry.get(this.def.layout.bgSpriteKey)?.width) {
+      return;
+    }
+    for (const p of this.def.props) {
+      // Keep props outside active bridge / lane corridor
+      if (p.y > RIVER_TOP - 28 && p.y < RIVER_BOTTOM + 28) continue;
+      if (Math.abs(p.x - LANE_X[0]) < 84 || Math.abs(p.x - LANE_X[1]) < 84) continue;
+      if (p.y < 230 || p.y > 1060) continue;
+      this.drawSingleProp(ctx, p);
+    }
+  }
+
+  private drawSingleProp(ctx: CanvasRenderingContext2D, p: PropDef): void {
+    const img = spriteRegistry.get(`prop_${p.kind}`);
+    if (img && img.width > 0) {
+      const sz = (p.kind === 'tree' ? 76 : p.kind === 'ruin' ? 68 : 48) * p.scale;
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + sz * 0.14, sz * 0.34, sz * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.drawImage(img, p.x - sz * 0.5, p.y - sz * 0.78, sz, sz);
+    }
+  }
+
+  private drawFramingProp(
+    ctx: CanvasRenderingContext2D,
+    spriteKey: string,
+    x: number,
+    footY: number,
+    size: number,
+    flipX = false,
+    alpha = 1
+  ): void {
+    const img = spriteRegistry.get(spriteKey);
+    if (!img || img.width === 0) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // Soft grounded shadow under prop base
+    ctx.fillStyle = 'rgba(12, 9, 7, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(x, footY - size * 0.06, size * 0.38, size * 0.11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.translate(x, footY);
+    if (flipX) ctx.scale(-1, 1);
+    ctx.drawImage(img, -size * 0.5, -size * 0.9, size, size);
+    ctx.restore();
+  }
+
+  private drawEnemyGate(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    const tier = getWaveTier(this.waveNumber);
+    const tieredKey = getEnemyGateSpriteKey(this.expeditionId, this.waveNumber);
+    const fallbackKey = this.def.enemyGateSpriteKey;
+    const tieredImg = tieredKey ? spriteRegistry.get(tieredKey) : undefined;
+    const fallbackImg = fallbackKey ? spriteRegistry.get(fallbackKey) : undefined;
+    const gateImg =
+      tieredImg && tieredImg.width > 0
+        ? tieredImg
+        : fallbackImg && fallbackImg.width > 0
+        ? fallbackImg
+        : undefined;
+    const framing = GATE_FRAMING_BY_WORLD[this.expeditionId];
+    const baseY = tier === 'boss' ? 224 : tier === 'miniboss' ? 220 : 218;
+    let barY = 74;
+
+    if (gateImg && gateImg.width > 0) {
+      const maxW = tier === 'boss' ? 635 : tier === 'miniboss' ? 605 : 580;
+      const maxH = tier === 'boss' ? 285 : tier === 'miniboss' ? 265 : 195;
+      const scale = Math.min(maxW / gateImg.width, maxH / gateImg.height);
+      const targetW = gateImg.width * scale;
+      const targetH = gateImg.height * scale;
+      const drawX = 420 - targetW / 2;
+      const drawY = baseY - targetH;
+
+      // Layer 0: Tiered battle/command aura behind battlements & central citadel
+      if (tier === 'miniboss') {
+        const pulse = 0.16 + Math.sin(this.elapsed * 3.1) * 0.06;
+        const auraY = drawY + targetH * 0.45;
+        const auraGrad = ctx.createRadialGradient(420, auraY, 24, 420, auraY, targetW * 0.56);
+        auraGrad.addColorStop(0, `rgba(255, 183, 51, ${pulse.toFixed(3)})`);
+        auraGrad.addColorStop(0.6, `rgba(255, 136, 0, ${(pulse * 0.45).toFixed(3)})`);
+        auraGrad.addColorStop(1, 'rgba(255, 136, 0, 0)');
+        ctx.fillStyle = auraGrad;
+        ctx.beginPath();
+        ctx.ellipse(420, auraY, targetW * 0.58, targetH * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (tier === 'boss') {
+        const pulse = 0.22 + Math.sin(this.elapsed * 3.6) * 0.07;
+        const spireY = drawY + targetH * 0.36;
+        const outerGrad = ctx.createRadialGradient(420, spireY, 28, 420, spireY, targetW * 0.62);
+        outerGrad.addColorStop(0, `rgba(255, 213, 79, ${(pulse * 0.95).toFixed(3)})`);
+        outerGrad.addColorStop(0.42, `rgba(229, 57, 53, ${(pulse * 0.78).toFixed(3)})`);
+        outerGrad.addColorStop(1, 'rgba(229, 57, 53, 0)');
+        ctx.fillStyle = outerGrad;
+        ctx.beginPath();
+        ctx.ellipse(420, spireY, targetW * 0.64, targetH * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle rising cartoon gold/amber spark motes behind the central citadel spire
+        for (let i = 0; i < 8; i++) {
+          const cycle = (this.elapsed * 0.55 + i * 0.137) % 1;
+          const driftX =
+            420 + Math.sin(i * 2.1 + this.elapsed * 1.4) * (42 + (i % 3) * 26);
+          const sparkY = drawY + targetH * 0.52 - cycle * 96;
+          const alpha = Math.sin(cycle * Math.PI) * 0.85;
+          const radius = 2.2 + (i % 3) * 0.8;
+          ctx.fillStyle =
+            i % 2 === 0
+              ? `rgba(255, 224, 110, ${alpha.toFixed(3)})`
+              : `rgba(255, 167, 38, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(driftX, sparkY, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Layer 1: Tall biome props tucked behind the gate's upper-outer corners
+      if (framing) {
+        const leftLayer1X = Math.min(156, drawX - 18);
+        const rightLayer1X = Math.max(684, drawX + targetW + 18);
+        this.drawFramingProp(ctx, framing.flankKey, leftLayer1X, baseY - targetH * 0.18, 132, false, 0.98);
+        this.drawFramingProp(
+          ctx,
+          framing.flankKey,
+          rightLayer1X,
+          baseY - targetH * 0.18,
+          132,
+          true,
+          0.98
+        );
+      }
+
+      // Layer 2: Multi-stop ground-contact ambient occlusion band + dark portal threshold shadows
+      const aoGrad = ctx.createLinearGradient(0, baseY - 12, 0, baseY + 22);
+      aoGrad.addColorStop(0, 'rgba(12, 9, 7, 0.44)');
+      aoGrad.addColorStop(0.45, 'rgba(12, 9, 7, 0.24)');
+      aoGrad.addColorStop(1, 'rgba(12, 9, 7, 0)');
+      ctx.fillStyle = aoGrad;
+      ctx.beginPath();
+      ctx.roundRect(drawX - 24, baseY - 12, targetW + 48, 34, 16);
+      ctx.fill();
+
+      for (const lx of LANE_X) {
+        const portalGrad = ctx.createRadialGradient(lx, baseY + 4, 8, lx, baseY + 4, 54);
+        portalGrad.addColorStop(0, 'rgba(10, 8, 6, 0.48)');
+        portalGrad.addColorStop(1, 'rgba(10, 8, 6, 0)');
+        ctx.fillStyle = portalGrad;
+        ctx.beginPath();
+        ctx.ellipse(lx, baseY + 4, 54, 18, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Layer 3: Gate sprite (aspect-preserving, zero squash)
+      if (this.gateHitFlash > 0) ctx.filter = 'brightness(1.5)';
+      ctx.drawImage(gateImg, drawX, drawY, targetW, targetH);
+      ctx.filter = 'none';
+
+      // Layer 4: Foreground masking props strictly outside both spawn arches ([185..295] & [545..655])
+      if (framing) {
+        const leftFlankX = Math.min(168, drawX + 6);
+        const leftBaseX = Math.min(180, drawX + 38);
+        const rightFlankX = Math.max(672, drawX + targetW - 6);
+        const rightBaseX = Math.max(660, drawX + targetW - 38);
+        this.drawFramingProp(ctx, framing.flankKey, leftFlankX, baseY + 8, 118, false);
+        this.drawFramingProp(ctx, framing.baseKey, leftBaseX, baseY + 22, 76, false);
+        this.drawFramingProp(ctx, framing.flankKey, rightFlankX, baseY + 8, 118, true);
+        this.drawFramingProp(ctx, framing.baseKey, rightBaseX, baseY + 22, 76, true);
+        this.drawFramingProp(ctx, framing.baseKey, 420, baseY + 20, 72, false);
+      }
+
+      barY = Math.max(108, drawY + 48);
+    } else {
+      // Gate shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.beginPath();
+      ctx.roundRect(142, 118, 556, 112, 20);
+      ctx.fill();
+
+      // Stone battlement wall spanning both lanes
+      ctx.fillStyle = this.gateHitFlash > 0 ? '#ffd0c4' : '#3a323b';
+      ctx.strokeStyle = '#1b141a';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(146, 108, 548, 102, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      // Battlement merlons
+      ctx.fillStyle = this.gateHitFlash > 0 ? '#ffe6db' : '#4e4450';
+      for (let x = 160; x <= 650; x += 56) {
+        ctx.fillRect(x, 94, 34, 22);
+        ctx.strokeRect(x, 94, 34, 22);
+      }
+
+      // Two dark iron spawn portals over left & right lanes
+      for (const lx of LANE_X) {
+        ctx.fillStyle = '#1a0f12';
+        ctx.beginPath();
+        ctx.roundRect(lx - 42, 142, 84, 72, [42, 42, 6, 6]);
+        ctx.fill();
+        ctx.strokeStyle = tier === 'boss' ? '#ff6257' : '#803838';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+
+      // Central crimson banner emblem
+      ctx.fillStyle = '#b8322f';
+      ctx.beginPath();
+      ctx.roundRect(388, 118, 64, 78, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#f2c14e';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      const bannerIconKey =
+        tier === 'boss' ? 'icon_boss' : tier === 'miniboss' ? 'icon_swords' : 'icon_wave';
+      const bannerImg = spriteRegistry.get(bannerIconKey);
+      if (bannerImg && bannerImg.width > 0) {
+        ctx.drawImage(bannerImg, 420 - 18, 157 - 18, 36, 36);
+      } else {
+        ctx.fillStyle = '#ffe082';
+        ctx.font = 'bold 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(tier === 'boss' ? 'BOSS' : 'WAVE', 420, 162);
+      }
+      barY = 108;
+    }
+
+    // Layer 5: Tiered Floating Gate HP Bar & Nameplate (+ Boss Gate Immunity Ward)
+    const gateImmune = this.isEnemyGateImmune();
+    if (gateImmune) {
+      const pulse = 0.65 + Math.sin(this.elapsed * 4.5) * 0.25;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 215, 79, ${(0.32 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.ellipse(420, baseY - 18, 290, 62, 0, 0.08 * Math.PI, 0.92 * Math.PI);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(255, 232, 130, ${(0.88 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([16, 10]);
+      ctx.lineDashOffset = -this.elapsed * 28;
+      ctx.beginPath();
+      ctx.ellipse(420, baseY - 18, 290, 62, 0, 0.08 * Math.PI, 0.92 * Math.PI);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const shieldImg = spriteRegistry.get('icon_shield');
+      if (shieldImg && shieldImg.width > 0) {
+        ctx.drawImage(shieldImg, 420 - 18, baseY + 26, 36, 36);
+      } else {
+        ctx.fillStyle = '#ffd54f';
+        ctx.strokeStyle = '#2a1b14';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(420, baseY + 26);
+        ctx.lineTo(435, baseY + 32);
+        ctx.lineTo(432, baseY + 48);
+        ctx.lineTo(420, baseY + 58);
+        ctx.lineTo(408, baseY + 48);
+        ctx.lineTo(405, baseY + 32);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    const hpText = `${Math.ceil(this.gateHp)}/${this.gateMaxHp}`;
+    const baseLabel =
+      tier === 'boss'
+        ? `BOSS CITADEL ${hpText}`
+        : tier === 'miniboss'
+        ? `WAR GATE ${hpText}`
+        : `ENEMY GATE ${hpText}`;
+    const label = gateImmune ? `${baseLabel} · SHIELDED` : baseLabel;
+    const barWidth = tier === 'boss' ? 292 : tier === 'miniboss' ? 276 : 260;
+    const barColor = gateImmune
+      ? '#c8a951'
+      : tier === 'boss'
+      ? '#e53935'
+      : tier === 'miniboss'
+      ? '#ff7043'
+      : '#ef5350';
+    this.drawHpBar(ctx, 420, barY, barWidth, this.gateHp / Math.max(1, this.gateMaxHp), barColor);
+
+    ctx.font = tier === 'boss' ? 'bold 13.5px system-ui, sans-serif' : 'bold 13px system-ui, sans-serif';
+    const textW = ctx.measureText(label).width;
+    const badgeKey = gateImmune
+      ? 'icon_shield'
+      : tier === 'boss'
+      ? 'icon_boss'
+      : tier === 'miniboss'
+      ? 'icon_swords'
+      : null;
+    const badgeImg = badgeKey ? spriteRegistry.get(badgeKey) : undefined;
+    const hasBadge = Boolean(badgeImg && badgeImg.width > 0);
+    const badgeSize = tier === 'boss' ? 17 : 15;
+    const badgeGap = hasBadge ? badgeSize + 6 : 0;
+    const pillH = tier === 'boss' ? 24 : tier === 'miniboss' ? 22 : 19;
+    const pillW = Math.max(tier === 'boss' ? 250 : tier === 'miniboss' ? 232 : 220, textW + badgeGap + 24);
+    const pillX = 420 - pillW / 2;
+    const pillY = barY - pillH - 3;
+
+    if (gateImmune) {
+      ctx.fillStyle = 'rgba(38, 30, 14, 0.92)';
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#ffd54f';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    } else if (tier === 'boss') {
+      ctx.fillStyle = 'rgba(30, 10, 12, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#e53935';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffd54f';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(pillX + 2.2, pillY + 2.2, pillW - 4.4, pillH - 4.4, 8);
+      ctx.stroke();
+    } else if (tier === 'miniboss') {
+      ctx.fillStyle = 'rgba(26, 17, 10, 0.86)';
+      ctx.strokeStyle = 'rgba(255, 179, 0, 0.9)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 10);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(18, 14, 14, 0.72)';
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 9);
+      ctx.fill();
+    }
+
+    const totalContentW = textW + badgeGap;
+    const contentStartX = 420 - totalContentW / 2;
+    if (hasBadge && badgeImg) {
+      ctx.drawImage(
+        badgeImg,
+        contentStartX,
+        pillY + (pillH - badgeSize) / 2,
+        badgeSize,
+        badgeSize
+      );
+    }
+
+    ctx.fillStyle = gateImmune ? '#ffe89e' : tier === 'boss' ? '#ffecb3' : tier === 'miniboss' ? '#ffe8a3' : '#fff3e0';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, contentStartX + badgeGap, pillY + pillH / 2 + 0.5);
+
+    // Enemy Spawn Counter pill directly above the Enemy Gate nameplate & HP bar (only while reinforcements remain)
+    const toSpawn = this.getEnemiesToSpawn();
+    if (toSpawn > 0) {
+      const spawnLabel = `LEFT TO SPAWN: ${toSpawn}`;
+      ctx.font = 'bold 11.5px system-ui, sans-serif';
+      const spawnTextW = ctx.measureText(spawnLabel).width;
+      const spawnPillW = Math.max(150, spawnTextW + 24);
+      const spawnPillH = 20;
+      const spawnPillX = 420 - spawnPillW / 2;
+      const spawnPillY = pillY - 23;
+
+      ctx.fillStyle = 'rgba(16, 14, 20, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(spawnPillX, spawnPillY, spawnPillW, spawnPillH, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffe8a3';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(spawnLabel, 420, spawnPillY + spawnPillH / 2 + 0.5);
+    }
+    ctx.restore();
+  }
+
+  private drawKeepAndTurrets(ctx: CanvasRenderingContext2D): void {
+    const battleKeepKey = getBattleKeepSpriteKey(this.save.castleLevels.keep);
+    const fallbackKeepKey = getCastleBuildingSpriteKey('keep', this.save.castleLevels.keep);
+    const battleImg = spriteRegistry.get(battleKeepKey);
+    const keepImg =
+      battleImg && battleImg.width > 0 ? battleImg : spriteRegistry.get(fallbackKeepKey);
+    const box = getBattleKeepDrawBox();
+
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.beginPath();
+    ctx.ellipse(KEEP_X, KEEP_Y + 34, 108, 36, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (keepImg && keepImg.width > 0 && keepImg.height > 0) {
+      const aspect = keepImg.width / keepImg.height;
+      let drawW = box.drawW;
+      let drawH = box.drawH;
+      if (Math.abs(aspect - 1) > 0.01) {
+        if (aspect > 1) {
+          drawH = box.drawW / aspect;
+        } else {
+          drawW = box.drawH * aspect;
+        }
+      }
+      const drawX = KEEP_X - drawW / 2;
+      const drawY = box.drawY + box.drawH - drawH;
+      ctx.save();
+      if (this.keepHitFlash > 0) ctx.filter = 'brightness(1.5)';
+      ctx.drawImage(keepImg, drawX, drawY, drawW, drawH);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#3b6db0';
+      ctx.fillRect(KEEP_X - 70, KEEP_Y - 70, 140, 100);
+    }
+
+    // Subtle biome base framing props tucked around Royal Keep corners
+    const keepFraming = GATE_FRAMING_BY_WORLD[this.expeditionId];
+    if (keepFraming) {
+      this.drawFramingProp(ctx, keepFraming.baseKey, KEEP_X - 88, KEEP_Y + 46, 64, false, 0.96);
+      this.drawFramingProp(ctx, keepFraming.baseKey, KEEP_X + 88, KEEP_Y + 46, 64, true, 0.96);
+    }
+
+    // Flanking Outpost Turrets (Masons Lv 2+)
+    if (this.save.castleLevels.masons >= 2) {
+      const turretKey =
+        this.save.castleLevels.masons >= 4 ? 'tower_archer_lv3' : 'tower_archer_lv2';
+      const tImg = spriteRegistry.get(turretKey);
+      for (const tx of LANE_X) {
+        if (tImg && tImg.width > 0) {
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          ctx.beginPath();
+          ctx.ellipse(tx, 1094, 34, 13, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.drawImage(tImg, tx - 44, 1010, 88, 92);
+        }
+      }
+    }
+
+    this.drawHpBar(ctx, KEEP_X, KEEP_Y + 74, 220, this.keepHp / Math.max(1, this.keepMaxHp), '#45d46e');
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 14, 14, 0.78)';
+    ctx.strokeStyle = 'rgba(115, 224, 145, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(KEEP_X - 112, KEEP_Y + 87, 224, 22, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#e8ffe9';
+    ctx.font = 'bold 13.5px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`ROYAL KEEP ${Math.ceil(this.keepHp)}/${this.keepMaxHp}`, KEEP_X, KEEP_Y + 98);
+    ctx.restore();
+  }
+
+  private drawMonarchCommander(ctx: CanvasRenderingContext2D): void {
+    const { x: cmdX, footY: cmdFootY } = this.getCommanderWorldPos();
+
+    // Royal gold command aura under Keep Commander
+    ctx.strokeStyle = 'rgba(255, 213, 79, 0.5)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(cmdX, cmdFootY, 30, 12, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    drawMonarchWithWeapon(ctx, {
+      gender: this.save.monarchGender,
+      kitId: this.save.equippedKit,
+      x: cmdX,
+      footY: cmdFootY,
+      drawSize: 66,
+      facingLeft: this.monarchFacingLeft,
+      anim: { phase: 0, isMoving: false },
+      elapsed: this.elapsed,
+      attackProgress: this.monarchAttackAnim,
+      shadowScale: 1.25,
+    });
+  }
+
+  private drawUnits(ctx: CanvasRenderingContext2D): void {
+    const sorted = [...this.units].sort((a, b) => a.y - b.y);
+    for (const u of sorted) {
+      const footY = u.y + u.radius * 0.65;
+
+      // Rampage max-stack glow swell
+      const maxRampage = u.team === 'player' && u.rampageStacks >= 3;
+      const drawSize = maxRampage ? u.drawSize * 1.12 : u.drawSize;
+
+      // High-readability team ground ring
+      ctx.strokeStyle =
+        u.team === 'player' ? 'rgba(74, 168, 255, 0.9)' : 'rgba(255, 90, 82, 0.85)';
+      ctx.lineWidth = u.isBoss ? 3.5 : 2.5;
+      ctx.beginPath();
+      ctx.ellipse(u.x, footY, u.radius * 0.95, u.radius * 0.42, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Frost/Aegis shield ring if active (centered on torso above team ground ellipse)
+      if (u.shieldHp > 0) {
+        const ringTopY = footY - u.radius * 0.42;
+        const shieldCy = footY - drawSize * 0.56;
+        const shieldR = Math.min(drawSize * 0.40, Math.max(12, ringTopY - shieldCy - 2));
+        ctx.fillStyle =
+          u.faction === 'crownward' ? 'rgba(255, 224, 130, 0.14)' : 'rgba(155, 232, 255, 0.14)';
+        ctx.strokeStyle = u.faction === 'crownward' ? '#ffe082' : '#9be8ff';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.arc(u.x, shieldCy, shieldR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Spartan Shield Wall golden link ring
+      if (u.team === 'player' && u.faction === 'solar' && u.phalanxLinked) {
+        ctx.strokeStyle = 'rgba(255, 213, 79, 0.85)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(u.x, footY, u.radius * 1.18, u.radius * 0.56, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const primaryAtk = spriteRegistry.get(u.attackSpriteKey);
+      const primaryWalk = spriteRegistry.get(u.walkSpriteKey);
+      const usingFallback = u.state === 'attack' ? !primaryAtk : !primaryWalk;
+      const tint = usingFallback && u.placeholderTint ? u.placeholderTint : '';
+
+      let statusFilter = '';
+      if (u.hitFlash > 0) statusFilter = 'brightness(1.85)';
+      else if (u.stunTimer > 0) statusFilter = 'hue-rotate(155deg) brightness(1.2)';
+      const filter = [tint, statusFilter].filter(Boolean).join(' ') || undefined;
+
+      let slapScaleX = 1;
+      let slapScaleY = 1;
+      let slapRot = 0;
+
+      if (u.spawnAnimTimer > 0) {
+        const sp = 1 - u.spawnAnimTimer / 0.26;
+        if (sp < 0.55) {
+          const t = sp / 0.55;
+          const ease = 1 - Math.pow(1 - t, 2);
+          slapScaleX = 1.32 - 0.42 * ease;
+          slapScaleY = 0.52 + 0.66 * ease;
+        } else {
+          const t = (sp - 0.55) / 0.45;
+          const wave = Math.sin(t * Math.PI) * (1 - t) * 0.14;
+          slapScaleX = 0.9 + 0.1 * t + wave;
+          slapScaleY = 1.18 - 0.18 * t - wave;
+        }
+      }
+
+      if (u.hitFlash > 0) {
+        const hf = Math.min(1, u.hitFlash / 0.12);
+        slapScaleX *= 1 + 0.18 * hf;
+        slapScaleY *= 1 - 0.15 * hf;
+        slapRot += Math.sin(this.elapsed * 58 + u.id * 1.7) * 0.14 * hf;
+      }
+
+      const kbSpeed = Math.hypot(u.kbVx, u.kbVy);
+      if (kbSpeed > 14) {
+        const dirSign = u.team === 'enemy' ? -1 : 1;
+        slapRot += Math.max(-0.24, Math.min(0.24, u.kbVx * 0.0014 + dirSign * u.kbVy * 0.0009));
+        const stretch = Math.min(0.14, kbSpeed * 0.0006);
+        slapScaleY *= 1 + stretch;
+        slapScaleX *= 1 - stretch * 0.65;
+      }
+
+      const hasSlap = slapRot !== 0 || slapScaleX !== 1 || slapScaleY !== 1;
+      if (hasSlap) {
+        ctx.save();
+        ctx.translate(u.x, footY);
+        if (slapRot !== 0) ctx.rotate(slapRot);
+        if (slapScaleX !== 1 || slapScaleY !== 1) ctx.scale(slapScaleX, slapScaleY);
+        ctx.translate(-u.x, -footY);
+      }
+
+      if (u.state === 'attack') {
+        const atkSheet = primaryAtk ?? spriteRegistry.get(u.fallbackAttackKey);
+        if (atkSheet && atkSheet.width > 0) {
+          drawAnimatedAttackSprite(
+            ctx,
+            atkSheet,
+            u.x,
+            footY,
+            drawSize,
+            u.facingLeft,
+            u.attackElapsed / Math.max(0.12, u.attackDuration),
+            {
+              filter,
+              shadowScale: u.isBoss ? 1.65 : 1,
+              spriteKey: primaryAtk ? u.attackSpriteKey : u.fallbackAttackKey,
+              teamOutline: u.team,
+            }
+          );
+        }
+      } else {
+        const walkSheet = primaryWalk ?? spriteRegistry.get(u.fallbackWalkKey);
+        const cfg = u.isBoss
+          ? BOSS_WALK_ANIM
+          : u.team === 'player'
+          ? SOLDIER_WALK_ANIM
+          : ENEMY_WALK_ANIM;
+        if (walkSheet && walkSheet.width > 0) {
+          drawAnimatedWalkSprite(
+            ctx,
+            walkSheet,
+            u.x,
+            footY,
+            drawSize,
+            u.facingLeft,
+            u.anim,
+            cfg,
+            {
+              filter,
+              shadowScale: u.isBoss ? 1.65 : 1,
+              spriteKey: primaryWalk ? u.walkSpriteKey : u.fallbackWalkKey,
+              teamOutline: u.team,
+            }
+          );
+        }
+      }
+
+      if (hasSlap) {
+        ctx.restore();
+      }
+
+      // Wizard Spellfire Ember Orbs
+      if (u.team === 'player' && u.faction === 'pyre' && u.arcaneCharges > 0) {
+        for (let o = 0; o < u.arcaneCharges; o++) {
+          const ang = this.elapsed * 3.8 + (o * Math.PI * 2) / 3;
+          const ox = u.x + Math.cos(ang) * 18;
+          const oy = footY - drawSize - 4 + Math.sin(ang) * 6;
+          ctx.fillStyle = u.arcaneCharges >= 3 ? '#ff9800' : '#ffd54f';
+          ctx.beginPath();
+          ctx.arc(ox, oy, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Elves Hunter's Mark pips on enemies
+      if (u.team === 'enemy' && u.markStacks > 0) {
+        ctx.fillStyle = '#4fd18a';
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('◆'.repeat(u.markStacks), u.x, footY - drawSize - 10);
+      }
+
+      // Rampage stack pips
+      if (u.rampageStacks > 0 && u.team === 'player') {
+        ctx.fillStyle = maxRampage ? '#ff9800' : '#a8f06a';
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('▲'.repeat(u.rampageStacks), u.x, footY - drawSize - 6);
+      }
+
+      // Orbiting dizzy stars when stunned/frozen
+      if (u.stunTimer > 0) {
+        for (let s = 0; s < 3; s++) {
+          const ang = this.elapsed * 5 + (s * Math.PI * 2) / 3;
+          ctx.fillStyle = '#fff59d';
+          ctx.font = 'bold 13px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(
+            '★',
+            u.x + Math.cos(ang) * 16,
+            footY - u.drawSize + 2 + Math.sin(ang) * 5
+          );
+        }
+      }
+
+      // HP bar (always shown on bosses or damaged units)
+      if (u.hp < u.maxHp || u.isBoss) {
+        this.drawHpBar(
+          ctx,
+          u.x,
+          footY - u.drawSize + 4,
+          u.isBoss ? 68 : 34,
+          u.hp / Math.max(1, u.maxHp),
+          u.team === 'player' ? '#4aa8ff' : '#ef5350'
+        );
+      }
+    }
+  }
+
+  private drawKOUnits(ctx: CanvasRenderingContext2D): void {
+    for (const k of this.koUnits) {
+      const sheet = spriteRegistry.get(k.spriteKey) ?? spriteRegistry.get(k.fallbackKey);
+      if (!sheet || sheet.width === 0) continue;
+      const ratio = Math.max(0, k.life / k.maxLife);
+      drawKOUnitSprite(
+        ctx,
+        sheet,
+        k.x,
+        k.y,
+        k.drawSize,
+        k.facingLeft,
+        k.rotation,
+        ratio,
+        0.7 + 0.3 * ratio
+      );
+    }
+  }
+
+  private drawProjectiles(ctx: CanvasRenderingContext2D): void {
+    for (const p of this.projectiles) {
+      const style = this.resolveProjectileStyle(p);
+      const t = Math.min(1, p.progress);
+      const vx = p.targetX - p.startX;
+      const vy = p.targetY - p.startY - Math.cos(t * Math.PI) * Math.PI * 28;
+      const ang = Math.atan2(vy, vx);
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+
+      if (style === 'heal_orb') {
+        // Warm healing orb with soft aura & 2 orbiting sparkle motes
+        const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, 16);
+        aura.addColorStop(0, 'rgba(255, 248, 210, 0.95)');
+        aura.addColorStop(0.5, 'rgba(255, 224, 130, 0.52)');
+        aura.addColorStop(1, 'rgba(255, 213, 79, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, 16, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#fff9d6';
+        ctx.strokeStyle = '#2a1b14';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        for (let m = 0; m < 2; m++) {
+          const ma = this.elapsed * 9 + m * Math.PI;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(Math.cos(ma) * 11, Math.sin(ma) * 11, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        continue;
+      }
+
+      ctx.rotate(ang);
+
+      if (style === 'sunbolt' || style === 'piercing_bolt') {
+        const len = style === 'piercing_bolt' ? 20 : 15;
+        // Golden tail flare trail
+        const trail = ctx.createLinearGradient(-len - 22, 0, len, 0);
+        trail.addColorStop(0, 'rgba(255, 159, 67, 0)');
+        trail.addColorStop(0.6, 'rgba(255, 213, 79, 0.55)');
+        trail.addColorStop(1, 'rgba(255, 249, 214, 0.95)');
+        ctx.fillStyle = trail;
+        ctx.beginPath();
+        ctx.moveTo(-len - 22, 0);
+        ctx.lineTo(0, -6);
+        ctx.lineTo(len, 0);
+        ctx.lineTo(0, 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cel-shaded spearhead bolt
+        ctx.fillStyle = '#ffd54f';
+        ctx.strokeStyle = '#2a1b14';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(len, 0);
+        ctx.lineTo(0, -4.5);
+        ctx.lineTo(-len * 0.75, -2.5);
+        ctx.lineTo(-len * 0.55, 0);
+        ctx.lineTo(-len * 0.75, 2.5);
+        ctx.lineTo(0, 4.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff9d6';
+        ctx.beginPath();
+        ctx.ellipse(2, 0, len * 0.45, 2, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (style === 'ember_bolt') {
+        // Blazing orange-amber comet trail
+        const trail = ctx.createLinearGradient(-28, 0, 8, 0);
+        trail.addColorStop(0, 'rgba(255, 112, 67, 0)');
+        trail.addColorStop(0.55, 'rgba(255, 152, 66, 0.65)');
+        trail.addColorStop(1, 'rgba(255, 224, 130, 0.95)');
+        ctx.fillStyle = trail;
+        ctx.beginPath();
+        ctx.moveTo(-28, 0);
+        ctx.lineTo(-4, -8);
+        ctx.lineTo(6, 0);
+        ctx.lineTo(-4, 8);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#ff8a42';
+        ctx.strokeStyle = '#2a1b14';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffe082';
+        ctx.beginPath();
+        ctx.arc(1.5, -1, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (style === 'arcane_bolt') {
+        // Crisp sky-cyan star-bolt with sparkling tail
+        const trail = ctx.createLinearGradient(-26, 0, 8, 0);
+        trail.addColorStop(0, 'rgba(77, 168, 255, 0)');
+        trail.addColorStop(0.6, 'rgba(126, 238, 255, 0.55)');
+        trail.addColorStop(1, 'rgba(232, 251, 255, 0.95)');
+        ctx.fillStyle = trail;
+        ctx.beginPath();
+        ctx.moveTo(-26, 0);
+        ctx.lineTo(-2, -6);
+        ctx.lineTo(8, 0);
+        ctx.lineTo(-2, 6);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#56c2f0';
+        ctx.strokeStyle = '#2a1b14';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(9, 0);
+        ctx.lineTo(0, -5);
+        ctx.lineTo(-7, 0);
+        ctx.lineTo(0, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#e8fbff';
+        ctx.beginPath();
+        ctx.arc(1, 0, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Feathered arrow ('arrow' or 'enemy_bolt')
+        const isEnemy = style === 'enemy_bolt';
+        ctx.strokeStyle = isEnemy ? 'rgba(255, 138, 128, 0.42)' : 'rgba(232, 241, 255, 0.42)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-24, 0);
+        ctx.lineTo(-9, 0);
+        ctx.stroke();
+
+        // Wood shaft with espresso outline
+        ctx.fillStyle = isEnemy ? '#6d4337' : '#a87042';
+        ctx.strokeStyle = '#2a1b14';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.rect(-10, -2, 18, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Pointed arrowhead
+        ctx.fillStyle = isEnemy ? '#ff6b6b' : '#e8f1ff';
+        ctx.beginPath();
+        ctx.moveTo(13, 0);
+        ctx.lineTo(5, -4.5);
+        ctx.lineTo(5, 4.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Twin tail fletching feathers
+        ctx.fillStyle = isEnemy ? '#ff8a80' : '#7ee8a2';
+        ctx.beginPath();
+        ctx.moveTo(-9, -1.5);
+        ctx.lineTo(-15, -5.5);
+        ctx.lineTo(-11, -1.5);
+        ctx.moveTo(-9, 1.5);
+        ctx.lineTo(-15, 5.5);
+        ctx.lineTo(-11, 1.5);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  private drawVfx(ctx: CanvasRenderingContext2D): void {
+    for (const r of this.rings) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, r.life / r.maxLife);
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = r.lineWidth;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      if (r.isFrostSnowflake) {
+        ctx.strokeStyle = '#e8fbff';
+        ctx.lineWidth = 2.4;
+        for (let b = 0; b < 6; b++) {
+          const ang = (b * Math.PI) / 3;
+          const bx = r.x + Math.cos(ang) * r.radius;
+          const by = r.y + Math.sin(ang) * r.radius;
+          ctx.beginPath();
+          ctx.moveTo(r.x, r.y);
+          ctx.lineTo(bx, by);
+          const tipBack = r.radius * 0.72;
+          const barbLen = r.radius * 0.18;
+          const mx = r.x + Math.cos(ang) * tipBack;
+          const my = r.y + Math.sin(ang) * tipBack;
+          ctx.moveTo(mx + Math.cos(ang + 0.7) * barbLen, my + Math.sin(ang + 0.7) * barbLen);
+          ctx.lineTo(mx, my);
+          ctx.lineTo(mx + Math.cos(ang - 0.7) * barbLen, my + Math.sin(ang - 0.7) * barbLen);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Frost Nova diamond/hex ice crystals
+    for (const f of this.frostShards) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, f.life / f.maxLife);
+      ctx.translate(f.x, f.y);
+      ctx.rotate(f.rot);
+      ctx.fillStyle = '#6ce2ff';
+      ctx.strokeStyle = '#2a1b14';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(f.size, 0);
+      ctx.lineTo(0, -f.size * 0.52);
+      ctx.lineTo(-f.size * 0.75, 0);
+      ctx.lineTo(0, f.size * 0.52);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#e0faff';
+      ctx.beginPath();
+      ctx.moveTo(f.size * 0.65, 0);
+      ctx.lineTo(0, -f.size * 0.28);
+      ctx.lineTo(-f.size * 0.35, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Descending Meteors & Arcing Powder Kegs
+    for (const d of this.dropVfx) {
+      ctx.save();
+      ctx.translate(d.x, d.y);
+      if (d.kind === 'meteor') {
+        const meteorImg = spriteRegistry.get('prop_meteor');
+        ctx.rotate(d.spin);
+        if (meteorImg && meteorImg.width > 0) {
+          ctx.drawImage(meteorImg, -36, -36, 72, 72);
+        } else {
+          // Blazing cel-shaded vector comet fallback
+          const tail = ctx.createLinearGradient(-46, 0, 12, 0);
+          tail.addColorStop(0, 'rgba(255, 112, 67, 0)');
+          tail.addColorStop(0.55, 'rgba(255, 152, 66, 0.8)');
+          tail.addColorStop(1, 'rgba(255, 224, 130, 0.98)');
+          ctx.fillStyle = tail;
+          ctx.beginPath();
+          ctx.moveTo(-46, 0);
+          ctx.lineTo(-6, -16);
+          ctx.lineTo(10, 0);
+          ctx.lineTo(-6, 16);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#754736';
+          ctx.strokeStyle = '#2a1b14';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, 15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#ff9842';
+          ctx.beginPath();
+          ctx.arc(4, -3, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        const kegImg = spriteRegistry.get('prop_keg');
+        ctx.rotate(d.spin);
+        if (kegImg && kegImg.width > 0) {
+          ctx.drawImage(kegImg, -29, -29, 58, 58);
+        } else {
+          // Banded oak powder-keg fallback
+          ctx.fillStyle = '#9e6634';
+          ctx.strokeStyle = '#2a1b14';
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.roundRect(-16, -19, 32, 38, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          // Iron hoops
+          ctx.fillStyle = '#4e5866';
+          ctx.fillRect(-16, -12, 32, 5);
+          ctx.strokeRect(-16, -12, 32, 5);
+          ctx.fillRect(-16, 7, 32, 5);
+          ctx.strokeRect(-16, 7, 32, 5);
+
+          // Glowing fuse spark
+          ctx.fillStyle = '#ffe082';
+          ctx.beginPath();
+          ctx.arc(0, -22, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Comic starburst flashes (E-rated slapstick impact juice)
+    for (const s of this.starbursts) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, s.life / s.maxLife);
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.rotation);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      for (let i = 0; i < s.rays * 2; i++) {
+        const rad = i % 2 === 0 ? s.radius : s.radius * 0.44;
+        const ang = (i * Math.PI) / s.rays;
+        if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+        else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (const p of this.particles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      if (p.text) {
+        ctx.font = `900 ${p.size}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        ctx.lineWidth = 4;
+        ctx.strokeText(p.text, p.x, p.y);
+        ctx.fillStyle = p.color;
+        ctx.fillText(p.text, p.x, p.y);
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (p.life / p.maxLife), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawLaneWarnings(ctx: CanvasRenderingContext2D): void {
+    for (const w of this.laneWarnings) {
+      const alpha = Math.min(1, w.life / 0.5);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const x = LANE_X[w.lane];
+      const y = 248;
+      ctx.fillStyle = 'rgba(20, 14, 16, 0.85)';
+      ctx.beginPath();
+      ctx.roundRect(x - 62, y - 16, 124, 30, 15);
+      ctx.fill();
+      ctx.strokeStyle = w.color;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.fillStyle = w.color;
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(w.label, x, y + 4);
+      ctx.restore();
+    }
+  }
+
+  private drawClouds(ctx: CanvasRenderingContext2D): void {
+    ctx.fillStyle = '#ffffff';
+    for (const c of this.clouds) {
+      // Avoid cloud blobs washing across the Enemy Gate HP bar & nameplate
+      if (c.y < 230 && c.x > 160 && c.x < 680) continue;
+      ctx.globalAlpha = c.alpha * 0.65;
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, 76 * c.scale, 28 * c.scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawHpBar(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    y: number,
+    w: number,
+    pct: number,
+    color: string
+  ): void {
+    const p = Math.max(0, Math.min(1, pct));
+    ctx.fillStyle = 'rgba(18, 12, 12, 0.85)';
+    ctx.beginPath();
+    ctx.roundRect(cx - w / 2 - 2, y - 2, w + 4, 10, 5);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(cx - w / 2, y, w * p, 6, 3);
+    ctx.fill();
+  }
+
+  // ===== HUD Snapshot =====
+
+  private pushHudSnapshot(): void {
+    const kit = ROYAL_KITS[this.save.equippedKit];
+    const cmdDef = COMMANDER_DEFS[this.activeCommander];
+    const activeSynergies = this.getActiveSynergies();
+    const nextId = this.deckQueue[0] ?? null;
+    const frenzyReason = this.getFrenzyReason();
+    const enemiesRemaining =
+      this.pendingSpawns.length + this.units.filter((u) => u.team === 'enemy').length;
+    const waveTotal = Math.max(1, this.waveTotalEnemies);
+    const waveProgress =
+      this.phase === 'wave_clear' || this.phase === 'perk_draft' || this.phase === 'victory'
+        ? 1
+        : Math.max(0, Math.min(1, 1 - enemiesRemaining / waveTotal));
+    const overtimeCountdown =
+      this.phase === 'wave' &&
+      !this.currentWave?.isBoss &&
+      this.waveElapsed >= 29 &&
+      this.waveElapsed < 32
+        ? Math.max(1, Math.min(3, Math.ceil(32 - this.waveElapsed)))
+        : null;
+    const waveClearedBanner =
+      this.phase === 'wave_clear'
+        ? { waveNumber: this.waveNumber, gateBreaker: this.waveClearGateBreaker }
+        : null;
+
+    const perkChoices: PerkChoiceWithImpact[] = this.perkChoices.map(
+      ({ perk, rolledRarity, levelGain }) => {
+        const cur = this.getPerkLevel(perk.id);
+        const next = Math.min(perk.maxLevel, cur + levelGain);
+        return {
+          perk,
+          rolledRarity,
+          levelGain,
+          currentLevel: cur,
+          nextLevel: next,
+          levelDesc: getPerkDescAtLevel(perk.id, next, levelGain),
+          impactLabel: cur === 0 ? 'New' : `+${Math.max(1, next - cur)}`,
+          synergyLevel: perk.isMechanical ? 'high' : cur > 0 ? 'active' : 'future',
+        };
+      }
+    );
+
+    this.callbacks.onHudUpdate({
+      expeditionId: this.expeditionId,
+      expeditionName: this.def.name,
+      phase: this.phase,
+      waveNumber: this.waveNumber,
+      waveTitle: this.currentWave?.title ?? `Wave ${this.waveNumber}`,
+      isMiniboss: Boolean(this.currentWave?.isMiniboss),
+      isBoss: Boolean(this.currentWave?.isBoss),
+      isHeadstartDraft: this.isHeadstartDraft,
+      showDeployHint: this.phase === 'wave' && this.waveNumber === 1 && !this.hasPlayedCardThisRun,
+      waveBanner: this.waveBanner ? { ...this.waveBanner } : null,
+      bestWaveSoFar: this.bestWaveSoFar,
+      starsEarned: getStarsForWave(this.bestWaveSoFar),
+      mana: this.mana,
+      maxMana: this.maxMana,
+      manaRegenRate: this.getManaRegenRate(),
+      frenzyActive: frenzyReason.length > 0,
+      frenzyReason,
+      keepHp: this.keepHp,
+      keepMaxHp: this.keepMaxHp,
+      gateHp: this.gateHp,
+      gateMaxHp: this.gateMaxHp,
+      skill1Name: this.activeCommander === 'monarch' ? kit.skillName : cmdDef.activeName,
+      skill1ShortLabel: this.activeCommander === 'monarch' ? kit.skillShortLabel : cmdDef.activeShortLabel,
+      skill1Desc: this.activeCommander === 'monarch' ? kit.skillDesc : cmdDef.activeDesc,
+      skill1Cd: this.skill1Cd,
+      skill1MaxCd: this.skill1MaxCd,
+      showSkillHint:
+        this.hasPlayedCardThisRun &&
+        this.phase === 'wave' &&
+        this.waveNumber === 1 &&
+        !this.hasUsedSkillThisRun &&
+        this.skill1Cd <= 0 &&
+        enemiesRemaining >= 3,
+      commanderId: this.activeCommander,
+      commanderIcon: cmdDef.icon,
+      commanderName: cmdDef.name,
+      activeSynergies,
+      hand: this.hand.map((cardId, idx) => {
+        const manaCost = this.getEffectiveManaCost(cardId, idx);
+        return {
+          cardId,
+          level: this.save.cardLevels[cardId] ?? 1,
+          manaCost,
+          affordable: this.mana >= manaCost,
+        };
+      }),
+      nextCard: nextId
+        ? (() => {
+            const manaCost = this.getEffectiveManaCost(nextId);
+            return {
+              cardId: nextId,
+              level: this.save.cardLevels[nextId] ?? 1,
+              manaCost,
+              affordable: this.mana >= manaCost,
+            };
+          })()
+        : null,
+      selectedHandIndex: this.selectedHandIndex,
+      draggingHandIndex: this.draggingHandIndex,
+      slowMoActive: this.draggingHandIndex !== null || this.selectedHandIndex !== null,
+      battleSpeed: this.battleSpeed,
+      harvested: { ...this.harvested },
+      lastWaveHarvest: this.lastWaveHarvest,
+      bossChest: this.bossChest,
+      perkChoices,
+      ownedPerks: Array.from(this.ownedPerks.entries()).map(([id, level]) => ({
+        id,
+        level,
+        maxLevel: PERK_DEFS.find((p) => p.id === id)?.maxLevel ?? MAX_PERK_LEVEL,
+      })),
+      runScore: this.runScore,
+      enemiesKilled: this.enemiesKilled,
+      isPaused: this.userPaused || this.systemPaused,
+      enemiesRemaining,
+      enemiesToSpawn: this.getEnemiesToSpawn(),
+      waveTotalEnemies: this.waveTotalEnemies,
+      waveProgress,
+      overtimeCountdown,
+      waveClearedBanner,
+      ambushUnlocked: this.getPerkLevel('ambush_deployment') > 0,
+      gateImmune: this.isEnemyGateImmune(),
+    });
+  }
+}
+
+function KEEPY_TARGET(lane: 0 | 1): number {
+  return lane === 0 ? 1085 : 1085;
+}

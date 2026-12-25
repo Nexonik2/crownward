@@ -1,0 +1,37 @@
+{
+  "wiz_phoenix_walk": {
+    "dx": 9.5,
+    "frames": {
+      "2": { "dx": -12, "dy": 0 }
+    }
+  },
+  "wiz_mage_walk": {
+    "dx": 7.5
+  },
+  "elf_archer_walk": {
+    "dx": 7
+  },
+  "spartan_chariot_walk": {
+    "dx": 6.5
+  },
+  "spartan_javelin_walk": {
+    "dx": 5
+  },
+  "wiz_imp_walk": {
+    "dx": 4.5
+  },
+  "spartan_captain_walk": {
+    "dx": 4
+  },
+  "elf_stag_walk": {
+    "dx": 4
+  },
+  "elf_sprite_walk": {
+    "dx": 3.5,
+    "frames": {
+      "1": { "dx": -3, "dy": 0 },
+      "3": { "dx": -5, "dy": 0 },
+      "4": { "dx": -3, "dy": 0 }
+    }
+  }
+}

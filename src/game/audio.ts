@@ -1,0 +1,961 @@
+import type { FactionId } from './saveSchema';
+
+export type MusicMode = 'castle' | 'crownward' | 'orcs' | 'sylvan' | 'solar' | 'pyre' | 'combat';
+export type ResolvedMusicMode = 'castle' | FactionId;
+
+export type SfxSampleKey =
+  | 'hit'
+  | 'hit_heavy'
+  | 'shield_break'
+  | 'heavy_slam'
+  | 'attack_sword'
+  | 'attack_arrow'
+  | 'attack_arcane'
+  | 'attack_bombard'
+  | 'deploy_spell'
+  | 'frost'
+  | 'fireball'
+  | 'heal'
+  | 'crit'
+  | 'death_enemy'
+  | 'death_boss'
+  | 'deploy_crownward'
+  | 'deploy_orcs'
+  | 'deploy_sylvan'
+  | 'deploy_solar'
+  | 'deploy_pyre'
+  | 'deploy_building'
+  | 'cache_mana'
+  | 'cache_crate'
+  | 'cache_drum';
+
+export interface AudioDebugEntry {
+  key: string;
+  label: string;
+  kind: 'music' | 'sfx';
+  dropInPath: string;
+  loadedSample: boolean;
+}
+
+const ALL_MUSIC_MODES: ResolvedMusicMode[] = [
+  'castle',
+  'crownward',
+  'orcs',
+  'sylvan',
+  'solar',
+  'pyre',
+];
+
+const MUSIC_LABELS: Record<ResolvedMusicMode, string> = {
+  castle: 'Castle Hub (Lute & Flute)',
+  crownward: 'Humans — Royal Brass March',
+  orcs: 'Orcs — Tribal War Drums',
+  sylvan: 'Elves — Celtic Harp & Breeze',
+  solar: 'Spartans — Frame-Drum Phalanx',
+  pyre: 'Wizards — Arcane Pizzicato',
+};
+
+const MUSIC_STEP_MS: Record<ResolvedMusicMode, number> = {
+  castle: 430,
+  crownward: 230,
+  orcs: 210,
+  sylvan: 245,
+  solar: 235,
+  pyre: 220,
+};
+
+export const BUNDLED_MUSIC_FILES: Partial<Record<ResolvedMusicMode, string>> = {};
+
+export const BUNDLED_SFX_FILES: Partial<Record<SfxSampleKey, string>> = {
+  hit: './audio/sfx_hit.wav',
+  hit_heavy: './audio/sfx_hit_heavy.wav',
+  shield_break: './audio/sfx_shield_break.wav',
+  heavy_slam: './audio/sfx_heavy_slam.wav',
+  attack_sword: './audio/sfx_attack_sword.wav',
+  attack_arrow: './audio/sfx_attack_arrow.wav',
+  attack_arcane: './audio/sfx_attack_arcane.wav',
+  attack_bombard: './audio/sfx_attack_bombard.wav',
+  deploy_spell: './audio/sfx_deploy_spell.wav',
+  frost: './audio/sfx_frost.wav',
+  fireball: './audio/sfx_fireball.wav',
+  heal: './audio/sfx_heal.wav',
+  crit: './audio/sfx_crit.wav',
+  death_enemy: './audio/sfx_death_enemy.wav',
+  death_boss: './audio/sfx_death_boss.wav',
+  deploy_crownward: './audio/sfx_deploy_crownward.wav',
+  deploy_orcs: './audio/sfx_deploy_orcs.wav',
+  deploy_sylvan: './audio/sfx_deploy_sylvan.wav',
+  deploy_solar: './audio/sfx_deploy_solar.wav',
+  deploy_pyre: './audio/sfx_deploy_pyre.wav',
+  deploy_building: './audio/sfx_deploy_building.wav',
+  cache_mana: './audio/sfx_cache_mana.wav',
+  cache_crate: './audio/sfx_cache_crate.wav',
+  cache_drum: './audio/sfx_cache_drum.wav',
+};
+
+const SFX_CATALOG: ReadonlyArray<readonly [SfxSampleKey, string]> = [
+  ['hit', 'Combat: Light Hit Impact'],
+  ['hit_heavy', 'Combat: Heavy Hit Impact'],
+  ['shield_break', 'Combat: Royal Shield Break'],
+  ['heavy_slam', 'Combat: Heavy Slam / Bombard Impact'],
+  ['attack_sword', 'Attack: Sword Slash'],
+  ['attack_arrow', 'Attack: Bow & Arrow'],
+  ['attack_arcane', 'Attack: Arcane Cast'],
+  ['attack_bombard', 'Attack: Bombard Fire'],
+  ['deploy_spell', 'Spell: Cast / Deploy Whoosh'],
+  ['frost', 'Spell: Frost Nova Shimmer'],
+  ['fireball', 'Spell: Fireball / Comet Boom'],
+  ['heal', 'Spell: Heal Chime Chord'],
+  ['crit', 'Spell: Hunter’s Mark Crit Ding'],
+  ['death_enemy', 'Death: Enemy Slapstick KO'],
+  ['death_boss', 'Death: Boss Defeat Boom'],
+  ['deploy_crownward', 'Deploy: Humans (Steel Chime)'],
+  ['deploy_orcs', 'Deploy: Orcs (War Drum)'],
+  ['deploy_sylvan', 'Deploy: Elves (Leaf Harp)'],
+  ['deploy_solar', 'Deploy: Spartans (Bronze Clang)'],
+  ['deploy_pyre', 'Deploy: Wizards (Ember Spark)'],
+  ['deploy_building', 'Deploy: Building Thud'],
+  ['cache_mana', 'Cache: Mana Crystal'],
+  ['cache_crate', 'Cache: Supply Crate'],
+  ['cache_drum', 'Cache: War Drum'],
+];
+
+/**
+ * Hybrid Web Audio music & SFX engine:
+ * - Bundles genuine CC0 `.wav` SFX locally via `BUNDLED_SFX_FILES` (`./audio/sfx_*.wav`)
+ *   with ±9% pitch jitter and rate-limiting, plus optional `BUNDLED_MUSIC_FILES`.
+ * - Zero-404 Guard: unbundled keys immediately resolve `'missing'` without calling `fetch()`.
+ * - Retains 6 distinct procedural faction music loops & procedural Web Audio SFX fallbacks
+ *   when a buffer is not yet decoded or absent, keeping console noise at zero.
+ */
+class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private musicBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+
+  private ytEnabled = true;
+  private userMuted = false;
+  private paused = false;
+
+  private musicMode: ResolvedMusicMode = 'castle';
+  private musicTimer: number | null = null;
+  private musicStep = 0;
+
+  // Optional decoded sample cache (key -> AudioBuffer or 'missing')
+  private musicBuffers = new Map<ResolvedMusicMode, AudioBuffer | 'missing'>();
+  private sfxBuffers = new Map<SfxSampleKey, AudioBuffer | 'missing'>();
+  private pendingMusicLoads = new Map<ResolvedMusicMode, Promise<AudioBuffer | null>>();
+  private pendingSfxLoads = new Map<SfxSampleKey, Promise<AudioBuffer | null>>();
+  private probePromise: Promise<AudioDebugEntry[]> | null = null;
+  private activeMusicSrc: AudioBufferSourceNode | null = null;
+  private activeMusicGain: GainNode | null = null;
+  private activeMusicKey: ResolvedMusicMode | null = null;
+
+  // Rate-limiting timestamps (ms) so dense waves stay crisp without clipping
+  private lastArrowAt = 0;
+  private lastHitAt = 0;
+  private lastSwordAt = 0;
+  private lastDeathAt = 0;
+  private lastCoinAt = 0;
+  private lastCritAt = 0;
+  private lastHealAt = 0;
+  private lastShieldAt = 0;
+  private lastSlamAt = 0;
+  private coinCombo = 0;
+  private sfxPreloaded = false;
+
+  private get canPlay(): boolean {
+    return this.ytEnabled && !this.userMuted && !this.paused;
+  }
+
+  private resolveMode(mode: MusicMode): ResolvedMusicMode {
+    return mode === 'combat' ? 'crownward' : mode;
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!Ctx) return null;
+      const ctx = new Ctx();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -16;
+      comp.knee.value = 18;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.004;
+      comp.release.value = 0.14;
+      comp.connect(ctx.destination);
+
+      const mBus = ctx.createGain();
+      mBus.gain.value = 0.24;
+      mBus.connect(comp);
+
+      const sBus = ctx.createGain();
+      sBus.gain.value = 0.72;
+      sBus.connect(comp);
+
+      const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.5), ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+
+      this.ctx = ctx;
+      this.musicBus = mBus;
+      this.sfxBus = sBus;
+      this.noiseBuffer = buf;
+    }
+
+    if (this.ctx.state === 'suspended' && this.canPlay) {
+      void this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  public unlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (this.canPlay && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    this.preloadBundledSfx();
+    this.startMusicForMode(this.musicMode);
+  }
+
+  private preloadBundledSfx(): void {
+    if (this.sfxPreloaded) return;
+    this.sfxPreloaded = true;
+    for (const key of Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]) {
+      void this.loadSfxSample(key);
+    }
+  }
+
+  public setYtAudioEnabled(enabled: boolean): void {
+    this.ytEnabled = enabled;
+    this.syncContextState();
+    if (
+      enabled &&
+      this.canPlay &&
+      this.ctx &&
+      this.musicTimer === null &&
+      this.activeMusicSrc === null
+    ) {
+      this.startMusicForMode(this.musicMode);
+    }
+  }
+
+  public setUserMuted(muted: boolean): void {
+    this.userMuted = muted;
+    this.syncContextState();
+    if (!muted && this.canPlay) {
+      this.ensureContext();
+      if (this.musicTimer === null && this.activeMusicSrc === null) {
+        this.startMusicForMode(this.musicMode);
+      }
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    this.syncContextState();
+  }
+
+  public getMusicMode(): ResolvedMusicMode {
+    return this.musicMode;
+  }
+
+  public setMusicMode(mode: MusicMode): void {
+    const resolved = this.resolveMode(mode);
+    if (this.musicMode === resolved && (this.musicTimer !== null || this.activeMusicSrc !== null)) {
+      return;
+    }
+    this.musicMode = resolved;
+    this.musicStep = 0;
+    if (this.ctx) {
+      this.startMusicForMode(resolved);
+    }
+  }
+
+  private syncContextState(): void {
+    if (!this.ctx) return;
+    if (!this.canPlay) {
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
+  private async tryLoadBuffer(url: string): Promise<AudioBuffer | null> {
+    const ctx = this.ensureContext();
+    if (!ctx) return null;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const contentType = res.headers.get('content-type') ?? '';
+      if (contentType.includes('text/html')) return null; // SPA fallback guard
+      const raw = await res.arrayBuffer();
+      return await ctx.decodeAudioData(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  private loadMusicSample(mode: ResolvedMusicMode): Promise<AudioBuffer | null> {
+    const cached = this.musicBuffers.get(mode);
+    if (cached && cached !== 'missing') return Promise.resolve(cached);
+    if (cached === 'missing') return Promise.resolve(null);
+
+    const bundledUrl = BUNDLED_MUSIC_FILES[mode];
+    if (!bundledUrl) {
+      this.musicBuffers.set(mode, 'missing');
+      return Promise.resolve(null);
+    }
+
+    const existing = this.pendingMusicLoads.get(mode);
+    if (existing) return existing;
+
+    const task = this.tryLoadBuffer(bundledUrl)
+      .then((buf) => {
+        this.musicBuffers.set(mode, buf ?? 'missing');
+        return buf;
+      })
+      .finally(() => {
+        this.pendingMusicLoads.delete(mode);
+      });
+
+    this.pendingMusicLoads.set(mode, task);
+    return task;
+  }
+
+  private loadSfxSample(key: SfxSampleKey): Promise<AudioBuffer | null> {
+    const cached = this.sfxBuffers.get(key);
+    if (cached && cached !== 'missing') return Promise.resolve(cached);
+    if (cached === 'missing') return Promise.resolve(null);
+
+    const bundledUrl = BUNDLED_SFX_FILES[key];
+    if (!bundledUrl) {
+      this.sfxBuffers.set(key, 'missing');
+      return Promise.resolve(null);
+    }
+
+    const existing = this.pendingSfxLoads.get(key);
+    if (existing) return existing;
+
+    const task = this.tryLoadBuffer(bundledUrl)
+      .then((buf) => {
+        this.sfxBuffers.set(key, buf ?? 'missing');
+        return buf;
+      })
+      .finally(() => {
+        this.pendingSfxLoads.delete(key);
+      });
+
+    this.pendingSfxLoads.set(key, task);
+    return task;
+  }
+
+  private startMusicForMode(mode: ResolvedMusicMode): void {
+    const cached = this.musicBuffers.get(mode);
+    if (cached && cached !== 'missing') {
+      this.stopSynthMusicLoop();
+      this.crossfadeToMusicBuffer(mode, cached);
+      return;
+    }
+
+    // Start procedural fallback immediately so music never stalls
+    this.stopSampleMusic();
+    this.restartMusicLoop();
+
+    if (cached === undefined) {
+      void this.loadMusicSample(mode).then((buf) => {
+        if (!buf) return;
+        if (this.musicMode === mode) {
+          this.stopSynthMusicLoop();
+          this.crossfadeToMusicBuffer(mode, buf);
+        }
+      });
+    }
+  }
+
+  private crossfadeToMusicBuffer(mode: ResolvedMusicMode, buffer: AudioBuffer): void {
+    if (!this.ctx || !this.musicBus) return;
+    if (this.activeMusicKey === mode && this.activeMusicSrc) return;
+    const now = this.ctx.currentTime;
+
+    if (this.activeMusicSrc && this.activeMusicGain) {
+      const oldSrc = this.activeMusicSrc;
+      const oldGain = this.activeMusicGain;
+      oldGain.gain.cancelScheduledValues(now);
+      oldGain.gain.setValueAtTime(oldGain.gain.value, now);
+      oldGain.gain.linearRampToValueAtTime(0.0001, now + 0.8);
+      window.setTimeout(() => {
+        try {
+          oldSrc.stop();
+          oldSrc.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 860);
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(1.0, now + 0.8);
+    src.connect(g);
+    g.connect(this.musicBus);
+    src.start(now);
+
+    this.activeMusicSrc = src;
+    this.activeMusicGain = g;
+    this.activeMusicKey = mode;
+  }
+
+  private stopSampleMusic(): void {
+    if (!this.activeMusicSrc) return;
+    try {
+      this.activeMusicSrc.stop();
+      this.activeMusicSrc.disconnect();
+    } catch {
+      // ignore
+    }
+    this.activeMusicSrc = null;
+    this.activeMusicGain = null;
+    this.activeMusicKey = null;
+  }
+
+  private stopSynthMusicLoop(): void {
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+  }
+
+  private restartMusicLoop(): void {
+    if (typeof window === 'undefined') return;
+    this.stopSynthMusicLoop();
+    const stepMs = MUSIC_STEP_MS[this.musicMode] ?? 240;
+    this.musicTimer = window.setInterval(() => {
+      if (!this.canPlay || !this.ctx || this.ctx.state !== 'running') return;
+      this.tickMusic();
+    }, stepMs);
+  }
+
+  private tickMusic(): void {
+    const step = this.musicStep % 16;
+    this.musicStep++;
+
+    switch (this.musicMode) {
+      case 'castle': {
+        const bass = [146.83, 0, 0, 0, 130.81, 0, 0, 0, 116.54, 0, 0, 0, 130.81, 0, 146.83, 0];
+        const lute = [
+          293.66, 440.0, 349.23, 440.0, 261.63, 392.0, 329.63, 392.0,
+          233.08, 349.23, 293.66, 349.23, 261.63, 392.0, 440.0, 329.63,
+        ];
+        const flute = [
+          587.33, 0, 659.25, 587.33, 523.25, 0, 440.0, 0,
+          466.16, 0, 523.25, 587.33, 523.25, 0, 440.0, 0,
+        ];
+        if (bass[step] > 0) this.busTone(this.musicBus, bass[step], 'sine', 0.48, 0.26, 0.015);
+        this.busTone(this.musicBus, lute[step], 'triangle', 0.28, 0.15, 0.006);
+        if (flute[step] > 0) this.busTone(this.musicBus, flute[step], 'sine', 0.42, 0.13, 0.04);
+        break;
+      }
+      case 'crownward': {
+        // Heroic D Dorian brass march
+        const bass = [146.83, 0, 146.83, 0, 130.81, 0, 130.81, 0, 116.54, 0, 116.54, 0, 130.81, 146.83, 164.81, 0];
+        const melody = [587.33, 0, 698.46, 659.25, 587.33, 523.25, 440.0, 0, 466.16, 0, 587.33, 523.25, 440.0, 523.25, 587.33, 0];
+        const chord = [293.66, 0, 0, 0, 261.63, 0, 0, 0, 233.08, 0, 0, 0, 261.63, 0, 329.63, 0];
+        if (step % 4 === 0 || step === 10) this.busTone(this.musicBus, 105, 'sine', 0.14, 0.34, 0.003, 46);
+        if (step % 4 === 2) this.playNoiseBurst(this.musicBus, 0.08, 0.12, 1800, 'highpass');
+        if (bass[step] > 0) this.busTone(this.musicBus, bass[step], 'sawtooth', 0.18, 0.11, 0.005);
+        if (chord[step] > 0) this.busTone(this.musicBus, chord[step], 'triangle', 0.25, 0.14, 0.008);
+        if (melody[step] > 0) this.busTone(this.musicBus, melody[step], 'triangle', 0.22, 0.2, 0.01);
+        break;
+      }
+      case 'orcs': {
+        // Punchy tribal Phrygian war drums + low horn chant
+        const kick = step === 0 || step === 3 || step === 6 || step === 8 || step === 11 || step === 14;
+        const tom = step === 2 || step === 7 || step === 10 || step === 15;
+        const chant = [110, 0, 0, 116.54, 0, 0, 110, 0, 98, 0, 0, 110, 0, 116.54, 130.81, 0];
+        if (kick) this.busTone(this.musicBus, 92, 'sine', 0.16, 0.38, 0.002, 38);
+        if (tom) this.busTone(this.musicBus, 148, 'triangle', 0.12, 0.24, 0.002, 76);
+        if (step % 4 === 2) this.playNoiseBurst(this.musicBus, 0.06, 0.11, 1300, 'bandpass');
+        if (chant[step] > 0) {
+          this.busTone(this.musicBus, chant[step], 'sawtooth', 0.22, 0.13, 0.008);
+          this.busTone(this.musicBus, chant[step] * 1.5, 'triangle', 0.18, 0.09, 0.01);
+        }
+        break;
+      }
+      case 'sylvan': {
+        // Breezy Celtic G major / Dorian harp & woodwind
+        const harp = [
+          392.0, 493.88, 587.33, 783.99, 329.63, 493.88, 659.25, 493.88,
+          293.66, 440.0, 587.33, 739.99, 329.63, 493.88, 587.33, 493.88,
+        ];
+        const flute = [783.99, 0, 0, 739.99, 659.25, 0, 587.33, 0, 587.33, 0, 659.25, 739.99, 783.99, 0, 0, 0];
+        if (step % 4 === 0) this.busTone(this.musicBus, 196.0, 'sine', 0.42, 0.2, 0.015);
+        this.busTone(this.musicBus, harp[step], 'triangle', 0.22, 0.13, 0.005);
+        if (flute[step] > 0) this.busTone(this.musicBus, flute[step], 'sine', 0.34, 0.14, 0.03);
+        if (step === 6 || step === 14) this.playNoiseBurst(this.musicBus, 0.05, 0.06, 4200, 'highpass');
+        break;
+      }
+      case 'solar': {
+        // Proud Mediterranean frame-drum & sun-horn pulse (E harmonic/Phrygian dominant)
+        const bass = [164.81, 0, 164.81, 0, 174.61, 0, 164.81, 0, 146.83, 0, 146.83, 0, 130.81, 0, 146.83, 164.81];
+        const horn = [659.25, 0, 698.46, 0, 830.61, 0, 698.46, 659.25, 587.33, 0, 659.25, 0, 523.25, 0, 587.33, 0];
+        if (step % 4 === 0 || step === 12) this.busTone(this.musicBus, 118, 'sine', 0.15, 0.32, 0.003, 52);
+        if (step === 2 || step === 6 || step === 10 || step === 14 || step === 15) {
+          this.playNoiseBurst(this.musicBus, 0.06, 0.11, 2200, 'highpass');
+        }
+        if (bass[step] > 0) this.busTone(this.musicBus, bass[step], 'triangle', 0.2, 0.17, 0.005);
+        if (horn[step] > 0) this.busTone(this.musicBus, horn[step], 'sawtooth', 0.22, 0.11, 0.015);
+        break;
+      }
+      case 'pyre': {
+        // Mischievous arcane pizzicato + ember chimes (C minor)
+        const pizz = [
+          261.63, 311.13, 392.0, 311.13, 246.94, 293.66, 392.0, 293.66,
+          207.65, 261.63, 311.13, 261.63, 196.0, 246.94, 293.66, 392.0,
+        ];
+        const chime = [1046.5, 0, 0, 932.33, 0, 0, 783.99, 0, 622.25, 0, 783.99, 0, 932.33, 0, 1046.5, 0];
+        if (step % 4 === 0) this.busTone(this.musicBus, 130.81, 'sine', 0.18, 0.24, 0.004, 65);
+        if (step % 2 === 1) this.playNoiseBurst(this.musicBus, 0.04, 0.05, 3600, 'highpass');
+        this.busTone(this.musicBus, pizz[step], 'square', 0.09, 0.055, 0.003);
+        if (chime[step] > 0) this.busTone(this.musicBus, chime[step], 'sine', 0.24, 0.1, 0.006);
+        break;
+      }
+    }
+  }
+
+  private playSampleOrFallback(key: SfxSampleKey, volume: number, fallback: () => void, jitterPct = 0.09): void {
+    if (!this.canPlay) return;
+    const cached = this.sfxBuffers.get(key);
+    if (cached && cached !== 'missing') {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.sfxBus || ctx.state !== 'running') return;
+      const src = ctx.createBufferSource();
+      src.buffer = cached;
+      src.playbackRate.value = 1 + (Math.random() * 2 - 1) * jitterPct;
+      const gain = ctx.createGain();
+      gain.gain.value = volume;
+      src.connect(gain);
+      gain.connect(this.sfxBus);
+      src.start();
+      return;
+    }
+
+    fallback();
+
+    if (cached === undefined) {
+      void this.loadSfxSample(key);
+    }
+  }
+
+  private busTone(
+    bus: GainNode | null,
+    freq: number,
+    type: OscillatorType,
+    duration: number,
+    volume: number,
+    attack = 0.004,
+    endFreq?: number
+  ): void {
+    if (!this.canPlay || !bus) return;
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+    }
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(bus);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  private playNoiseBurst(
+    bus: GainNode | null,
+    duration: number,
+    volume: number,
+    filterFreq: number,
+    filterType: BiquadFilterType = 'bandpass'
+  ): void {
+    if (!this.canPlay || !bus || !this.noiseBuffer) return;
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(filterFreq, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(bus);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+  }
+
+  // --- Debug / Studio Preview Catalog ---
+
+  public getAudioDebugCatalog(): AudioDebugEntry[] {
+    const music: AudioDebugEntry[] = ALL_MUSIC_MODES.map((m) => {
+      const buf = this.musicBuffers.get(m);
+      return {
+        key: m,
+        label: MUSIC_LABELS[m],
+        kind: 'music',
+        dropInPath: BUNDLED_MUSIC_FILES[m] ?? `./audio/music_${m}.mp3`,
+        loadedSample: Boolean(buf && buf !== 'missing'),
+      };
+    });
+    return [
+      ...music,
+      ...SFX_CATALOG.map(([key, label]) => {
+        const buf = this.sfxBuffers.get(key);
+        return {
+          key,
+          label,
+          kind: 'sfx' as const,
+          dropInPath: BUNDLED_SFX_FILES[key] ?? `./audio/sfx_${key}.wav`,
+          loadedSample: Boolean(buf && buf !== 'missing'),
+        };
+      }),
+    ];
+  }
+
+  public probeAudioSamples(): Promise<AudioDebugEntry[]> {
+    if (this.probePromise) return this.probePromise;
+    const tasks: Array<Promise<AudioBuffer | null>> = [
+      ...ALL_MUSIC_MODES.map((mode) => this.loadMusicSample(mode)),
+      ...(Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]).map((key) =>
+        this.loadSfxSample(key)
+      ),
+    ];
+    this.probePromise = Promise.all(tasks)
+      .then(() => this.getAudioDebugCatalog())
+      .finally(() => {
+        this.probePromise = null;
+      });
+    return this.probePromise;
+  }
+
+  // --- UI & Building SFX ---
+
+  public playClick(): void {
+    this.busTone(this.sfxBus, 560, 'triangle', 0.055, 0.14, 0.002, 740);
+  }
+
+  public playBuild(): void {
+    this.busTone(this.sfxBus, 240, 'triangle', 0.09, 0.22, 0.003, 350);
+    setTimeout(() => this.busTone(this.sfxBus, 440, 'triangle', 0.12, 0.2, 0.003, 560), 55);
+  }
+
+  public playCardDeploy(faction: FactionId, kind: 'unit' | 'spell' | 'building'): void {
+    if (kind === 'building') {
+      this.playSampleOrFallback('deploy_building', 0.85, () => {
+        this.busTone(this.sfxBus, 145, 'triangle', 0.16, 0.28, 0.003, 58);
+        this.playNoiseBurst(this.sfxBus, 0.12, 0.18, 520, 'lowpass');
+        setTimeout(() => this.busTone(this.sfxBus, 330, 'triangle', 0.14, 0.18, 0.004, 495), 65);
+      });
+      return;
+    }
+    if (kind === 'spell') {
+      this.playSampleOrFallback('deploy_spell', 0.75, () => {
+        this.busTone(this.sfxBus, 420, 'sine', 0.18, 0.18, 0.005, 880);
+        this.playNoiseBurst(this.sfxBus, 0.14, 0.11, 2200, 'bandpass');
+      });
+      return;
+    }
+
+    const key = `deploy_${faction}` as SfxSampleKey;
+    this.playSampleOrFallback(key, 0.75, () => {
+      switch (faction) {
+        case 'crownward':
+          this.busTone(this.sfxBus, 587.33, 'triangle', 0.14, 0.18, 0.003, 880);
+          setTimeout(() => this.busTone(this.sfxBus, 880, 'sine', 0.16, 0.14, 0.004), 48);
+          break;
+        case 'orcs':
+          this.busTone(this.sfxBus, 118, 'sine', 0.18, 0.3, 0.002, 48);
+          this.playNoiseBurst(this.sfxBus, 0.08, 0.14, 850, 'bandpass');
+          break;
+        case 'sylvan':
+          this.busTone(this.sfxBus, 523.25, 'sine', 0.12, 0.14, 0.004, 783.99);
+          setTimeout(() => this.busTone(this.sfxBus, 1046.5, 'triangle', 0.14, 0.11, 0.003), 40);
+          break;
+        case 'solar':
+          this.busTone(this.sfxBus, 466.16, 'sawtooth', 0.14, 0.14, 0.003, 622.25);
+          this.playNoiseBurst(this.sfxBus, 0.07, 0.11, 2600, 'highpass');
+          break;
+        case 'pyre':
+          this.busTone(this.sfxBus, 380, 'triangle', 0.12, 0.16, 0.004, 920);
+          this.playNoiseBurst(this.sfxBus, 0.1, 0.12, 1900, 'bandpass');
+          break;
+      }
+    });
+  }
+
+  public playCrit(): void {
+    const now = performance.now();
+    if (now - this.lastCritAt < 75) return;
+    this.lastCritAt = now;
+    this.playSampleOrFallback('crit', 0.72, () => {
+      this.busTone(this.sfxBus, 1174.66, 'triangle', 0.12, 0.16, 0.002, 1760);
+      this.busTone(this.sfxBus, 1567.98, 'sine', 0.14, 0.12, 0.004, 2093);
+    });
+  }
+
+  public playHeal(): void {
+    const now = performance.now();
+    if (now - this.lastHealAt < 140) return;
+    this.lastHealAt = now;
+    this.playSampleOrFallback('heal', 0.65, () => {
+      this.busTone(this.sfxBus, 523.25, 'sine', 0.18, 0.13, 0.008);
+      setTimeout(() => this.busTone(this.sfxBus, 659.25, 'sine', 0.18, 0.12, 0.008), 45);
+      setTimeout(() => this.busTone(this.sfxBus, 783.99, 'sine', 0.22, 0.11, 0.008), 90);
+    });
+  }
+
+  public playShieldBreak(): void {
+    const now = performance.now();
+    if (now - this.lastShieldAt < 120) return;
+    this.lastShieldAt = now;
+    this.playSampleOrFallback('shield_break', 0.78, () => {
+      this.busTone(this.sfxBus, 920, 'triangle', 0.12, 0.16, 0.002, 280);
+      this.playNoiseBurst(this.sfxBus, 0.11, 0.18, 2800, 'highpass');
+    });
+  }
+
+  public playHeavySlam(): void {
+    const now = performance.now();
+    if (now - this.lastSlamAt < 120) return;
+    this.lastSlamAt = now;
+    this.playSampleOrFallback('heavy_slam', 0.85, () => {
+      this.busTone(this.sfxBus, 110, 'sawtooth', 0.22, 0.24, 0.002, 34);
+      this.playNoiseBurst(this.sfxBus, 0.18, 0.22, 420, 'lowpass');
+    });
+  }
+
+  public playFireball(): void {
+    this.playSampleOrFallback('fireball', 0.8, () => {
+      this.busTone(this.sfxBus, 260, 'sawtooth', 0.24, 0.18, 0.004, 68);
+      this.playNoiseBurst(this.sfxBus, 0.26, 0.24, 620, 'bandpass');
+    });
+  }
+
+  public playCacheBreak(kind: 'mana' | 'crate' | 'drum'): void {
+    const key = `cache_${kind}` as SfxSampleKey;
+    this.playSampleOrFallback(key, 0.82, () => {
+      if (kind === 'mana') {
+        this.busTone(this.sfxBus, 783.99, 'sine', 0.18, 0.18, 0.003, 1567.98);
+        setTimeout(() => this.busTone(this.sfxBus, 1174.66, 'triangle', 0.22, 0.16, 0.003), 55);
+      } else if (kind === 'crate') {
+        this.playNoiseBurst(this.sfxBus, 0.12, 0.18, 950, 'bandpass');
+        this.playCoinCollect();
+        setTimeout(() => this.playCoinCollect(), 65);
+      } else {
+        this.busTone(this.sfxBus, 130.81, 'sine', 0.18, 0.28, 0.002, 62);
+        setTimeout(() => this.playRally(), 60);
+      }
+    });
+  }
+
+  // --- Tower & Unit Attack SFX ---
+
+  public playSword(isSoldier = false): void {
+    const now = performance.now();
+    if (isSoldier && now - this.lastSwordAt < 110) return;
+    this.lastSwordAt = now;
+    this.playSampleOrFallback('attack_sword', isSoldier ? 0.34 : 0.55, () => {
+      const jitter = 0.92 + Math.random() * 0.16;
+      this.busTone(this.sfxBus, 320 * jitter, 'sawtooth', 0.085, isSoldier ? 0.08 : 0.14, 0.002, 115);
+      this.playNoiseBurst(this.sfxBus, 0.055, isSoldier ? 0.04 : 0.09, 2400, 'bandpass');
+    });
+  }
+
+  public playArrow(): void {
+    const now = performance.now();
+    if (now - this.lastArrowAt < 45) return;
+    this.lastArrowAt = now;
+    this.playSampleOrFallback('attack_arrow', 0.48, () => {
+      const jitter = 0.94 + Math.random() * 0.12;
+      this.busTone(this.sfxBus, 740 * jitter, 'triangle', 0.075, 0.12, 0.002, 290);
+      this.playNoiseBurst(this.sfxBus, 0.045, 0.06, 3200, 'highpass');
+    });
+  }
+
+  public playArcane(): void {
+    this.playSampleOrFallback('attack_arcane', 0.55, () => {
+      this.busTone(this.sfxBus, 540, 'sine', 0.14, 0.14, 0.004, 880);
+      this.busTone(this.sfxBus, 810, 'triangle', 0.12, 0.07, 0.004, 1180);
+    });
+  }
+
+  public playBombardFire(): void {
+    this.playSampleOrFallback('attack_bombard', 0.68, () => {
+      this.busTone(this.sfxBus, 185, 'triangle', 0.14, 0.24, 0.003, 62);
+      this.playNoiseBurst(this.sfxBus, 0.09, 0.14, 600, 'lowpass');
+    });
+  }
+
+  public playBombardImpact(): void {
+    this.playSampleOrFallback('heavy_slam', 0.72, () => {
+      this.busTone(this.sfxBus, 115, 'sawtooth', 0.26, 0.24, 0.003, 36);
+      this.playNoiseBurst(this.sfxBus, 0.24, 0.26, 480, 'lowpass');
+    });
+  }
+
+  public playFrost(): void {
+    this.playSampleOrFallback('frost', 0.55, () => {
+      this.busTone(this.sfxBus, 980, 'sine', 0.16, 0.11, 0.004, 690);
+      setTimeout(() => this.busTone(this.sfxBus, 1320, 'sine', 0.14, 0.08, 0.004, 990), 40);
+    });
+  }
+
+  // --- Enemy Hit / Defeat & Coin Collection SFX ---
+
+  public playEnemyHit(heavy = false): void {
+    const now = performance.now();
+    if (now - this.lastHitAt < 48) return;
+    this.lastHitAt = now;
+    this.playSampleOrFallback(heavy ? 'hit_heavy' : 'hit', heavy ? 0.65 : 0.45, () => {
+      const pitch = (heavy ? 185 : 270) * (0.9 + Math.random() * 0.22);
+      this.busTone(this.sfxBus, pitch, 'triangle', 0.065, heavy ? 0.18 : 0.12, 0.002, 85);
+    });
+  }
+
+  public playEnemyDeath(isBoss = false): void {
+    if (isBoss) {
+      this.playSampleOrFallback('death_boss', 0.85, () => {
+        this.busTone(this.sfxBus, 140, 'sawtooth', 0.35, 0.26, 0.005, 42);
+        this.playNoiseBurst(this.sfxBus, 0.32, 0.24, 700, 'lowpass');
+        setTimeout(() => this.busTone(this.sfxBus, 523.25, 'triangle', 0.25, 0.18, 0.01), 120);
+      });
+      return;
+    }
+    const now = performance.now();
+    if (now - this.lastDeathAt < 45) return;
+    this.lastDeathAt = now;
+    this.playSampleOrFallback('death_enemy', 0.45, () => {
+      this.busTone(this.sfxBus, 240, 'triangle', 0.09, 0.14, 0.002, 95);
+    });
+  }
+
+  public playCoinCollect(): void {
+    const now = performance.now();
+    if (now - this.lastCoinAt < 55) return;
+    if (now - this.lastCoinAt < 600) {
+      this.coinCombo = Math.min(6, this.coinCombo + 1);
+    } else {
+      this.coinCombo = 0;
+    }
+    this.lastCoinAt = now;
+    const mult = Math.pow(1.06, this.coinCombo);
+    this.busTone(this.sfxBus, 1174.66 * mult, 'sine', 0.075, 0.13, 0.002);
+    setTimeout(() => this.busTone(this.sfxBus, 1567.98 * mult, 'sine', 0.12, 0.13, 0.002), 42);
+  }
+
+  // --- Wave & Objective Events ---
+
+  public playRally(): void {
+    this.busTone(this.sfxBus, 330, 'sawtooth', 0.18, 0.16, 0.01, 340);
+    setTimeout(() => this.busTone(this.sfxBus, 440, 'sawtooth', 0.24, 0.17, 0.01, 450), 90);
+    setTimeout(() => this.busTone(this.sfxBus, 660, 'triangle', 0.32, 0.2, 0.01), 180);
+  }
+
+  public playWaveStart(): void {
+    this.busTone(this.sfxBus, 220, 'sawtooth', 0.26, 0.18, 0.015, 230);
+    setTimeout(() => this.busTone(this.sfxBus, 330, 'sawtooth', 0.34, 0.18, 0.015), 140);
+  }
+
+  public playBossWaveStart(isBoss: boolean): void {
+    if (!this.canPlay) return;
+    // Low war-drum timpani hit
+    this.busTone(this.sfxBus, 96, 'sine', 0.28, 0.34, 0.003, 38);
+    this.playNoiseBurst(this.sfxBus, 0.14, 0.2, 480, 'lowpass');
+
+    if (!isBoss) {
+      // Miniboss: shorter two-note brass horn warning
+      setTimeout(() => {
+        if (!this.canPlay) return;
+        this.busTone(this.sfxBus, 196.0, 'sawtooth', 0.22, 0.15, 0.012, 202);
+        this.busTone(this.sfxBus, 293.66, 'triangle', 0.2, 0.12, 0.012);
+      }, 90);
+      setTimeout(() => {
+        if (!this.canPlay) return;
+        this.busTone(this.sfxBus, 261.63, 'sawtooth', 0.3, 0.17, 0.012, 268);
+        this.busTone(this.sfxBus, 392.0, 'triangle', 0.28, 0.13, 0.012);
+      }, 240);
+      return;
+    }
+
+    // Boss: double war-drum pulse + fuller triumphant fifth/octave brass horn stab
+    setTimeout(() => {
+      if (!this.canPlay) return;
+      this.busTone(this.sfxBus, 88, 'sine', 0.32, 0.36, 0.003, 36);
+      this.playNoiseBurst(this.sfxBus, 0.16, 0.22, 520, 'lowpass');
+      this.busTone(this.sfxBus, 146.83, 'sawtooth', 0.22, 0.16, 0.01);
+    }, 120);
+    setTimeout(() => {
+      if (!this.canPlay) return;
+      this.busTone(this.sfxBus, 220.0, 'sawtooth', 0.24, 0.16, 0.01);
+      this.busTone(this.sfxBus, 293.66, 'triangle', 0.24, 0.15, 0.01);
+    }, 240);
+    setTimeout(() => {
+      if (!this.canPlay) return;
+      // Triumphant root + fifth + octave brass stab
+      this.busTone(this.sfxBus, 146.83, 'sawtooth', 0.5, 0.14, 0.014);
+      this.busTone(this.sfxBus, 293.66, 'sawtooth', 0.52, 0.16, 0.014);
+      this.busTone(this.sfxBus, 440.0, 'triangle', 0.52, 0.16, 0.014);
+      this.busTone(this.sfxBus, 587.33, 'sawtooth', 0.54, 0.14, 0.014);
+    }, 390);
+  }
+
+  public playHarvest(): void {
+    this.busTone(this.sfxBus, 523.25, 'triangle', 0.12, 0.16, 0.004);
+    setTimeout(() => this.busTone(this.sfxBus, 659.25, 'triangle', 0.14, 0.16, 0.004), 70);
+    setTimeout(() => this.busTone(this.sfxBus, 783.99, 'triangle', 0.22, 0.18, 0.004), 140);
+  }
+
+  public playVictory(): void {
+    const notes = [392, 493.88, 587.33, 783.99];
+    notes.forEach((n, idx) => {
+      setTimeout(() => this.busTone(this.sfxBus, n, 'triangle', 0.28, 0.2, 0.01), idx * 100);
+    });
+  }
+
+  public playDefeat(): void {
+    const notes = [349.23, 311.13, 277.18, 220];
+    notes.forEach((n, idx) => {
+      setTimeout(() => this.busTone(this.sfxBus, n, 'sawtooth', 0.3, 0.16, 0.01), idx * 130);
+    });
+  }
+}
+
+export const soundEngine = new SoundEngine();
