@@ -450,6 +450,7 @@ export class CastleDioramaEngine {
   private panOffsetX = 0;
   private panOffsetY = 0;
 
+  private activePointerId: number | null = null;
   private isDragging = false;
   private dragMoved = false;
   private dragStartX = 0;
@@ -589,6 +590,7 @@ export class CastleDioramaEngine {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerCancel);
   }
 
   private bindEvents(): void {
@@ -596,6 +598,7 @@ export class CastleDioramaEngine {
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerCancel);
   }
 
   private handleResize = (): void => {
@@ -734,6 +737,12 @@ export class CastleDioramaEngine {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (e.isPrimary === false || this.activePointerId !== null) return;
+    this.activePointerId = e.pointerId ?? 0;
+    if (e.pointerType === 'touch') {
+      this.hoveredBuilding = null;
+      this.hoveredMonument = null;
+    }
     this.isDragging = true;
     this.dragMoved = false;
     this.dragStartX = e.clientX;
@@ -743,22 +752,24 @@ export class CastleDioramaEngine {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    const world = this.screenToWorld(e.clientX, e.clientY);
-    const bHit = this.hitTestBuilding(world.x, world.y);
-    const mHit = this.hitTestFactionMonument(world.x, world.y);
-    if (bHit && (!mHit || bHit.dist <= mHit.dist)) {
-      this.hoveredBuilding = bHit.id;
-      this.hoveredMonument = null;
-    } else if (mHit) {
-      this.hoveredBuilding = null;
-      this.hoveredMonument = mHit.id;
-    } else {
-      this.hoveredBuilding = null;
-      this.hoveredMonument = null;
+    if (e.pointerType !== 'touch') {
+      const world = this.screenToWorld(e.clientX, e.clientY);
+      const bHit = this.hitTestBuilding(world.x, world.y);
+      const mHit = this.hitTestFactionMonument(world.x, world.y);
+      if (bHit && (!mHit || bHit.dist <= mHit.dist)) {
+        this.hoveredBuilding = bHit.id;
+        this.hoveredMonument = null;
+      } else if (mHit) {
+        this.hoveredBuilding = null;
+        this.hoveredMonument = mHit.id;
+      } else {
+        this.hoveredBuilding = null;
+        this.hoveredMonument = null;
+      }
+      this.canvas.style.cursor = this.hoveredBuilding || this.hoveredMonument ? 'pointer' : 'default';
     }
-    this.canvas.style.cursor = this.hoveredBuilding || this.hoveredMonument ? 'pointer' : 'default';
 
-    if (!this.isDragging) return;
+    if (!this.isDragging || (e.pointerId ?? 0) !== this.activePointerId) return;
     const dx = e.clientX - this.dragStartX;
     const dy = e.clientY - this.dragStartY;
     if (Math.hypot(dx, dy) > 20) {
@@ -770,8 +781,9 @@ export class CastleDioramaEngine {
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (!this.isDragging) return;
+    if (!this.isDragging || (e.pointerId ?? 0) !== this.activePointerId) return;
     this.isDragging = false;
+    this.activePointerId = null;
     if (!this.dragMoved) {
       const world = this.screenToWorld(e.clientX, e.clientY);
       const bHit = this.hitTestBuilding(world.x, world.y);
@@ -785,6 +797,14 @@ export class CastleDioramaEngine {
         this.selectedBuilding = null;
         this.callbacks.onSelectBuilding(null);
       }
+    }
+  };
+
+  private onPointerCancel = (e: PointerEvent): void => {
+    if ((e.pointerId ?? 0) === this.activePointerId) {
+      this.isDragging = false;
+      this.dragMoved = false;
+      this.activePointerId = null;
     }
   };
 

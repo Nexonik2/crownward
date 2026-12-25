@@ -277,9 +277,12 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   const [skillTouchTipOpen, setSkillTouchTipOpen] = useState(false);
   const skillWrapRef = useRef<HTMLDivElement | null>(null);
   const skillHoldTimerRef = useRef<number | null>(null);
+  const skillHoldRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const suppressNextSkillClickRef = useRef(false);
   const dragRef = useRef<{
     idx: number;
+    pointerId: number;
+    pointerType: string;
     startX: number;
     startY: number;
     isDragging: boolean;
@@ -316,14 +319,19 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
 
   useEffect(() => {
     if (hud.phase !== 'wave') {
+      if (dragRef.current) {
+        dragRef.current = null;
+        onCancelCardDrag();
+      }
       setSkillHoverOpen(false);
       setSkillTouchTipOpen(false);
+      skillHoldRef.current = null;
       if (skillHoldTimerRef.current !== null) {
         window.clearTimeout(skillHoldTimerRef.current);
         skillHoldTimerRef.current = null;
       }
     }
-  }, [hud.phase]);
+  }, [hud.phase, onCancelCardDrag]);
 
   useEffect(() => {
     return () => {
@@ -360,29 +368,34 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
 
   // Global pointer tracking for crisp drag-to-lane card placement with tap fallback
   useEffect(() => {
+    const TOUCH_AIM_OFFSET_Y = 44;
+    const getAimY = (e: PointerEvent, pointerType: string) =>
+      pointerType === 'touch' ? e.clientY - TOUCH_AIM_OFFSET_Y : e.clientY;
     const onMove = (e: PointerEvent) => {
       const state = dragRef.current;
-      if (!state) return;
+      if (!state || e.pointerId !== state.pointerId) return;
       const dist = Math.hypot(e.clientX - state.startX, e.clientY - state.startY);
+      const aimY = getAimY(e, state.pointerType);
       if (!state.isDragging && dist >= 10) {
         state.isDragging = true;
-        onBeginCardDrag(state.idx, e.clientX, e.clientY);
+        onBeginCardDrag(state.idx, e.clientX, aimY);
       } else if (state.isDragging) {
-        onUpdateCardDrag(e.clientX, e.clientY);
+        onUpdateCardDrag(e.clientX, aimY);
       }
     };
     const onUp = (e: PointerEvent) => {
       const state = dragRef.current;
-      if (!state) return;
+      if (!state || e.pointerId !== state.pointerId) return;
       dragRef.current = null;
       if (state.isDragging) {
-        onEndCardDrag(e.clientX, e.clientY);
+        onEndCardDrag(e.clientX, getAimY(e, state.pointerType));
       } else {
         onSelectHandCard(state.idx);
       }
     };
-    const onCancel = () => {
-      if (!dragRef.current) return;
+    const onCancel = (e: PointerEvent) => {
+      const state = dragRef.current;
+      if (!state || e.pointerId !== state.pointerId) return;
       dragRef.current = null;
       onCancelCardDrag();
     };
@@ -691,10 +704,12 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     } ${isDragging ? 'dragging' : ''}`}
                     style={{ '--card-accent': def.accentColor } as React.CSSProperties}
                     onPointerDown={(e) => {
-                      if (!item.affordable) return;
+                      if (!item.affordable || e.isPrimary === false || dragRef.current !== null) return;
                       e.preventDefault();
                       dragRef.current = {
                         idx,
+                        pointerId: e.pointerId,
+                        pointerType: e.pointerType,
                         startX: e.clientX,
                         startY: e.clientY,
                         isDragging: false,
@@ -759,8 +774,10 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     }}
                     onFocus={() => setSkillHoverOpen(true)}
                     onBlur={() => setSkillHoverOpen(false)}
-                    onPointerDown={() => {
+                    onPointerDown={(e) => {
+                      if (e.isPrimary === false) return;
                       clearHoldTimer();
+                      skillHoldRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
                       suppressNextSkillClickRef.current = false;
                       skillHoldTimerRef.current = window.setTimeout(() => {
                         suppressNextSkillClickRef.current = true;
@@ -768,8 +785,26 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                         skillHoldTimerRef.current = null;
                       }, 350);
                     }}
-                    onPointerUp={clearHoldTimer}
-                    onPointerCancel={clearHoldTimer}
+                    onPointerMove={(e) => {
+                      const hold = skillHoldRef.current;
+                      if (!hold || e.pointerId !== hold.pointerId) return;
+                      if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 12) {
+                        clearHoldTimer();
+                        skillHoldRef.current = null;
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      if (!skillHoldRef.current || e.pointerId === skillHoldRef.current.pointerId) {
+                        clearHoldTimer();
+                        skillHoldRef.current = null;
+                      }
+                    }}
+                    onPointerCancel={(e) => {
+                      if (!skillHoldRef.current || e.pointerId === skillHoldRef.current.pointerId) {
+                        clearHoldTimer();
+                        skillHoldRef.current = null;
+                      }
+                    }}
                     onClick={() => {
                       if (suppressNextSkillClickRef.current) {
                         suppressNextSkillClickRef.current = false;

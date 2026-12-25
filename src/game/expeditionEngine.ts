@@ -650,7 +650,9 @@ export class ExpeditionEngine {
   private readonly onPointerDownBound = (e: PointerEvent) => this.handleCanvasPointerDown(e);
   private readonly onPointerMoveBound = (e: PointerEvent) => this.handleCanvasPointerMove(e);
   private readonly onPointerLeaveBound = () => {
-    this.pointerInsideCanvas = false;
+    if (this.draggingHandIndex === null) {
+      this.pointerInsideCanvas = false;
+    }
   };
   private readonly onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
 
@@ -1076,6 +1078,7 @@ export class ExpeditionEngine {
   }
 
   private handleCanvasPointerMove(e: PointerEvent): void {
+    if (this.draggingHandIndex !== null || e.isPrimary === false) return;
     const w = this.screenToWorld(e.clientX, e.clientY);
     this.hoverWorldX = w.x;
     this.hoverWorldY = w.y;
@@ -1083,6 +1086,7 @@ export class ExpeditionEngine {
   }
 
   private handleCanvasPointerDown(e: PointerEvent): void {
+    if (this.draggingHandIndex !== null || e.isPrimary === false) return;
     if (this.phase !== 'wave' || this.userPaused || this.systemPaused) return;
     if (this.selectedHandIndex === null) return;
     const w = this.screenToWorld(e.clientX, e.clientY);

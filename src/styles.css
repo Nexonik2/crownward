@@ -32,6 +32,8 @@
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   user-select: none;
 }
 
@@ -43,6 +45,7 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: radial-gradient(circle at center, #1e1926 0%, #0b090f 100%);
   color: var(--parchment);
   font-family: var(--font-ui);
@@ -405,6 +408,7 @@ html.studio-mode #root {
   justify-content: center;
   padding: clamp(12px, 2vmin, 28px);
   pointer-events: auto;
+  touch-action: pan-y;
   z-index: 30;
 }
 
@@ -431,6 +435,9 @@ html.studio-mode #root {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 8px clamp(16px, 2vmin, 28px) clamp(16px, 2vmin, 28px);
 }
 
@@ -932,6 +939,9 @@ html.studio-mode #root {
   gap: 8px;
   max-height: min(46vh, 380px);
   overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding-right: 2px;
 }
 
@@ -1219,6 +1229,9 @@ html.studio-mode #root {
   max-height: min(82vh, 560px);
   padding: 20px 22px;
   overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1449,6 +1462,9 @@ html.studio-mode #root {
   gap: 4px;
   max-height: min(26vh, 175px);
   overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding-right: 4px;
 }
 
@@ -2513,6 +2529,7 @@ html.studio-mode #root {
   gap: 3px;
   padding: 5px 4px 4px;
   border-radius: 12px;
+  touch-action: none;
   overflow: visible;
 }
 
@@ -3090,6 +3107,9 @@ html.studio-mode #root {
   flex-shrink: 0;
   gap: 6px;
   overflow-x: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   padding-bottom: 3px;
   scrollbar-width: thin;
 }
@@ -3115,6 +3135,9 @@ html.studio-mode #root {
   flex-shrink: 0;
   gap: 5px;
   overflow-x: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   padding-bottom: 2px;
   scrollbar-width: none;
 }
