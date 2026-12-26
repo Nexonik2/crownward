@@ -431,7 +431,7 @@ export class CastleDioramaEngine {
   private ctx: CanvasRenderingContext2D;
   private save: SaveDataV1;
   private callbacks: CastleSceneCallbacks;
-  private selectedBuilding: CastleBuildingId | null = 'keep';
+  private selectedBuilding: CastleBuildingId | null = null;
   private hoveredBuilding: CastleBuildingId | null = null;
   private hoveredMonument: FactionId | null = null;
   private glowMaskCache = new Map<string, HTMLCanvasElement>();
@@ -612,9 +612,34 @@ export class CastleDioramaEngine {
     }
   };
 
+  private getCssViewport(): { cssW: number; cssH: number; dpr: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = Math.max(1, rect.width || this.canvas.width || 1);
+    const cssH = Math.max(1, rect.height || this.canvas.height || 1);
+    const dpr = Math.max(1, this.canvas.width / cssW);
+    return { cssW, cssH, dpr };
+  }
+
+  private getMobileBuildingScale(): number {
+    return this.getCssViewport().cssW < 640 ? 1.14 : 1.0;
+  }
+
   private computeCamera(): void {
     const vw = this.canvas.width;
     const vh = this.canvas.height;
+    const { cssW } = this.getCssViewport();
+
+    if (cssW < 640) {
+      this.zoom = Math.min(vw / 740, vh / 1060);
+      const visH = vh / Math.max(0.001, this.zoom);
+      const maxPanY = Math.max(0, (1190 - visH) * 0.5);
+      this.panOffsetX = 0;
+      this.panOffsetY = Math.max(-maxPanY, Math.min(maxPanY, this.panOffsetY));
+      this.camX = this.worldW / 2;
+      this.camY = 655 + this.panOffsetY;
+      return;
+    }
+
     this.zoom = Math.min(vw / 840, vh / 1340);
     this.panOffsetX = 0;
     this.panOffsetY = 0;
@@ -634,8 +659,7 @@ export class CastleDioramaEngine {
   }
 
   public getEffectiveCssZoom(): number {
-    const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.max(1, this.canvas.width / Math.max(1, rect.width));
+    const { dpr } = this.getCssViewport();
     return Math.max(0.1, this.zoom / dpr);
   }
 
@@ -676,11 +700,13 @@ export class CastleDioramaEngine {
         }
       }
 
+      const bFont = Math.max(13, Math.min(20, Math.round(11 / cssZoom)));
+      const bPillH = Math.max(24, Math.round(bFont * 1.72));
       const pillY = this.getBuildingPillY(id, lv);
       const pillCx = pos.x;
-      const pillCy = pillY + 12;
-      const pillHalfW = Math.max(140, 46 / cssZoom) / 2;
-      const pillHalfH = Math.max(24, 46 / cssZoom) / 2;
+      const pillCy = pillY + bPillH / 2;
+      const pillHalfW = Math.max(140, Math.round(bFont * 11), 46 / cssZoom) / 2;
+      const pillHalfH = Math.max(bPillH, 46 / cssZoom) / 2;
       let distToPill = Infinity;
       if (
         Math.abs(wx - pillCx) <= pillHalfW &&
@@ -703,8 +729,10 @@ export class CastleDioramaEngine {
     const minCssRadius = 24 / cssZoom;
     const unlockedMonR = Math.max(72, minCssRadius);
     const lockedPadR = Math.max(60, minCssRadius);
-    const pillHalfW = Math.max(108, 44 / cssZoom) / 2;
-    const pillHalfH = Math.max(28, 44 / cssZoom) / 2;
+    const mFont = Math.max(12, Math.min(18, Math.round(10 / cssZoom)));
+    const mPillH = Math.max(22, Math.round(mFont * 1.75));
+    const pillHalfW = Math.max(108, Math.round(mFont * 9), 44 / cssZoom) / 2;
+    const pillHalfH = Math.max(mPillH, 44 / cssZoom) / 2;
 
     let bestId: FactionId | null = null;
     let bestDist = Infinity;
@@ -718,7 +746,7 @@ export class CastleDioramaEngine {
 
       let distToPill = Infinity;
       if (isUnlocked) {
-        const pillCy = this.getMonumentPillY(fid) + 11;
+        const pillCy = this.getMonumentPillY(fid) + mPillH / 2;
         if (
           Math.abs(wx - m.x) <= pillHalfW &&
           Math.abs(wy - pillCy) <= pillHalfH
@@ -774,9 +802,19 @@ export class CastleDioramaEngine {
     const dy = e.clientY - this.dragStartY;
     if (Math.hypot(dx, dy) > 20) {
       this.dragMoved = true;
-      const dpr = this.canvas.width / Math.max(1, this.canvas.getBoundingClientRect().width);
-      this.panOffsetX = this.panStartX - (dx * dpr) / this.zoom;
-      this.panOffsetY = this.panStartY - (dy * dpr) / this.zoom;
+      const { cssW, dpr } = this.getCssViewport();
+      if (cssW < 640) {
+        const visH = this.canvas.height / Math.max(0.001, this.zoom);
+        const maxPanY = Math.max(0, (1190 - visH) * 0.5);
+        this.panOffsetX = 0;
+        this.panOffsetY = Math.max(
+          -maxPanY,
+          Math.min(maxPanY, this.panStartY - (dy * dpr) / this.zoom)
+        );
+      } else {
+        this.panOffsetX = this.panStartX - (dx * dpr) / this.zoom;
+        this.panOffsetY = this.panStartY - (dy * dpr) / this.zoom;
+      }
     }
   };
 
@@ -1192,7 +1230,8 @@ export class CastleDioramaEngine {
     if (!m) return;
     const isHovered = this.hoveredMonument === factionId;
     const { x, y } = m;
-    const targetBaseWidth = isHovered ? 92 : 86;
+    const mobileScale = this.getMobileBuildingScale();
+    const targetBaseWidth = (isHovered ? 92 : 86) * mobileScale;
 
     // Structural-base-centered monument sprite with shape-matched base shadow & silhouette glow on hover
     const sprite = spriteRegistry.get(m.spriteKey);
@@ -1267,7 +1306,8 @@ export class CastleDioramaEngine {
     const isHovered = this.hoveredBuilding === id;
 
     const isKeep = id === 'keep';
-    const targetBaseWidth = isKeep ? 148 + (lv - 1) * 9 : 112 + (lv - 1) * 5.5;
+    const mobileScale = this.getMobileBuildingScale();
+    const targetBaseWidth = (isKeep ? 148 + (lv - 1) * 9 : 112 + (lv - 1) * 5.5) * mobileScale;
 
     const spriteKey = getCastleBuildingSpriteKey(id, lv);
     const sprite = spriteRegistry.get(spriteKey);
@@ -1447,7 +1487,8 @@ export class CastleDioramaEngine {
     const def = CASTLE_BUILDINGS[id];
     const { y } = def.courtyardPos;
     const isKeep = id === 'keep';
-    const targetBaseWidth = isKeep ? 148 + (lv - 1) * 9 : 112 + (lv - 1) * 5.5;
+    const mobileScale = this.getMobileBuildingScale();
+    const targetBaseWidth = (isKeep ? 148 + (lv - 1) * 9 : 112 + (lv - 1) * 5.5) * mobileScale;
     const spriteKey = getCastleBuildingSpriteKey(id, lv);
     const metric = getBuildingMetric(spriteKey, 256);
     const scale = targetBaseWidth / metric.baseFootprintPx;
@@ -1455,23 +1496,35 @@ export class CastleDioramaEngine {
     const cyNorm = metric.baseCenterNormY ?? Math.max(0.5, metric.anchorNormFootY - 0.08);
     const drawY = y - dh * cyNorm;
     const footY = drawY + dh * metric.anchorNormFootY;
-    return Math.max(y + (isKeep ? 48 : 42), footY + 6);
+    return Math.max(y + (isKeep ? 48 : 42) * mobileScale, footY + 6);
   }
 
   private getMonumentPillY(factionId: FactionId): number {
     const m = FACTION_MONUMENTS[factionId];
     if (!m) return 0;
-    const targetBaseWidth = 86;
+    const mobileScale = this.getMobileBuildingScale();
+    const targetBaseWidth = 86 * mobileScale;
     const metric = getBuildingMetric(m.spriteKey, 256);
     const scale = targetBaseWidth / metric.baseFootprintPx;
     const dh = metric.height * scale;
     const cyNorm = metric.baseCenterNormY ?? Math.max(0.5, metric.anchorNormFootY - 0.08);
     const drawY = m.y - dh * cyNorm;
     const footY = drawY + dh * metric.anchorNormFootY;
-    return Math.max(m.y + 42, footY + 6);
+    return Math.max(m.y + 42 * mobileScale, footY + 6);
   }
 
   private drawLabelsOverlay(ctx: CanvasRenderingContext2D): void {
+    const cssZoom = this.getEffectiveCssZoom();
+    const visLeft = this.camX - (this.canvas.width / 2) / Math.max(0.001, this.zoom);
+    const visRight = this.camX + (this.canvas.width / 2) / Math.max(0.001, this.zoom);
+    const edgePad = 6 / cssZoom;
+    const bFont = Math.max(13, Math.min(20, Math.round(11 / cssZoom)));
+    const bPillH = Math.max(24, Math.round(bFont * 1.72));
+    const bPadX = Math.round(bFont * 1.35);
+    const mFont = Math.max(12, Math.min(18, Math.round(10 / cssZoom)));
+    const mPillH = Math.max(22, Math.round(mFont * 1.75));
+    const iconSize = Math.max(14, Math.round(mFont * 1.15));
+
     const ids = Object.keys(CASTLE_BUILDINGS) as CastleBuildingId[];
     for (const id of ids) {
       const def = CASTLE_BUILDINGS[id];
@@ -1481,15 +1534,19 @@ export class CastleDioramaEngine {
       const nextCost = lv < def.maxLevel ? def.upgradeCosts[lv - 1] : null;
       const affordable = nextCost ? canAfford(this.save.resources, nextCost) : false;
 
-      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.font = `bold ${bFont}px system-ui, sans-serif`;
       const label = `${def.name} Lv.${lv}`;
       const textW = ctx.measureText(label).width;
-      const pillW = textW + 18;
+      const pillW = textW + bPadX;
+      const pillX = Math.max(
+        visLeft + edgePad,
+        Math.min(visRight - edgePad - pillW, x - pillW / 2)
+      );
       const pillY = this.getBuildingPillY(id, lv);
 
       ctx.fillStyle = isSelected ? 'rgba(42, 30, 18, 0.94)' : 'rgba(24, 22, 28, 0.82)';
       ctx.beginPath();
-      ctx.roundRect(x - pillW / 2, pillY, pillW, 24, 12);
+      ctx.roundRect(pillX, pillY, pillW, bPillH, bPillH / 2);
       ctx.fill();
       ctx.strokeStyle = isSelected ? '#ffd54f' : 'rgba(255,255,255,0.2)';
       ctx.lineWidth = 1.5;
@@ -1498,7 +1555,7 @@ export class CastleDioramaEngine {
       ctx.fillStyle = '#fff8e7';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, x, pillY + 12);
+      ctx.fillText(label, pillX + pillW / 2, pillY + bPillH / 2 + 0.5);
 
       if (affordable) {
         const bounce = Math.sin(this.elapsed * 5.5) * 4;
@@ -1526,33 +1583,35 @@ export class CastleDioramaEngine {
       if (!m) continue;
       const isHovered = this.hoveredMonument === fid;
 
-      ctx.font = 'bold 12px system-ui, sans-serif';
+      ctx.font = `bold ${mFont}px system-ui, sans-serif`;
       const iconImg = spriteRegistry.get(m.iconKey);
       const hasIcon = Boolean(iconImg && iconImg.width > 0);
-      const iconSize = 14;
       const gap = hasIcon ? 5 : 0;
       const textW = ctx.measureText(m.label).width;
       const contentW = (hasIcon ? iconSize : 0) + gap + textW;
-      const pillW = contentW + 16;
-      const pillH = 22;
+      const pillW = contentW + Math.round(mFont * 1.3);
+      const pillX = Math.max(
+        visLeft + edgePad,
+        Math.min(visRight - edgePad - pillW, m.x - pillW / 2)
+      );
       const pillY = this.getMonumentPillY(fid);
 
       ctx.fillStyle = isHovered ? 'rgba(34, 28, 24, 0.95)' : 'rgba(20, 18, 24, 0.86)';
       ctx.beginPath();
-      ctx.roundRect(m.x - pillW / 2, pillY, pillW, pillH, 11);
+      ctx.roundRect(pillX, pillY, pillW, mPillH, mPillH / 2);
       ctx.fill();
       ctx.strokeStyle = m.accentColor;
       ctx.lineWidth = isHovered ? 2.2 : 1.5;
       ctx.stroke();
 
-      const startX = m.x - contentW / 2;
+      const startX = pillX + (pillW - contentW) / 2;
       if (hasIcon && iconImg) {
-        ctx.drawImage(iconImg, startX, pillY + (pillH - iconSize) / 2, iconSize, iconSize);
+        ctx.drawImage(iconImg, startX, pillY + (mPillH - iconSize) / 2, iconSize, iconSize);
       }
       ctx.fillStyle = '#fff8e7';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(m.label, startX + (hasIcon ? iconSize + gap : 0), pillY + pillH / 2 + 0.5);
+      ctx.fillText(m.label, startX + (hasIcon ? iconSize + gap : 0), pillY + mPillH / 2 + 0.5);
     }
   }
 

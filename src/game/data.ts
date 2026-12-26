@@ -382,9 +382,85 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDef> = {
   },
 };
 
+export type EnemyTowerProjectileStyle = 'arrow' | 'sunbolt' | 'boulder' | 'ember_bolt';
+
+export interface EnemyTowerDef {
+  id: string;
+  expeditionId: ExpeditionId;
+  name: string;
+  spriteKey: string;
+  traitSummary: string;
+  hpMult: number;
+  dmgMult: number;
+  attackCooldown: number;
+  range: number;
+  style: EnemyTowerProjectileStyle;
+  isPiercing?: boolean;
+  pierceMult?: number;
+  splashRadius?: number;
+  burnDpsPct?: number;
+  burnDuration?: number;
+}
+
+export const ENEMY_TOWER_DEFS: Record<ExpeditionId, EnemyTowerDef> = {
+  elven_greatwood: {
+    id: 'sylvan_watchtower',
+    expeditionId: 'elven_greatwood',
+    name: 'Sylvan Watchtower',
+    spriteKey: 'enemy_tower_sylvan',
+    traitSummary: 'Rapid arrows',
+    hpMult: 0.90,
+    dmgMult: 0.82,
+    attackCooldown: 0.95,
+    range: 230,
+    style: 'arrow',
+  },
+  spartan_sun_gorge: {
+    id: 'solar_obelisk',
+    expeditionId: 'spartan_sun_gorge',
+    name: 'Solar Obelisk',
+    spriteKey: 'enemy_tower_solar',
+    traitSummary: 'Piercing sun-bolts',
+    hpMult: 1.12,
+    dmgMult: 1.15,
+    attackCooldown: 1.55,
+    range: 215,
+    style: 'sunbolt',
+    isPiercing: true,
+    pierceMult: 0.55,
+  },
+  orc_war_marsh: {
+    id: 'scrap_lobber',
+    expeditionId: 'orc_war_marsh',
+    name: 'Scrap Lobber',
+    spriteKey: 'enemy_tower_orcs',
+    traitSummary: 'Splash boulders',
+    hpMult: 1.05,
+    dmgMult: 1.00,
+    attackCooldown: 1.75,
+    range: 205,
+    style: 'boulder',
+    splashRadius: 56,
+  },
+  wizard_ember_spire: {
+    id: 'ember_rune_spire',
+    expeditionId: 'wizard_ember_spire',
+    name: 'Ember Rune Spire',
+    spriteKey: 'enemy_tower_pyre',
+    traitSummary: 'Burning ember bolts',
+    hpMult: 0.96,
+    dmgMult: 0.95,
+    attackCooldown: 1.25,
+    range: 225,
+    style: 'ember_bolt',
+    burnDpsPct: 0.20,
+    burnDuration: 2.0,
+  },
+};
+
 export type PerkRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'heroic';
 
-export const MAX_PERK_LEVEL = 10;
+export const MAX_PERK_LEVEL = 15;
 
 export const RARITY_LEVEL_GAIN: Record<PerkRarity, number> = {
   common: 1,
@@ -395,9 +471,9 @@ export const RARITY_LEVEL_GAIN: Record<PerkRarity, number> = {
 };
 
 export function getLevelBandRarity(level: number): PerkRarity {
-  if (level >= 9) return 'heroic';
-  if (level >= 7) return 'epic';
-  if (level >= 5) return 'rare';
+  if (level >= 12) return 'heroic';
+  if (level >= 9) return 'epic';
+  if (level >= 6) return 'rare';
   if (level >= 3) return 'uncommon';
   return 'common';
 }
@@ -410,39 +486,41 @@ export function getPerkDescAtLevel(
   const lv = Math.max(1, Math.floor(level));
   switch (perkId) {
     case 'mana_spring':
-      return `Mana: +${10 * lv}% Regen Speed`;
+      return `Mana: +${7 * lv}% Regen Speed`;
     case 'vanguard_steel':
-      return `All Your Units: +${14 * lv}% Attack Damage`;
+      return `All Your Units: +${10 * lv}% Attack Damage`;
     case 'iron_bastion':
-      return `All Your Units: +${16 * lv}% Max HP`;
+      return `All Your Units: +${12 * lv}% Max HP`;
     case 'battle_haste':
-      return `All Your Units: +${10 * lv}% Attack Speed, +${Math.min(60, 4 * lv)}% Move Speed`;
+      return `All Your Units: +${7 * lv}% Attack Speed, +${Math.min(60, 3 * lv)}% Move Speed`;
     case 'siege_breaker':
-      return `Your Units (Vs Enemy Gate): +${22 * lv}% Damage, +${8 * lv}% Break Loot`;
+      return `Your Units (Vs Enemy Gate): +${16 * lv}% Damage, +${6 * lv}% Break Loot`;
     case 'spell_surge':
-      return `Spells & Skills (On Cast): +${20 * lv}% Damage, +${Math.min(70, 5 * lv)}% Radius`;
+      return `Spells & Skills (On Cast): +${14 * lv}% Damage, +${Math.min(70, 4 * lv)}% Radius`;
     case 'keep_masonry':
-      return `Royal Keep: +${16 * lv}% Max HP + Heal ${Math.min(60, 12 + lv * 3)}% HP`;
+      return `Royal Keep: +${12 * lv}% Max HP + Heal ${Math.min(60, 12 + lv * 2)}% HP`;
     case 'bountiful_tithe':
-      return `Wave & Boss Chests (On Clear): +${12 * lv}% Castle Loot`;
+      return `Wave & Boss Chests (On Clear): +${9 * lv}% Castle Loot`;
     case 'ambush_deployment':
-      return `Your Units (On Drop): Deploy Anywhere Past River`;
+      return lv >= 10
+        ? `Your Units (On Drop): Deploy Past River to Halfway Point (Active)`
+        : `Your Units (On Drop): Deploy Past River to Halfway Point (Unlocks at 10/10)`;
     case 'frost_shields': {
-      const pct = lv === 1 ? 25 : lv === 2 ? 45 : 65;
+      const pct = [20, 35, 50, 65, 80][Math.min(5, lv) - 1];
       return `Guards & Champions (On Spawn): +${pct}% Frost Shield (Chills Melee)`;
     }
     case 'twin_bolts': {
-      const chance = lv === 1 ? 35 : lv === 2 ? 65 : 100;
+      const chance = [25, 45, 65, 85, 100][Math.min(5, lv) - 1];
       return `Crossbow Rangers (On Shot): ${chance}% Chance for +1 Piercing Bolt`;
     }
     case 'splitting_sappers':
       return `Powder Sappers (On Boom): Spawn ${lv} Allied Goblin Raider${lv > 1 ? 's' : ''}`;
     case 'heavy_impact': {
-      const pct = lv === 1 ? 20 : lv === 2 ? 35 : 50;
+      const pct = [15, 25, 35, 45, 55][Math.min(5, lv) - 1];
       return `Melee Units (On Hit): ${pct}% AoE Splash Damage + Knockback`;
     }
     case 'frenzy_surge': {
-      const boost = lv === 1 ? 35 : lv === 2 ? 55 : 75;
+      const boost = [25, 40, 55, 70, 85][Math.min(5, lv) - 1];
       return `Royal Frenzy (Every 4 Cards): +${boost}% Mana Regen, +20% Speed (4s)`;
     }
     case 'crownward_emblem':
@@ -463,7 +541,7 @@ export function getPerkDescAtLevel(
     case 'human_lance_impact':
       return `Human Melee (First Hit): +${22 * lv}% Damage + Stun`;
     case 'orc_bloodlust_leech':
-      return `Orcs (On Rampage): Heal ${6 * lv}% Max HP`;
+      return `Orcs (On Rampage): Heal ${5 * lv}% Max HP`;
     case 'orc_volatile_kegs':
       return `Sappers & Barrel Roll (On Boom): +${25 * lv}% Radius, +${20 * lv}% Damage`;
     case 'orc_ironhide_charge':
@@ -477,7 +555,7 @@ export function getPerkDescAtLevel(
     case 'spartan_sun_shatter':
       return `Spartans (On Hit): Break Armor (+${12 * lv}% Damage Taken, 4s)`;
     case 'spartan_phalanx_wall':
-      return `Linked Spartans: -${10 * lv}% Damage Taken + ${10 * lv}% Thorns`;
+      return `Linked Spartans: -${Math.min(56, 7 * lv)}% Damage Taken + ${8 * lv}% Thorns`;
     case 'spartan_siege_salvo':
       return `Spartan Siege (Vs Heavy/Gates): +${22 * lv}% Damage`;
     case 'wiz_chain_sparks':
@@ -518,6 +596,8 @@ export interface PerkDef {
   factionId?: FactionId;
   requiredRole?: DeckRoleTag;
   isMechanical?: boolean;
+  activationThreshold?: number;
+  isRepeatableFallback?: boolean;
   requiresWarCollegeLv?: number;
   requiresSpireLv?: number;
 }
@@ -529,7 +609,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('mana_spring', 1),
     rarity: 'common',
     icon: 'mana',
-    maxLevel: 10,
+    maxLevel: 15,
     category: 'universal',
   },
   {
@@ -538,7 +618,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('vanguard_steel', 1),
     rarity: 'common',
     icon: 'swords',
-    maxLevel: 10,
+    maxLevel: 15,
     category: 'universal',
   },
   {
@@ -547,7 +627,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('iron_bastion', 1),
     rarity: 'common',
     icon: 'shield',
-    maxLevel: 10,
+    maxLevel: 15,
     category: 'universal',
   },
   {
@@ -556,7 +636,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('battle_haste', 1),
     rarity: 'uncommon',
     icon: 'bolt',
-    maxLevel: 10,
+    maxLevel: 15,
     category: 'universal',
   },
   {
@@ -565,7 +645,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('siege_breaker', 1),
     rarity: 'uncommon',
     icon: 'gate',
-    maxLevel: 10,
+    maxLevel: 15,
     category: 'universal',
   },
   {
@@ -574,7 +654,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('spell_surge', 1),
     rarity: 'uncommon',
     icon: 'spark',
-    maxLevel: 10,
+    maxLevel: 15,
     category: 'universal',
   },
   {
@@ -583,7 +663,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('keep_masonry', 1),
     rarity: 'common',
     icon: 'keep',
-    maxLevel: 10,
+    maxLevel: 15,
     category: 'universal',
   },
   {
@@ -592,7 +672,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('bountiful_tithe', 1),
     rarity: 'rare',
     icon: 'coins',
-    maxLevel: 10,
+    maxLevel: 15,
     category: 'universal',
   },
   {
@@ -601,7 +681,8 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('ambush_deployment', 1),
     rarity: 'epic',
     icon: 'target',
-    maxLevel: 1,
+    maxLevel: 10,
+    activationThreshold: 10,
     category: 'universal',
     isMechanical: true,
   },
@@ -611,7 +692,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('frost_shields', 1),
     rarity: 'epic',
     icon: 'ice',
-    maxLevel: 3,
+    maxLevel: 5,
     category: 'universal',
     isMechanical: true,
   },
@@ -621,7 +702,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('twin_bolts', 1),
     rarity: 'epic',
     icon: 'bow',
-    maxLevel: 3,
+    maxLevel: 5,
     category: 'faction',
     factionId: 'orcs',
     isMechanical: true,
@@ -632,7 +713,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('heavy_impact', 1),
     rarity: 'epic',
     icon: 'blast',
-    maxLevel: 3,
+    maxLevel: 5,
     category: 'universal',
     isMechanical: true,
   },
@@ -642,7 +723,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('splitting_sappers', 1),
     rarity: 'heroic',
     icon: 'bomb',
-    maxLevel: 3,
+    maxLevel: 5,
     category: 'faction',
     factionId: 'orcs',
     isMechanical: true,
@@ -653,7 +734,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('frenzy_surge', 1),
     rarity: 'heroic',
     icon: 'crown',
-    maxLevel: 3,
+    maxLevel: 5,
     category: 'universal',
     isMechanical: true,
   },
@@ -719,7 +800,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('human_aegis_nova', 1),
     rarity: 'rare',
     icon: 'spark',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'crownward',
   },
@@ -729,7 +810,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('human_divine_mend', 1),
     rarity: 'uncommon',
     icon: 'heal_gold',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'crownward',
   },
@@ -739,7 +820,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('human_lance_impact', 1),
     rarity: 'rare',
     icon: 'swords',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'crownward',
   },
@@ -749,7 +830,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('orc_bloodlust_leech', 1),
     rarity: 'uncommon',
     icon: 'feast',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'orcs',
   },
@@ -759,7 +840,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('orc_volatile_kegs', 1),
     rarity: 'rare',
     icon: 'keg',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'orcs',
   },
@@ -769,7 +850,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('orc_ironhide_charge', 1),
     rarity: 'uncommon',
     icon: 'gauntlet',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'orcs',
   },
@@ -779,7 +860,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('elf_ricochet_marks', 1),
     rarity: 'rare',
     icon: 'target',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'sylvan',
   },
@@ -789,7 +870,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('elf_crit_burst', 1),
     rarity: 'rare',
     icon: 'leaf',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'sylvan',
   },
@@ -799,7 +880,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('elf_forest_stride', 1),
     rarity: 'uncommon',
     icon: 'leaf',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'sylvan',
   },
@@ -809,7 +890,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('spartan_sun_shatter', 1),
     rarity: 'rare',
     icon: 'sun',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'solar',
   },
@@ -819,7 +900,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('spartan_phalanx_wall', 1),
     rarity: 'uncommon',
     icon: 'shield',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'solar',
   },
@@ -829,7 +910,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('spartan_siege_salvo', 1),
     rarity: 'rare',
     icon: 'bow',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'solar',
   },
@@ -839,7 +920,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('wiz_chain_sparks', 1),
     rarity: 'rare',
     icon: 'bolt',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'pyre',
   },
@@ -849,7 +930,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('wiz_ember_overflow', 1),
     rarity: 'uncommon',
     icon: 'flame',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'pyre',
   },
@@ -859,7 +940,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('wiz_phoenix_rekindle', 1),
     rarity: 'rare',
     icon: 'phoenix',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'faction',
     factionId: 'pyre',
   },
@@ -870,7 +951,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('role_swarm_rush', 1),
     rarity: 'uncommon',
     icon: 'paw',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'role',
     requiredRole: 'swarm',
   },
@@ -880,7 +961,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('role_eagle_eye', 1),
     rarity: 'uncommon',
     icon: 'spyglass',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'role',
     requiredRole: 'ranged',
   },
@@ -890,7 +971,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('role_juggernaut', 1),
     rarity: 'uncommon',
     icon: 'stone',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'role',
     requiredRole: 'tank',
   },
@@ -900,7 +981,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('role_spellweaver', 1),
     rarity: 'rare',
     icon: 'scroll',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'role',
     requiredRole: 'spell',
   },
@@ -910,7 +991,7 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('role_field_medic', 1),
     rarity: 'uncommon',
     icon: 'heal_green',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'role',
     requiredRole: 'healer',
   },
@@ -920,11 +1001,89 @@ export const PERK_DEFS: PerkDef[] = [
     desc: getPerkDescAtLevel('role_architect', 1),
     rarity: 'rare',
     icon: 'hammer',
-    maxLevel: 5,
+    maxLevel: 8,
     category: 'role',
     requiredRole: 'building',
   },
 ];
+
+export const OVERFLOW_GRANT_PERKS: PerkDef[] = [
+  {
+    id: 'treasury_grant_coins',
+    name: 'Royal War Chest',
+    desc: 'Instant Grant: Bonus Coins & Keep Heal',
+    rarity: 'common',
+    icon: 'coins',
+    maxLevel: 1,
+    category: 'universal',
+    isRepeatableFallback: true,
+  },
+  {
+    id: 'treasury_grant_gems',
+    name: 'Crown Gem Cache',
+    desc: 'Instant Grant: Bonus Gems & Coins',
+    rarity: 'rare',
+    icon: 'gems',
+    maxLevel: 1,
+    category: 'universal',
+    isRepeatableFallback: true,
+  },
+  {
+    id: 'treasury_grant_masonry',
+    name: 'Citadel Supply Convoy',
+    desc: 'Instant Grant: Wood, Stone & Keep Repair',
+    rarity: 'uncommon',
+    icon: 'keep',
+    maxLevel: 1,
+    category: 'universal',
+    isRepeatableFallback: true,
+  },
+];
+
+export function getOverflowGrantReward(
+  perkId: string,
+  waveNumber: number,
+  rarity: PerkRarity
+): { coins: number; wood: number; stone: number; gems: number; healPct: number; desc: string } {
+  const waveScale = 1 + Math.max(0, waveNumber) * 0.03;
+  const rarityMult =
+    rarity === 'heroic' ? 1.8 : rarity === 'epic' ? 1.5 : rarity === 'rare' ? 1.25 : rarity === 'uncommon' ? 1.1 : 1;
+  const mult = waveScale * rarityMult;
+
+  if (perkId === 'treasury_grant_gems') {
+    const gems = Math.max(1, Math.round(1.2 * rarityMult + waveNumber / 50));
+    const coins = Math.round(28 * mult);
+    return {
+      coins,
+      wood: 0,
+      stone: 0,
+      gems,
+      healPct: 10,
+      desc: `Royal Treasury (Instant): +${gems} Gem${gems > 1 ? 's' : ''}, +${coins} Coins & Heal 10% Keep HP`,
+    };
+  }
+  if (perkId === 'treasury_grant_masonry') {
+    const wood = Math.round(18 * mult);
+    const stone = Math.round(16 * mult);
+    return {
+      coins: 0,
+      wood,
+      stone,
+      gems: 0,
+      healPct: 28,
+      desc: `Royal Treasury (Instant): +${wood} Wood, +${stone} Stone & Heal 28% Keep HP`,
+    };
+  }
+  const coins = Math.round(52 * mult);
+  return {
+    coins,
+    wood: 0,
+    stone: 0,
+    gems: 0,
+    healPct: 15,
+    desc: `Royal Treasury (Instant): +${coins} Coins & Heal 15% Keep HP`,
+  };
+}
 
 export interface FactionDef {
   id: FactionId;
@@ -2651,9 +2810,28 @@ export interface GeneratedLaneWave {
   gateHp: number;
   hpScale: number;
   dmgScale: number;
+  speedScale: number;
+  heavyArmorPct: number;
+  towerLanes: Array<0 | 1>;
   clusters: LaneSpawnCluster[];
   waveReward: Resources;
   bossChestReward: Resources | null;
+}
+
+export function getCheckpointBaselineSummary(wave: number): {
+  dmgHpLv: number;
+  manaKeepLv: number;
+  label: string;
+} | null {
+  const tier = Math.floor(Math.max(0, wave) / 10);
+  if (tier <= 0) return null;
+  const dmgHpLv = Math.min(MAX_PERK_LEVEL, tier * 2);
+  const manaKeepLv = Math.min(MAX_PERK_LEVEL, tier);
+  return {
+    dmgHpLv,
+    manaKeepLv,
+    label: `Lv.${dmgHpLv} DMG/HP · Lv.${manaKeepLv} Mana/Keep + 1 Boss Draft`,
+  };
 }
 
 const EXPEDITION_POWER_MULT: Record<ExpeditionId, number> = {
@@ -2737,7 +2915,11 @@ export function generateLaneWave(
 
   const hpScale =
     mapMult * (1 + (w - 1) * 0.14 + Math.pow(Math.max(0, w - 10), 1.24) * 0.036);
-  const dmgScale = mapMult * (1 + (w - 1) * 0.085);
+  const dmgScale =
+    mapMult * (1 + (w - 1) * 0.085 + Math.pow(Math.max(0, w - 10), 1.22) * 0.022);
+  const speedScale = Math.min(1.30, 1 + Math.max(0, w - 1) * 0.005);
+  const heavyArmorPct =
+    w < 10 ? 0 : Math.min(0.25, 0.05 + Math.floor((w - 10) / 10) * 0.04);
 
   const gateHp = Math.round(
     360 * mapMult * (1 + (w - 1) * 0.19 + (isBoss ? 1.4 : isMiniboss ? 0.55 : 0))
@@ -2755,6 +2937,7 @@ export function generateLaneWave(
   const h2 = mixHash(w, 2, seedSalt);
   const mainLane: 0 | 1 = h1 % 2 === 0 ? 0 : 1;
   const offLane: 0 | 1 = mainLane === 0 ? 1 : 0;
+  const towerLanes: Array<0 | 1> = w < 10 ? [] : w < 20 ? [mainLane] : [0, 1];
 
   const clusters: LaneSpawnCluster[] = [];
 
@@ -2886,6 +3069,9 @@ export function generateLaneWave(
     gateHp,
     hpScale,
     dmgScale,
+    speedScale,
+    heavyArmorPct,
+    towerLanes,
     clusters,
     waveReward,
     bossChestReward,

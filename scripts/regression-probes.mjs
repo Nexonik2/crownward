@@ -211,9 +211,14 @@ async function main() {
       const { createDefaultSave, parseAndMigrateSave } = saveMod;
       const {
         CARD_DEFS,
+        CASTLE_BUILDINGS,
+        ENEMY_DEFS,
         PERK_DEFS,
+        OVERFLOW_GRANT_PERKS,
+        MAX_PERK_LEVEL,
         EXPEDITIONS,
         WORLD_ORDER,
+        ENEMY_TOWER_DEFS,
         FACTION_DEFS,
         COMMANDER_DEFS,
         ROYAL_BLESSINGS,
@@ -222,6 +227,8 @@ async function main() {
         getBattleKeepSpriteKey,
         getPerkDescAtLevel,
         getCardStatsAtLevel,
+        generateLaneWave,
+        getCheckpointBaselineSummary,
       } = dataMod;
       const {
         ExpeditionEngine,
@@ -1165,7 +1172,10 @@ async function main() {
         try {
           diorama.render();
           const cssZoom = diorama.getEffectiveCssZoom();
-          check(Math.abs(cssZoom - 430 / 840) < 0.01, `At 430x860 dpr=1, getEffectiveCssZoom() expected ${(430 / 840).toFixed(4)}, got ${cssZoom}`);
+          check(
+            Math.abs(cssZoom - 430 / 740) < 0.01,
+            `At 430x860 dpr=1, getEffectiveCssZoom() expected ${(430 / 740).toFixed(4)}, got ${cssZoom}`
+          );
 
           const worldToClient = (wx, wy) => ({
             clientX: (wx - diorama.camX) * cssZoom + 430 / 2,
@@ -1391,8 +1401,8 @@ async function main() {
           `parseAndMigrateSave must cap activeRun.waveNumber 150 -> 100, got ${cappedRun.activeRun?.waveNumber}`
         );
 
-        // R3: Battle Keep sprites, SPRITE_KEYS (206), deleted TD sprites, retained turrets & anchors
-        check(SPRITE_KEYS.length === 206, `Expected exact SPRITE_KEYS.length === 206, got ${SPRITE_KEYS.length}`);
+        // R3: Battle Keep sprites, SPRITE_KEYS (210), deleted TD sprites, retained turrets & anchors
+        check(SPRITE_KEYS.length === 210, `Expected exact SPRITE_KEYS.length === 210, got ${SPRITE_KEYS.length}`);
         for (const deadKey of [
           'tower_archer_lv1',
           'tower_bombard_lv1',
@@ -2113,6 +2123,704 @@ async function main() {
             nodeFootprintHits.length === 0,
             `Public road junction nodes must clear all building/monument opaque base footprints: ${nodeFootprintHits.join('; ')}`
           );
+        }
+      });
+
+      // =======================================================================
+      // Probe R17: Mobile Portrait Zoom (390x664), 6A Boon Pacing & 7A Royal Ambush
+      // =======================================================================
+      await runProbe('Probe R17: Mobile Portrait Zoom, 6A Boon Pacing & 7A Royal Ambush', async () => {
+        // 1. 6A Pacing caps & saveSchema Lv.15 persistence
+        check(MAX_PERK_LEVEL === 15, `MAX_PERK_LEVEL must be 15, got ${MAX_PERK_LEVEL}`);
+        check(PERK_DEFS.length === 40, `PERK_DEFS must remain 40 decrees, got ${PERK_DEFS.length}`);
+        check(OVERFLOW_GRANT_PERKS.length >= 3, `Expected >= 3 OVERFLOW_GRANT_PERKS, got ${OVERFLOW_GRANT_PERKS.length}`);
+        const universalIds = ['mana_spring', 'vanguard_steel', 'iron_bastion', 'battle_haste', 'siege_breaker', 'spell_surge', 'keep_masonry', 'bountiful_tithe'];
+        for (const uid of universalIds) {
+          const p = PERK_DEFS.find((d) => d.id === uid);
+          check(p && p.maxLevel === 15, `Universal boon '${uid}' must have maxLevel 15, got ${p?.maxLevel}`);
+        }
+        const ambushDef = PERK_DEFS.find((d) => d.id === 'ambush_deployment');
+        check(
+          ambushDef && ambushDef.maxLevel === 10 && ambushDef.activationThreshold === 10,
+          `ambush_deployment must have maxLevel=10 and activationThreshold=10`
+        );
+        const testSave = createDefaultSave();
+        testSave.activeRun = {
+          expeditionId: 'elven_greatwood',
+          waveNumber: 42,
+          startWave: 1,
+          keepHp: 900,
+          keepMaxHp: 1000,
+          ownedPerks: { vanguard_steel: 15, ambush_deployment: 9 },
+          harvested: { coins: 100, wood: 50, stone: 40, gems: 2 },
+          runScore: 500,
+          enemiesKilled: 80,
+        };
+        const migrated = parseAndMigrateSave(JSON.stringify(testSave));
+        check(
+          migrated.activeRun?.ownedPerks?.vanguard_steel === 15,
+          `saveSchema must preserve Lv.15 ownedPerks, got ${migrated.activeRun?.ownedPerks?.vanguard_steel}`
+        );
+
+        // 2. Overflow grants fill remaining slots when all boons are maxed & do not mutate ownedPerks
+        const saveMax = createDefaultSave();
+        let hudMax = null;
+        const engMax = new ExpeditionEngine(
+          createMockCanvas(390, 664),
+          'elven_greatwood',
+          1,
+          saveMax,
+          { onHudUpdate: (h) => { hudMax = h; }, onRunComplete: () => {} }
+        );
+        try {
+          check(
+            engMax.viewScale >= 0.39,
+            `390x664 mobile battle viewScale must be >= 0.39 (larger zoom), got ${engMax.viewScale}`
+          );
+          for (const p of PERK_DEFS) {
+            engMax.ownedPerks.set(p.id, p.maxLevel);
+          }
+          engMax.phase = 'perk_draft';
+          engMax.rollPerkChoices(false, false);
+          engMax.pushHudSnapshot();
+          check(
+            engMax.perkChoices.length === 3 &&
+              engMax.perkChoices.every((c) => Boolean(c.perk.isRepeatableFallback)),
+            `When all 40 boons are maxed, 3 repeatable overflow grants must fill the draft`
+          );
+          const beforeCoins = engMax.harvested.coins;
+          const beforeWood = engMax.harvested.wood;
+          const beforeStone = engMax.harvested.stone;
+          const beforeGems = engMax.harvested.gems;
+          const chosenGrantId = engMax.perkChoices[0].perk.id;
+          engMax.pickPerk(chosenGrantId);
+          check(
+            !engMax.ownedPerks.has(chosenGrantId),
+            `Overflow grant '${chosenGrantId}' must not be stored in ownedPerks`
+          );
+          check(
+            engMax.harvested.coins > beforeCoins ||
+              engMax.harvested.wood > beforeWood ||
+              engMax.harvested.stone > beforeStone ||
+              engMax.harvested.gems > beforeGems,
+            `Picking overflow grant '${chosenGrantId}' must grant resources`
+          );
+        } finally {
+          engMax.destroy();
+        }
+
+        // 3. 7A Royal Ambush threshold (1..9 inactive, 10 active up to y=400, spells still y>=205)
+        const saveAmb = createDefaultSave();
+        saveAmb.equippedDeck = ['guard', 'crossbow', 'arrow_rain', 'orc_brute', 'goblin_swarm', 'sapper_duo'];
+        let hudAmb = null;
+        const engAmb = new ExpeditionEngine(
+          createMockCanvas(390, 664),
+          'elven_greatwood',
+          1,
+          saveAmb,
+          { onHudUpdate: (h) => { hudAmb = h; }, onRunComplete: () => {} }
+        );
+        try {
+          for (const lv of [1, 5, 9]) {
+            engAmb.ownedPerks.set('ambush_deployment', lv);
+            engAmb.pushHudSnapshot();
+            check(
+              hudAmb.ambushUnlocked === false,
+              `At Royal Ambush Lv.${lv}/10, ambushUnlocked must be false`
+            );
+            check(
+              engAmb.canDeployCardAt('guard', 240, 500) === false,
+              `At Royal Ambush Lv.${lv}/10, deploying guard at y=500 must be rejected`
+            );
+            check(
+              engAmb.canDeployCardAt('guard', 240, 740) === true,
+              `At Royal Ambush Lv.${lv}/10, deploying guard at y=740 must succeed`
+            );
+          }
+
+          engAmb.ownedPerks.set('ambush_deployment', 10);
+          engAmb.pushHudSnapshot();
+          check(hudAmb.ambushUnlocked === true, `At Royal Ambush Lv.10/10, ambushUnlocked must be true`);
+          check(
+            engAmb.canDeployCardAt('guard', 240, 430) === true,
+            `At Royal Ambush Lv.10/10, deploying guard at y=430 must succeed`
+          );
+          check(
+            engAmb.canDeployCardAt('guard', 240, 320) === false,
+            `At Royal Ambush Lv.10/10, deploying guard at y=320 (above DEPLOY_MIN_Y_AMBUSH=400) must be rejected`
+          );
+          check(
+            engAmb.canDeployCardAt('arrow_rain', 240, 260) === true,
+            `Spells must remain castable above ambush line at y=260`
+          );
+        } finally {
+          engAmb.destroy();
+        }
+
+        // 4. 390x664 Citadel Hub zoom, clamped pan & hit-testing across all 6 buildings + 5 pads
+        const save390 = createDefaultSave();
+        save390.resources = { coins: 9999, wood: 9999, stone: 9999, gems: 9999 };
+        save390.unlockedFactions = ['crownward'];
+        const canvas390 = createMockCanvas(390, 664);
+        const c390Listeners = new Map();
+        const w390Listeners = new Map();
+        const prevWAdd = globalThis.window.addEventListener;
+        const prevWRem = globalThis.window.removeEventListener;
+        canvas390.addEventListener = (ev, fn) => {
+          if (!c390Listeners.has(ev)) c390Listeners.set(ev, new Set());
+          c390Listeners.get(ev).add(fn);
+        };
+        canvas390.removeEventListener = (ev, fn) => { c390Listeners.get(ev)?.delete(fn); };
+        globalThis.window.addEventListener = (ev, fn) => {
+          if (!w390Listeners.has(ev)) w390Listeners.set(ev, new Set());
+          w390Listeners.get(ev).add(fn);
+        };
+        globalThis.window.removeEventListener = (ev, fn) => { w390Listeners.get(ev)?.delete(fn); };
+
+        const hitsB = [];
+        const hitsM = [];
+        const d390 = new CastleDioramaEngine(canvas390, save390, {
+          onSelectBuilding: (id) => hitsB.push(id),
+          onSelectFactionMonument: (fid) => hitsM.push(fid),
+        });
+        try {
+          d390.render();
+          const z390 = d390.getEffectiveCssZoom();
+          check(
+            Math.abs(z390 - 390 / 740) < 0.01,
+            `At 390x664 dpr=1, getEffectiveCssZoom() expected ${(390 / 740).toFixed(4)}, got ${z390}`
+          );
+          const toClient = (wx, wy) => ({
+            clientX: (wx - d390.camX) * z390 + 390 / 2,
+            clientY: (wy - d390.camY) * z390 + 664 / 2,
+          });
+          const tap = (wx, wy) => {
+            const p = toClient(wx, wy);
+            for (const fn of c390Listeners.get('pointerdown') ?? []) fn({ clientX: p.clientX, clientY: p.clientY });
+            for (const fn of w390Listeners.get('pointerup') ?? []) fn({ clientX: p.clientX, clientY: p.clientY });
+          };
+          for (const [bid, bdef] of Object.entries(CASTLE_BUILDINGS)) {
+            tap(bdef.courtyardPos.x, bdef.courtyardPos.y);
+            check(
+              hitsB[hitsB.length - 1] === bid,
+              `At 390x664 tapping '${bid}' must select '${bid}', got '${hitsB[hitsB.length - 1]}'`
+            );
+          }
+          for (const [fid, wx, wy] of [['crownward', 250, 884], ['orcs', 591, 883], ['sylvan', 142, 1072], ['solar', 421, 1095], ['pyre', 704, 1072]]) {
+            tap(wx, wy);
+            check(
+              hitsM[hitsM.length - 1] === fid,
+              `At 390x664 tapping '${fid}' monument/pad must select '${fid}', got '${hitsM[hitsM.length - 1]}'`
+            );
+          }
+          // Vertical drag beyond bounds must stay clamped in computeCamera()
+          d390.panOffsetY = 9999;
+          d390.computeCamera();
+          check(
+            Math.abs(d390.panOffsetY) <= 50,
+            `At 390x664 vertical pan must remain clamped, got panOffsetY=${d390.panOffsetY}`
+          );
+        } finally {
+          d390.destroy();
+          globalThis.window.addEventListener = prevWAdd;
+          globalThis.window.removeEventListener = prevWRem;
+        }
+      });
+
+      // =======================================================================
+      // Probe R18: Post-W10 Scaling, 4 Biome Enemy Guard Towers, Combat & Siege Plunder
+      // =======================================================================
+      await runProbe('Probe R18: Post-W10 Scaling, Enemy Guard Towers, Combat & Siege Plunder', async () => {
+        // 1. Scaling formulas across worlds & W1, W10, W20, W50, W100 + W1-10 pacing intact
+        const mapMults = {
+          elven_greatwood: 1.0,
+          spartan_sun_gorge: 1.25,
+          orc_war_marsh: 1.55,
+          wizard_ember_spire: 1.9,
+        };
+        for (const expId of WORLD_ORDER) {
+          const mapMult = mapMults[expId];
+          // Verify W1..10 pacing untouched (zero post-W10 exponent term)
+          for (let w = 1; w <= 10; w++) {
+            const wv = generateLaneWave(expId, w);
+            const expHp = mapMult * (1 + (w - 1) * 0.14);
+            const expDmg = mapMult * (1 + (w - 1) * 0.085);
+            check(
+              Math.abs(wv.hpScale - expHp) < 1e-9,
+              `${expId} W${w} hpScale expected ${expHp}, got ${wv.hpScale}`
+            );
+            check(
+              Math.abs(wv.dmgScale - expDmg) < 1e-9,
+              `${expId} W${w} dmgScale expected ${expDmg}, got ${wv.dmgScale}`
+            );
+            if (w < 10) {
+              check(wv.heavyArmorPct === 0, `${expId} W${w} heavyArmorPct expected 0, got ${wv.heavyArmorPct}`);
+              check(wv.towerLanes.length === 0, `${expId} W${w} towerLanes expected [], got ${JSON.stringify(wv.towerLanes)}`);
+            }
+          }
+
+          for (const w of [1, 10, 20, 50, 100]) {
+            const wv = generateLaneWave(expId, w);
+            const expHp = mapMult * (1 + (w - 1) * 0.14 + Math.pow(Math.max(0, w - 10), 1.24) * 0.036);
+            const expDmg = mapMult * (1 + (w - 1) * 0.085 + Math.pow(Math.max(0, w - 10), 1.22) * 0.022);
+            const expSpd = Math.min(1.30, 1 + Math.max(0, w - 1) * 0.005);
+            const expArmor = w < 10 ? 0 : Math.min(0.25, 0.05 + Math.floor((w - 10) / 10) * 0.04);
+            check(Math.abs(wv.hpScale - expHp) < 1e-9, `${expId} W${w} hpScale formula mismatch`);
+            check(Math.abs(wv.dmgScale - expDmg) < 1e-9, `${expId} W${w} dmgScale formula mismatch`);
+            check(Math.abs(wv.speedScale - expSpd) < 1e-9, `${expId} W${w} speedScale expected ${expSpd}, got ${wv.speedScale}`);
+            check(Math.abs(wv.heavyArmorPct - expArmor) < 1e-9, `${expId} W${w} heavyArmorPct expected ${expArmor}, got ${wv.heavyArmorPct}`);
+            if (w === 1) {
+              check(wv.towerLanes.length === 0, `${expId} W1 towerLanes must be empty`);
+            } else if (w === 10) {
+              check(wv.towerLanes.length === 1 && (wv.towerLanes[0] === 0 || wv.towerLanes[0] === 1), `${expId} W10 towerLanes expected 1 mainLane, got ${JSON.stringify(wv.towerLanes)}`);
+            } else {
+              check(JSON.stringify(wv.towerLanes) === JSON.stringify([0, 1]), `${expId} W${w} towerLanes expected [0,1], got ${JSON.stringify(wv.towerLanes)}`);
+            }
+          }
+        }
+
+        // Verify live spawnEnemyUnit applies speedScale and heavyArmorPct (orc/boss only)
+        const saveScale = createDefaultSave();
+        const { engine: engScale } = createHeadlessEngine(ExpeditionEngine, saveScale, 'elven_greatwood', 20);
+        try {
+          engScale.units = [];
+          engScale.spawnEnemyUnit(0, 'goblin');
+          engScale.spawnEnemyUnit(0, 'archer');
+          engScale.spawnEnemyUnit(0, 'orc');
+          engScale.spawnEnemyUnit(0, 'boss');
+          const gob = engScale.units.find((u) => u.unitKind === 'goblin');
+          const arc = engScale.units.find((u) => u.unitKind === 'archer');
+          const orc = engScale.units.find((u) => u.unitKind === 'orc');
+          const boss = engScale.units.find((u) => u.unitKind === 'boss');
+          check(gob && gob.armorPct === 0, `W20 goblin armorPct must be 0, got ${gob?.armorPct}`);
+          check(arc && arc.armorPct === 0, `W20 archer armorPct must be 0, got ${arc?.armorPct}`);
+          check(orc && Math.abs(orc.armorPct - 0.09) < 1e-6, `W20 orc armorPct must be 0.09, got ${orc?.armorPct}`);
+          check(boss && Math.abs(boss.armorPct - 0.09) < 1e-6, `W20 boss armorPct must be 0.09, got ${boss?.armorPct}`);
+          check(
+            gob && Math.abs(gob.speed - ENEMY_DEFS.goblin.speed * 0.82 * engScale.currentWave.speedScale) < 0.01,
+            `W20 goblin speed must scale by speedScale=${engScale.currentWave.speedScale}, got ${gob?.speed}`
+          );
+        } finally {
+          engScale.destroy();
+        }
+
+        // 2. getCheckpointBaselineSummary consistency with grantCheckpointBaselinePerks
+        for (let w = 1; w <= 9; w++) {
+          check(
+            getCheckpointBaselineSummary(w) === null,
+            `getCheckpointBaselineSummary(${w}) must be null`
+          );
+        }
+        for (const w of [10, 20, 50, 90]) {
+          const sum = getCheckpointBaselineSummary(w);
+          const saveCp = createDefaultSave();
+          const engCp = new ExpeditionEngine(
+            createMockCanvas(1280, 900),
+            'elven_greatwood',
+            w,
+            saveCp,
+            { onHudUpdate: () => {}, onRunComplete: () => {} }
+          );
+          try {
+            check(Boolean(sum), `getCheckpointBaselineSummary(${w}) must be non-null`);
+            check(
+              engCp.ownedPerks.get('vanguard_steel') === sum.dmgHpLv &&
+                engCp.ownedPerks.get('iron_bastion') === sum.dmgHpLv &&
+                engCp.ownedPerks.get('mana_spring') === sum.manaKeepLv &&
+                engCp.ownedPerks.get('keep_masonry') === sum.manaKeepLv,
+              `W${w} grantCheckpointBaselinePerks mismatch with getCheckpointBaselineSummary: summary=${JSON.stringify(sum)}, perks=${JSON.stringify(Object.fromEntries(engCp.ownedPerks))}`
+            );
+            check(
+              sum.label === `Lv.${sum.dmgHpLv} DMG/HP · Lv.${sum.manaKeepLv} Mana/Keep + 1 Boss Draft`,
+              `W${w} summary.label mismatch: "${sum.label}"`
+            );
+          } finally {
+            engCp.destroy();
+          }
+        }
+
+        // 3. Validate all 4 enemy_tower_*.webp sprites (256x256, valid alpha, 0 magenta leaks)
+        const towerSpriteKeys = ['enemy_tower_sylvan', 'enemy_tower_solar', 'enemy_tower_orcs', 'enemy_tower_pyre'];
+        for (const sk of towerSpriteKeys) {
+          check(SPRITE_KEYS.includes(sk), `SPRITE_KEYS missing ${sk}`);
+          const sp = path.join(ROOT_DIR, 'public/sprites', `${sk}.webp`);
+          const st = await fs.stat(sp).catch(() => null);
+          if (!check(Boolean(st && st.size > 0), `Missing or empty sprite ${sk}.webp`)) continue;
+          const { data, info } = await sharp(sp).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+          check(info.width === 256 && info.height === 256, `${sk}.webp expected 256x256, got ${info.width}x${info.height}`);
+          let opaque = 0;
+          let transparent = 0;
+          let magenta = 0;
+          for (let i = 0; i < info.width * info.height; i++) {
+            const idx = i * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const a = data[idx + 3];
+            if (a > 20) opaque++;
+            if (a < 10) transparent++;
+            if (a > 10 && r > 100 && b > 100 && g < Math.min(r, b) - 35) magenta++;
+          }
+          check(opaque >= 500 && transparent >= 500, `${sk}.webp invalid alpha (opaque=${opaque}, transparent=${transparent})`);
+          check(magenta === 0, `${sk}.webp leaked ${magenta} magenta pixels`);
+        }
+
+        // 4. W10 (1 tower) & W20 (2 towers) spawning + distinct projectile combat across all 4 worlds
+        for (const expId of WORLD_ORDER) {
+          const tDef = ENEMY_TOWER_DEFS[expId];
+          check(towerSpriteKeys.includes(tDef.spriteKey), `ENEMY_TOWER_DEFS.${expId} spriteKey invalid: ${tDef.spriteKey}`);
+
+          const { engine: e10, getHud: h10 } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), expId, 10);
+          try {
+            const wave10 = generateLaneWave(expId, 10);
+            check(e10.enemyTowers.length === 1, `${expId} W10 expected 1 enemyTower, got ${e10.enemyTowers.length}`);
+            const tw = e10.enemyTowers[0];
+            check(
+              tw && tw.lane === wave10.towerLanes[0] && tw.y === 355 && tw.x === e10.getLaneX(tw.lane, 355),
+              `${expId} W10 tower coords/lane mismatch`
+            );
+            const hud10 = h10();
+            check(
+              hud10.waveScaling.towerCount === 1 &&
+                hud10.waveScaling.activeTowerCount === 1 &&
+                hud10.waveScaling.towerName === tDef.name &&
+                hud10.waveScaling.towerTrait === tDef.traitSummary,
+              `${expId} W10 HUD waveScaling mismatch: ${JSON.stringify(hud10.waveScaling)}`
+            );
+          } finally {
+            e10.destroy();
+          }
+
+          const { engine: e20, getHud: h20 } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), expId, 20);
+          try {
+            e20.ownedPerks.clear();
+            check(e20.enemyTowers.length === 2, `${expId} W20 expected 2 enemyTowers, got ${e20.enemyTowers.length}`);
+            check(
+              e20.enemyTowers[0].lane === 0 && e20.enemyTowers[1].lane === 1,
+              `${expId} W20 tower lanes expected [0, 1]`
+            );
+            const hud20 = h20();
+            check(
+              hud20.waveScaling.towerCount === 2 && hud20.waveScaling.activeTowerCount === 2,
+              `${expId} W20 HUD waveScaling tower counts expected 2/2, got ${hud20.waveScaling.activeTowerCount}/${hud20.waveScaling.towerCount}`
+            );
+
+            // Isolate tower 0 combat test (keep 1 stunned enemy far away so wave doesn't clear)
+            e20.pendingSpawns = [];
+            e20.units = [];
+            e20.spawnEnemyUnit(1, 'orc');
+            const anchorFoe = e20.units[0];
+            anchorFoe.x = e20.getLaneX(1, 180);
+            anchorFoe.y = 180;
+            anchorFoe.hp = 99999;
+            anchorFoe.maxHp = 99999;
+            anchorFoe.stunTimer = 999;
+
+            const t0 = e20.enemyTowers[0];
+            e20.enemyTowers[1].hp = 0; // silence lane 1 tower
+            const guardStats = getCardStatsAtLevel('guard', 1);
+            e20.spawnPlayerCardUnits('guard', 0, t0.x, t0.y + 115, { ...guardStats, spawnCount: 1 }, true);
+            const u1 = e20.units.find((u) => u.team === 'player');
+            u1.x = t0.x;
+            u1.y = t0.y + 115;
+            u1.hp = 5000;
+            u1.maxHp = 5000;
+            u1.shieldHp = 0;
+            u1.armorPct = 0;
+            u1.firstHitShield = false;
+            u1.stunTimer = 999; // hold position
+
+            let u2 = null;
+            if (expId === 'spartan_sun_gorge') {
+              e20.spawnPlayerCardUnits('guard', 0, t0.x, t0.y + 170, { ...guardStats, spawnCount: 1 }, true);
+              u2 = e20.units.filter((u) => u.team === 'player')[1];
+              u2.x = t0.x;
+              u2.y = t0.y + 170;
+              u2.hp = 5000;
+              u2.maxHp = 5000;
+              u2.shieldHp = 0;
+              u2.armorPct = 0;
+              u2.firstHitShield = false;
+              u2.stunTimer = 999;
+            } else if (expId === 'orc_war_marsh') {
+              e20.spawnPlayerCardUnits('guard', 0, t0.x + 28, t0.y + 125, { ...guardStats, spawnCount: 1 }, true);
+              u2 = e20.units.filter((u) => u.team === 'player')[1];
+              u2.x = t0.x + 28;
+              u2.y = t0.y + 125;
+              u2.hp = 5000;
+              u2.maxHp = 5000;
+              u2.shieldHp = 0;
+              u2.armorPct = 0;
+              u2.firstHitShield = false;
+              u2.stunTimer = 999;
+            }
+
+            t0.attackCd = 0;
+            e20.updateEnemyTowers(0.05);
+            const enemyProjs = e20.projectiles.filter((p) => p.team === 'enemy');
+            check(
+              enemyProjs.length === 1 && enemyProjs[0].style === tDef.style,
+              `${expId} tower must fire '${tDef.style}' projectile, got ${enemyProjs[0]?.style}`
+            );
+            if (expId === 'elven_greatwood') {
+              check(
+                t0.attackCd < 0.95 && Math.abs(t0.attackCd - t0.attackCooldown) < 0.001,
+                `${expId} rapid arrow cooldown expected < 0.95s, got ${t0.attackCd}`
+              );
+            }
+
+            // Advance until projectile hits
+            stepSim(e20, 0.45, 0.05);
+            const u1Dmg = Math.round(5000 - u1.hp);
+            check(
+              u1Dmg >= t0.damage - 2 && u1Dmg <= t0.damage + 20,
+              `${expId} primary target expected ~${t0.damage} dmg, took ${u1Dmg}`
+            );
+
+            if (expId === 'spartan_sun_gorge') {
+              const expectedPierce = Math.round(t0.damage * 0.55);
+              const u2Dmg = Math.round(5000 - u2.hp);
+              check(
+                Math.abs(u2Dmg - expectedPierce) <= 2,
+                `Solar Obelisk piercing 2nd hit expected ~${expectedPierce} (55% of ${t0.damage}), got ${u2Dmg}`
+              );
+            } else if (expId === 'orc_war_marsh') {
+              const expectedSplash = Math.round(t0.damage * 0.65);
+              const u2Dmg = Math.round(5000 - u2.hp);
+              check(
+                Math.abs(u2Dmg - expectedSplash) <= 2,
+                `Scrap Lobber boulder splash expected ~${expectedSplash} (65% of ${t0.damage}), got ${u2Dmg}`
+              );
+            } else if (expId === 'wizard_ember_spire') {
+              const expectedBurnDps = Math.round(t0.damage * 0.20);
+              check(
+                u1.burnTimer >= 1.5 && u1.burnDps === expectedBurnDps,
+                `Ember Rune Spire burn expected timer>=1.5s & burnDps=${expectedBurnDps}, got timer=${u1.burnTimer}, dps=${u1.burnDps}`
+              );
+              const hpBeforeBurn = u1.hp;
+              t0.attackCd = 99;
+              stepSim(e20, 1.0, 0.05);
+              const burnLoss = hpBeforeBurn - u1.hp;
+              check(
+                burnLoss >= expectedBurnDps * 0.85,
+                `Ember burn DoT over 1s expected ~${expectedBurnDps} dmg, got ${burnLoss.toFixed(1)}`
+              );
+            }
+          } finally {
+            e20.destroy();
+          }
+        }
+
+        // 5. Lane blocking (targetGateOnly + normal units), footprint separation & deployment block
+        const saveBlock = createDefaultSave();
+        saveBlock.equippedDeck = ['guard', 'sapper_duo', 'spartan_ballista', 'arrow_rain', 'crossbow', 'goblin_swarm'];
+        const { engine: engBlk } = createHeadlessEngine(ExpeditionEngine, saveBlock, 'elven_greatwood', 20);
+        try {
+          engBlk.ownedPerks.clear();
+          engBlk.ownedPerks.set('ambush_deployment', 10);
+          engBlk.pendingSpawns = [];
+          engBlk.units = [];
+          engBlk.spawnEnemyUnit(1, 'orc');
+          engBlk.units[0].hp = 99999;
+          engBlk.units[0].maxHp = 99999;
+          engBlk.units[0].stunTimer = 999;
+          engBlk.units[0].y = 180;
+
+          const l0Tower = engBlk.enemyTowers.find((t) => t.lane === 0);
+          const initTowerHp = l0Tower.hp;
+          const initGateHp = engBlk.gateHp;
+
+          // Deployment block on living tower footprint, allowed clear of tower
+          check(
+            engBlk.canDeployCardAt('guard', l0Tower.x, l0Tower.y) === false,
+            'canDeployCardAt must reject deploying a unit directly on a living enemy tower'
+          );
+          check(
+            engBlk.canDeployCardAt('guard', l0Tower.x, l0Tower.y + 45) === true,
+            'canDeployCardAt with Royal Ambush must allow deploying clear of tower footprint'
+          );
+
+          // Mass separation pushes unit outside tower footprint
+          engBlk.spawnPlayerCardUnits('guard', 0, l0Tower.x + 4, l0Tower.y + 6, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+          const overlapUnit = engBlk.units.find((u) => u.team === 'player');
+          overlapUnit.x = l0Tower.x + 4;
+          overlapUnit.y = l0Tower.y + 6;
+          const dBeforeSep = Math.hypot(overlapUnit.x - l0Tower.x, overlapUnit.y - l0Tower.y);
+          engBlk.resolveMassSeparation(0.1);
+          const dAfterSep = Math.hypot(overlapUnit.x - l0Tower.x, overlapUnit.y - l0Tower.y);
+          check(
+            dAfterSep > dBeforeSep,
+            `resolveMassSeparation must push unit outward from tower (${dBeforeSep.toFixed(1)} -> ${dAfterSep.toFixed(1)})`
+          );
+
+          // targetGateOnly units (sapper_duo & spartan_ballista) + normal guard must attack lane 0 tower before gate
+          engBlk.units = engBlk.units.filter((u) => u.team === 'enemy');
+          engBlk.spawnPlayerCardUnits('spartan_ballista', 0, l0Tower.x, l0Tower.y + 135, getCardStatsAtLevel('spartan_ballista', 1), true);
+          engBlk.spawnPlayerCardUnits('sapper_duo', 0, l0Tower.x, l0Tower.y + 95, { ...getCardStatsAtLevel('sapper_duo', 1), spawnCount: 1 }, true);
+          stepSim(engBlk, 2.2, 0.05);
+          check(
+            l0Tower.hp < initTowerHp,
+            `targetGateOnly units (spartan_ballista/sapper_duo) must damage living lane tower (${initTowerHp} -> ${l0Tower.hp})`
+          );
+          check(
+            engBlk.gateHp === initGateHp,
+            `Enemy Gate must stay untouched (${engBlk.gateHp}/${initGateHp}) while lane tower blocks units`
+          );
+        } finally {
+          engBlk.destroy();
+        }
+
+        // 6. Time Warp freeze pauses enemy towers
+        const { engine: engTw } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'elven_greatwood', 20);
+        try {
+          engTw.pendingSpawns = [];
+          engTw.units = [];
+          engTw.projectiles = [];
+          engTw.spawnEnemyUnit(1, 'orc');
+          engTw.units[0].hp = 99999;
+          engTw.units[0].stunTimer = 999;
+          const tw0 = engTw.enemyTowers[0];
+          engTw.spawnPlayerCardUnits('guard', 0, tw0.x, tw0.y + 110, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+          const targetGuard = engTw.units.find((u) => u.team === 'player');
+          targetGuard.hp = 5000;
+          targetGuard.maxHp = 5000;
+          targetGuard.stunTimer = 999;
+          tw0.attackCd = 0;
+
+          engTw.timeWarpTimer = 3.0;
+          stepSim(engTw, 0.5, 0.05);
+          check(
+            engTw.projectiles.filter((p) => p.team === 'enemy').length === 0 && targetGuard.hp === 5000,
+            `Time Warp (timeWarpTimer > 0) must pause enemy tower firing (projs=${engTw.projectiles.length}, hp=${targetGuard.hp})`
+          );
+
+          engTw.timeWarpTimer = 0;
+          stepSim(engTw, 0.1, 0.05);
+          check(
+            engTw.projectiles.filter((p) => p.team === 'enemy').length >= 1,
+            'Enemy tower must resume firing once Time Warp ends'
+          );
+        } finally {
+          engTw.destroy();
+        }
+
+        // 7. Spells hit living towers in radius for ~85% damage
+        const { engine: engSp } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'spartan_sun_gorge', 20);
+        try {
+          engSp.ownedPerks.clear();
+          const spTower = engSp.enemyTowers[0];
+          const hpBeforeSpell = spTower.hp;
+          const arrowStats = getCardStatsAtLevel('arrow_rain', 1);
+          const expectedSpellTowerDmg = Math.round(arrowStats.damage * 0.85);
+          engSp.castSpellCard('arrow_rain', spTower.x, spTower.y, arrowStats);
+          check(
+            spTower.hp === hpBeforeSpell - expectedSpellTowerDmg,
+            `Spell on living tower expected ${expectedSpellTowerDmg} dmg (85% of ${arrowStats.damage}), got ${hpBeforeSpell - spTower.hp}`
+          );
+        } finally {
+          engSp.destroy();
+        }
+
+        // 8. Tower Siege Plunder (+2 Mana capped at maxMana + 1 resource, no double-plunder on simultaneous lethal hits)
+        const { engine: engPl } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'orc_war_marsh', 20);
+        try {
+          engPl.ownedPerks.clear();
+          engPl.pendingSpawns = [];
+          engPl.units = [];
+          const tA = engPl.enemyTowers[0];
+          const tB = engPl.enemyTowers[1];
+          tA.hp = 50;
+          engPl.mana = 4.0;
+          const harvBefore = { ...engPl.harvested };
+
+          // Simultaneous same-frame lethal hits on Tower A
+          engPl.damageEnemyTower(tA, 60);
+          engPl.damageEnemyTower(tA, 60);
+
+          check(tA.hp === 0, 'Tower A hp must be 0 after lethal hit');
+          check(
+            Math.abs(engPl.mana - 6.0) < 1e-6,
+            `Destroying 1 tower with simultaneous lethal hits must grant +2 Mana once (4 -> 6), got ${engPl.mana}`
+          );
+          const deltaA = {
+            coins: engPl.harvested.coins - harvBefore.coins,
+            wood: engPl.harvested.wood - harvBefore.wood,
+            stone: engPl.harvested.stone - harvBefore.stone,
+            gems: engPl.harvested.gems - harvBefore.gems,
+          };
+          const changedKeysA = Object.entries(deltaA).filter(([, v]) => v > 0);
+          check(
+            changedKeysA.length === 1 && changedKeysA[0][1] > 0,
+            `Tower Siege Plunder must award exactly 1 Castle resource once (no double plunder), got delta=${JSON.stringify(deltaA)}`
+          );
+
+          // Cap mana at maxMana on 2nd tower destroy, then clear wave & verify lastWaveHarvest includes plunder
+          engPl.mana = engPl.maxMana - 0.5;
+          tB.hp = 20;
+          engPl.damageEnemyTower(tB, 40);
+          check(
+            engPl.mana === engPl.maxMana,
+            `Tower destroy mana grant must cap at maxMana (${engPl.maxMana}), got ${engPl.mana}`
+          );
+          const plunderSum = { ...engPl.currentWavePlunder };
+          stepSim(engPl, 0.1, 0.05); // clears wave because pendingSpawns=[] and units=[]
+          check(engPl.phase === 'wave_clear', `Expected wave_clear, got ${engPl.phase}`);
+          const [resKeyA, resAmtA] = changedKeysA[0];
+          const baseWaveLootA = engPl.currentWave.waveReward[resKeyA];
+          check(
+            engPl.lastWaveHarvest &&
+              engPl.lastWaveHarvest.resources[resKeyA] >= baseWaveLootA + resAmtA &&
+              plunderSum[resKeyA] >= resAmtA,
+            `lastWaveHarvest must include Tower Siege Plunder (${resKeyA}: base=${baseWaveLootA} + plunder=${plunderSum[resKeyA]} <= ${engPl.lastWaveHarvest?.resources?.[resKeyA]})`
+          );
+        } finally {
+          engPl.destroy();
+        }
+
+        // 9. Gate Siege Plunder (+25% multiplier + guaranteed resource drop + guaranteed +1 Gem on Boss/Miniboss gates)
+        for (const [waveNum, label] of [
+          [5, 'Miniboss'],
+          [10, 'Boss'],
+        ]) {
+          const { engine: engGp } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'elven_greatwood', waveNum);
+          try {
+            engGp.ownedPerks.clear();
+            // For W10 Boss wave, remove queued/alive boss so gate is vulnerable when broken
+            engGp.pendingSpawns = engGp.pendingSpawns.filter((ps) => ps.enemyType !== 'boss');
+            engGp.units = engGp.units.filter((u) => !u.isBoss);
+            const harvBefore = { ...engGp.harvested };
+            const baseGateWaveLoot = {
+              coins: Math.round(engGp.currentWave.waveReward.coins * 1.25),
+              wood: Math.round(engGp.currentWave.waveReward.wood * 1.25),
+              stone: Math.round(engGp.currentWave.waveReward.stone * 1.25),
+              gems: Math.round(engGp.currentWave.waveReward.gems * 1.25),
+            };
+            engGp.gateHp = 0;
+            stepSim(engGp, 0.1, 0.05);
+            check(engGp.phase === 'wave_clear', `W${waveNum} (${label}) gate break expected wave_clear, got ${engGp.phase}`);
+            check(engGp.lastWaveHarvest?.gateBreaker === true, `W${waveNum} lastWaveHarvest.gateBreaker must be true`);
+
+            const lwh = engGp.lastWaveHarvest.resources;
+            const extraWood = lwh.wood - baseGateWaveLoot.wood;
+            const extraStone = lwh.stone - baseGateWaveLoot.stone;
+            const extraCoins = lwh.coins - baseGateWaveLoot.coins;
+            const extraGems = lwh.gems - baseGateWaveLoot.gems;
+            check(
+              extraWood > 0 || extraStone > 0 || extraCoins > 0,
+              `W${waveNum} (${label}) Gate Siege Plunder must grant a guaranteed resource drop beyond +25% waveLoot (extras: coins=${extraCoins}, wood=${extraWood}, stone=${extraStone})`
+            );
+            check(
+              extraGems >= 1,
+              `W${waveNum} (${label}) Gate Siege Plunder must grant guaranteed +1 Gem beyond waveLoot (${lwh.gems} vs base ${baseGateWaveLoot.gems})`
+            );
+            const chestGems = engGp.bossChest?.resources?.gems ?? 0;
+            check(
+              engGp.harvested.gems - harvBefore.gems === lwh.gems + chestGems,
+              `W${waveNum} harvested.gems delta must equal lastWaveHarvest.gems + bossChest.gems`
+            );
+          } finally {
+            engGp.destroy();
+          }
         }
       });
     } finally {

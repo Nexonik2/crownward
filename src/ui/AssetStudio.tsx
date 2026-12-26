@@ -11,6 +11,7 @@ import {
   CARD_DEFS,
   CASTLE_BUILDINGS,
   COMMANDER_DEFS,
+  ENEMY_TOWER_DEFS,
   EXPEDITIONS,
   FACTION_DEFS,
   getBattleKeepSpriteKey,
@@ -1863,9 +1864,120 @@ const AssetStudio: React.FC = () => {
                 </button>
               </div>
               <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                Showing all {EXPEDITION_IDS.length} Worlds × {GATE_TIERS.length} Wave Tiers ({EXPEDITION_IDS.length * GATE_TIERS.length} Gates)
+                Showing 5 Battle Keeps · {EXPEDITION_IDS.length} Enemy Guard Towers · {EXPEDITION_IDS.length * GATE_TIERS.length} Gates
               </span>
             </div>
+
+            <section style={panelStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ color: '#fbbf24', fontSize: 14.5 }}>
+                  Enemy Guard Towers (4 Biomes · Wave 10+ / Dual-Lane Wave 20+)
+                </strong>
+                <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                  256×256 via <code>ENEMY_TOWER_DEFS</code>
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 12 }}>
+                {EXPEDITION_IDS.map((eid) => {
+                  const exp = EXPEDITIONS[eid];
+                  const tower = ENEMY_TOWER_DEFS[eid];
+                  const img = spriteRegistry.get(tower.spriteKey);
+                  return (
+                    <div
+                      key={tower.id}
+                      style={{
+                        background: '#141821',
+                        border: '1px solid #2b3344',
+                        borderRadius: 8,
+                        padding: 10,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                        <div>
+                          <strong style={{ color: '#fbbf24', fontSize: 13.5 }}>{tower.name}</strong>
+                          <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
+                            World {exp.worldNumber} · {exp.name}
+                          </div>
+                          <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
+                            Key: <code>{tower.spriteKey}</code>
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: 99,
+                            whiteSpace: 'nowrap',
+                            background: img ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.2)',
+                            color: img ? '#6ee7b7' : '#fcd34d',
+                          }}
+                        >
+                          {img ? 'Loaded' : 'Fallback'}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          height: 146,
+                          borderRadius: 8,
+                          border: '1px solid #2b3344',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background:
+                            gateBackdrop === 'checker'
+                              ? 'repeating-conic-gradient(#2b313e 0% 25%, #3a4252 0% 50%) 50% / 20px 20px'
+                              : exp.palette.ground,
+                        }}
+                      >
+                        {img ? (
+                          <img
+                            src={`./sprites/${tower.spriteKey}.webp`}
+                            alt={tower.name}
+                            style={{ maxWidth: '88%', maxHeight: 128, objectFit: 'contain' }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              padding: '8px 12px',
+                              borderRadius: 8,
+                              background: 'rgba(20, 24, 33, 0.85)',
+                              border: '1px dashed #64748b',
+                              fontSize: 11,
+                              color: '#cbd5e1',
+                              fontWeight: 600,
+                              textAlign: 'center',
+                            }}
+                          >
+                            Fallback ({tower.spriteKey}.webp)
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#cbd5e1', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        <div>
+                          <strong style={{ color: '#93c5fd' }}>{tower.traitSummary}</strong> · Style:{' '}
+                          <code>{tower.style}</code>
+                        </div>
+                        <div style={{ color: '#94a3b8' }}>
+                          HP {tower.hpMult.toFixed(2)}× · DMG {tower.dmgMult.toFixed(2)}× · CD {tower.attackCooldown.toFixed(2)}s · Range {tower.range}
+                        </div>
+                        {(tower.isPiercing || tower.splashRadius || tower.burnDpsPct) && (
+                          <div style={{ color: '#fde68a', fontSize: 10.5 }}>
+                            {tower.isPiercing && `Pierces (2nd hit ${Math.round((tower.pierceMult ?? 0.55) * 100)}%)`}
+                            {tower.splashRadius && `Splash ${tower.splashRadius}px`}
+                            {tower.burnDpsPct &&
+                              `Burn ${Math.round(tower.burnDpsPct * 100)}% dmg/s for ${tower.burnDuration ?? 2}s`}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
 
             <section style={panelStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>

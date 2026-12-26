@@ -350,7 +350,7 @@ function parseSavedRunCheckpoint(raw: unknown): SavedRunCheckpoint | null {
   if (obj.ownedPerks && typeof obj.ownedPerks === 'object') {
     for (const [k, v] of Object.entries(obj.ownedPerks)) {
       if (typeof k === 'string' && typeof v === 'number' && Number.isFinite(v) && v > 0) {
-        ownedPerks[k] = clampInt(v, 1, 10, 1);
+        ownedPerks[k] = clampInt(v, 1, 15, 1);
       }
     }
   }

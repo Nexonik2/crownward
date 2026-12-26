@@ -1137,9 +1137,42 @@ async function main() {
         `parseAndMigrateSave must migrate gem_magnet -> crown_tithe, got ${JSON.stringify(migratedTithe.equippedBlessings)}`
       );
 
-      // Sprite count, deleted TD sprites absence, retained turret/bldg sprites, and Battle Keep checks
-      softAssert(SPRITE_KEYS.length >= 206, `Expected SPRITE_KEYS.length >= 206, got ${SPRITE_KEYS.length}`);
-      softAssert(SPRITE_KEYS.length === 206, `Expected exact SPRITE_KEYS.length === 206, got ${SPRITE_KEYS.length}`);
+      // Sprite count, deleted TD sprites absence, retained turret/bldg sprites, enemy towers, and Battle Keep checks
+      softAssert(SPRITE_KEYS.length >= 210, `Expected SPRITE_KEYS.length >= 210, got ${SPRITE_KEYS.length}`);
+      softAssert(SPRITE_KEYS.length === 210, `Expected exact SPRITE_KEYS.length === 210, got ${SPRITE_KEYS.length}`);
+
+      const enemyTowerKeys = [
+        'enemy_tower_sylvan',
+        'enemy_tower_solar',
+        'enemy_tower_orcs',
+        'enemy_tower_pyre',
+      ];
+      for (const etKey of enemyTowerKeys) {
+        softAssert(SPRITE_KEYS.includes(etKey), `SPRITE_KEYS missing ${etKey}`);
+        const etPath = path.join(ROOT_DIR, 'public/sprites', `${etKey}.webp`);
+        const etExists = await fs.stat(etPath).then((s) => s.size > 0).catch(() => false);
+        if (!softAssert(etExists, `Missing or empty enemy tower sprite ${etKey}.webp`)) continue;
+        const { data: etData, info: etInfo } = await sharp(etPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        softAssert(
+          etInfo.width === 256 && etInfo.height === 256,
+          `${etKey}.webp expected 256x256, got ${etInfo.width}x${etInfo.height}`
+        );
+        let etMagenta = 0;
+        let etOpaque = 0;
+        let etTransparent = 0;
+        for (let i = 0; i < etInfo.width * etInfo.height; i++) {
+          const p = i * 4;
+          const r = etData[p];
+          const g = etData[p + 1];
+          const b = etData[p + 2];
+          const a = etData[p + 3];
+          if (a > 20) etOpaque++;
+          if (a < 10) etTransparent++;
+          if (a > 10 && r > 100 && b > 100 && g < Math.min(r, b) - 35) etMagenta++;
+        }
+        softAssert(etOpaque >= 500 && etTransparent >= 500, `${etKey}.webp invalid alpha distribution (opaque=${etOpaque}, transparent=${etTransparent})`);
+        softAssert(etMagenta === 0, `${etKey}.webp has ${etMagenta} magenta pixels`);
+      }
 
       const deletedTdSprites = [
         'tower_archer_lv1',

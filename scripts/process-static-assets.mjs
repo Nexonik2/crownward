@@ -51,7 +51,11 @@ function chromaKeyMagenta(buf, width, height, channels) {
 
   while (head < tail) {
     const idx = queue[head++];
-    buf[idx * channels + 3] = 0;
+    const p = idx * channels;
+    buf[p] = 0;
+    buf[p + 1] = 0;
+    buf[p + 2] = 0;
+    buf[p + 3] = 0;
     const x = idx % width;
     const y = (idx - x) / width;
 
@@ -69,6 +73,9 @@ function chromaKeyMagenta(buf, width, height, channels) {
     const g = buf[p + 1];
     const b = buf[p + 2];
     if (colorDist(r, g, b, 255, 0, 255) < 88 || (r > 185 && b > 185 && g < 70)) {
+      buf[p] = 0;
+      buf[p + 1] = 0;
+      buf[p + 2] = 0;
       buf[p + 3] = 0;
     }
   }
@@ -88,8 +95,36 @@ function chromaKeyMagenta(buf, width, height, channels) {
       const r = buf[p];
       const g = buf[p + 1];
       const b = buf[p + 2];
-      if (r > g + 28 && b > g + 28) {
-        const drop = Math.min(r - g, b - g) * 0.65;
+      if (r > g + 24 && b > g + 24) {
+        const drop = Math.min(r - g, b - g) * 0.72;
+        buf[p] = Math.max(0, Math.round(r - drop));
+        buf[p + 2] = Math.max(0, Math.round(b - drop));
+      }
+    }
+  }
+}
+
+function cleanPostResizeFringe(buf, width, height, channels) {
+  for (let i = 0; i < width * height; i++) {
+    const p = i * channels;
+    const a = buf[p + 3];
+    if (a === 0) {
+      buf[p] = 0;
+      buf[p + 1] = 0;
+      buf[p + 2] = 0;
+      continue;
+    }
+    const r = buf[p];
+    const g = buf[p + 1];
+    const b = buf[p + 2];
+    if (r > 90 && b > 90 && g < Math.min(r, b) - 24) {
+      if (a <= 32) {
+        buf[p] = 0;
+        buf[p + 1] = 0;
+        buf[p + 2] = 0;
+        buf[p + 3] = 0;
+      } else {
+        const drop = Math.min(r - g, b - g) * 0.8;
         buf[p] = Math.max(0, Math.round(r - drop));
         buf[p + 2] = Math.max(0, Math.round(b - drop));
       }
@@ -203,13 +238,23 @@ async function processBuilding(srcPath, outPath) {
   maxX = Math.min(width - 1, maxX + pad);
   maxY = Math.min(height - 1, maxY + pad);
 
-  await sharp(buf, { raw: { width, height, channels } })
+  const resized = await sharp(buf, { raw: { width, height, channels } })
     .extract({ left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 })
     .resize(256, 256, {
       fit: 'contain',
       background: { r: 0, g: 0, b: 0, alpha: 0 },
     })
-    .webp({ quality: 90 })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const cleanBuf = Buffer.from(resized.data);
+  cleanPostResizeFringe(cleanBuf, resized.info.width, resized.info.height, resized.info.channels);
+
+  await sharp(cleanBuf, {
+    raw: { width: resized.info.width, height: resized.info.height, channels: resized.info.channels },
+  })
+    .webp({ quality: 90, alphaQuality: 100 })
     .toFile(outPath);
 
   const stat = await fs.stat(outPath);
@@ -275,14 +320,18 @@ async function main() {
   }
 
   for (const file of files) {
-    const srcPath = path.isAbsolute(file) ? file : path.join(RAW_DIR, file);
+    const srcPath = path.isAbsolute(file)
+      ? file
+      : file.includes('/') || file.includes('\\')
+        ? path.resolve(file)
+        : path.join(RAW_DIR, file);
     const key = path.basename(file, path.extname(file));
     const outPath = path.join(OUT_DIR, `${key}.webp`);
     if (key.startsWith('gate_')) {
       await processGate(srcPath, outPath);
     } else if (key.startsWith('bg_')) {
       await processBackground(srcPath, outPath);
-    } else if (key.startsWith('bldg_')) {
+    } else if (key.startsWith('bldg_') || key.startsWith('enemy_tower_')) {
       await processBuilding(srcPath, outPath);
     } else if (key.startsWith('prop_')) {
       await processProp(srcPath, outPath);

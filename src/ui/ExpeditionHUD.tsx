@@ -3,6 +3,7 @@ import {
   CARD_DEFS,
   COMMANDER_DEFS,
   FACTION_DEFS,
+  getCheckpointBaselineSummary,
   getLevelBandRarity,
   getPerkDescAtLevel,
   PERK_DEFS,
@@ -21,14 +22,18 @@ const BoonLevelBar: React.FC<{
   current: number;
   next: number;
   max: number;
+  threshold?: number;
   compact?: boolean;
   footerRight?: React.ReactNode;
   showGainChip?: boolean;
-}> = ({ current, next, max, compact = false, footerRight, showGainChip = true }) => {
-  const safeMax = Math.max(1, Math.min(10, max));
+}> = ({ current, next, max, threshold, compact = false, footerRight, showGainChip = true }) => {
+  const safeMax = Math.max(1, Math.min(15, max));
   const safeCur = Math.max(0, Math.min(safeMax, current));
   const safeNext = Math.max(safeCur, Math.min(safeMax, next));
   const gain = safeNext - safeCur;
+  const thresholdActive = threshold !== undefined && safeCur >= threshold;
+  const thresholdUnlocks =
+    threshold !== undefined && safeCur < threshold && safeNext >= threshold;
   const levelNode =
     gain > 0 ? (
       <span className="boon-progress-text">
@@ -59,9 +64,28 @@ const BoonLevelBar: React.FC<{
       </span>
     );
 
+  const thresholdChip =
+    threshold !== undefined ? (
+      <span
+        className={`boon-threshold-badge ${
+          thresholdActive
+            ? 'is-active'
+            : thresholdUnlocks
+            ? 'is-unlocking'
+            : 'is-locked'
+        }`}
+      >
+        {thresholdActive
+          ? 'Active'
+          : thresholdUnlocks
+          ? `Unlocks ${threshold}/${threshold}!`
+          : `Locked · ${safeNext}/${threshold}`}
+      </span>
+    ) : null;
+
   const pips = (
     <div
-      className="boon-pips"
+      className={`boon-pips ${threshold !== undefined ? 'is-threshold' : ''}`}
       style={{ '--pip-count': safeMax } as React.CSSProperties}
       aria-label={`Level ${safeNext} of ${safeMax}`}
     >
@@ -79,6 +103,7 @@ const BoonLevelBar: React.FC<{
         <div className="boon-progress-footer">
           {levelNode}
           {footerRight ??
+            thresholdChip ??
             (showGainChip && gain > 0 ? <span className="boon-gain-chip">+{gain}</span> : null)}
         </div>
       </div>
@@ -89,7 +114,7 @@ const BoonLevelBar: React.FC<{
     <div className={`boon-progress-block ${compact ? 'compact' : ''}`}>
       <div className="boon-progress-header">
         {levelNode}
-        {showGainChip && gain > 0 && <span className="boon-gain-chip">+{gain}</span>}
+        {thresholdChip ?? (showGainChip && gain > 0 && <span className="boon-gain-chip">+{gain}</span>)}
       </div>
       {pips}
     </div>
@@ -237,6 +262,9 @@ export const CardPortrait: React.FC<{ cardId: CardId; size?: number; fluid?: boo
 interface ExpeditionHUDProps {
   hud: ExpeditionHudSnapshot;
   audioMuted: boolean;
+  canFullscreen?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   finalResult: ExpeditionResult | null;
   onToggleAudio: () => void;
   onTogglePause: () => void;
@@ -255,6 +283,9 @@ interface ExpeditionHUDProps {
 export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   hud,
   audioMuted,
+  canFullscreen = false,
+  isFullscreen = false,
+  onToggleFullscreen,
   finalResult,
   onToggleAudio,
   onTogglePause,
@@ -270,6 +301,8 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   onReturnToCastle,
 }) => {
   const [decreesOpen, setDecreesOpen] = useState(false);
+  const [waveIntelOpen, setWaveIntelOpen] = useState(false);
+  const [waveIntelHover, setWaveIntelHover] = useState(false);
   const [selectedPerkId, setSelectedPerkId] = useState<string | null>(null);
   const [openSynergyFaction, setOpenSynergyFaction] = useState<FactionId | null>(null);
   const [hoverSynergyFaction, setHoverSynergyFaction] = useState<FactionId | null>(null);
@@ -289,10 +322,34 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   } | null>(null);
 
   const activeSynergyFaction = openSynergyFaction ?? hoverSynergyFaction;
+  const isWaveIntelVisible = hud.phase === 'wave' && (waveIntelOpen || waveIntelHover);
 
   useEffect(() => {
     setSelectedPerkId(null);
   }, [hud.phase, hud.waveNumber, hud.isHeadstartDraft]);
+
+  useEffect(() => {
+    if (!isWaveIntelVisible) return;
+    const handleOutsidePointer = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target?.closest('.wave-intel-btn, .wave-intel-popover')) {
+        setWaveIntelOpen(false);
+        setWaveIntelHover(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setWaveIntelOpen(false);
+        setWaveIntelHover(false);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsidePointer);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointer);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [isWaveIntelVisible]);
 
   useEffect(() => {
     if (!activeSynergyFaction) return;
@@ -323,6 +380,8 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
         dragRef.current = null;
         onCancelCardDrag();
       }
+      setWaveIntelOpen(false);
+      setWaveIntelHover(false);
       setSkillHoverOpen(false);
       setSkillTouchTipOpen(false);
       skillHoldRef.current = null;
@@ -455,16 +514,35 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
     <div className="hud-overlay expedition-hud">
       <div className="hud-top-area">
         {/* Top Status Bar */}
-        <div className="top-bar">
-          <div className="pill-group pointer-auto">
-            <div className={`hud-pill ${hud.isBoss ? 'boss-pill' : hud.isMiniboss ? 'gold' : ''}`}>
+        <div className="top-bar battle-top-bar">
+          <div className="pill-group battle-top-left pointer-auto">
+            <button
+              type="button"
+              className={`hud-pill wave-intel-btn ${hud.isBoss ? 'boss-pill' : hud.isMiniboss ? 'gold' : ''} ${
+                isWaveIntelVisible ? 'is-open' : ''
+              }`}
+              aria-expanded={isWaveIntelVisible}
+              aria-label={`Wave ${hud.waveNumber} of 100 intel`}
+              onPointerEnter={(e) => {
+                if (e.pointerType !== 'touch') setWaveIntelHover(true);
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType !== 'touch') setWaveIntelHover(false);
+              }}
+              onFocus={() => setWaveIntelHover(true)}
+              onBlur={() => setWaveIntelHover(false)}
+              onClick={() => {
+                setWaveIntelHover(false);
+                setWaveIntelOpen((v) => !v);
+              }}
+            >
               <GameIcon id={hud.isBoss ? 'boss' : hud.isMiniboss ? 'swords' : 'wave'} size={17} />
               <span>W{hud.waveNumber}/100</span>
               <span className="star-mini">
                 {'★'.repeat(hud.starsEarned)}
                 {'☆'.repeat(3 - hud.starsEarned)}
               </span>
-            </div>
+            </button>
 
             <div
               className="hud-pill wave-progress-pill"
@@ -480,45 +558,9 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
               </div>
               <span>{hud.enemiesRemaining} left</span>
             </div>
-
-            {tier2PlusSynergies.map((syn) => {
-              const fd = FACTION_DEFS[syn.factionId];
-              const isOpen = activeSynergy?.factionId === syn.factionId;
-              return (
-                <button
-                  key={syn.factionId}
-                  type="button"
-                  className={`hud-pill synergy-hud-pill tier-${syn.tier}`}
-                  aria-expanded={isOpen}
-                  onPointerEnter={(e) => {
-                    if (e.pointerType !== 'touch') setHoverSynergyFaction(syn.factionId);
-                  }}
-                  onPointerLeave={(e) => {
-                    if (e.pointerType !== 'touch') {
-                      setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur));
-                    }
-                  }}
-                  onFocus={() => setHoverSynergyFaction(syn.factionId)}
-                  onBlur={() =>
-                    setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur))
-                  }
-                  onClick={() => {
-                    setHoverSynergyFaction(null);
-                    setOpenSynergyFaction((cur) =>
-                      cur === syn.factionId ? null : syn.factionId
-                    );
-                  }}
-                >
-                  <GameIcon id={fd.icon} size={15} />
-                  <span>
-                    {fd.traitName} ({syn.tier})
-                  </span>
-                </button>
-              );
-            })}
           </div>
 
-          <div className="pill-group pointer-auto">
+          <div className="pill-group battle-top-right pointer-auto">
             <button
               className={`btn btn-icon ${hud.battleSpeed === 2 ? 'btn-primary' : ''}`}
               onClick={onToggleSpeed}
@@ -539,8 +581,124 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
             <button className="btn btn-icon" onClick={onTogglePause} title="Pause">
               <GameIcon id="pause" size={15} />
             </button>
+            {canFullscreen && (
+              <button
+                type="button"
+                className="btn btn-icon"
+                onClick={onToggleFullscreen}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              >
+                <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+                  {isFullscreen ? (
+                    <path
+                      d="M7 3v4H3M13 3v4h4M7 17v-4H3M13 17v-4h4"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ) : (
+                    <path
+                      d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                </svg>
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Synergy Pills tucked cleanly below primary row (corners on mobile, clear of Enemy Gate) */}
+        {tier2PlusSynergies.length > 0 && (
+          <div className="battle-synergy-strip">
+            {tier2PlusSynergies.map((syn) => {
+              const fd = FACTION_DEFS[syn.factionId];
+              const isOpen = activeSynergy?.factionId === syn.factionId;
+              return (
+                <button
+                  key={syn.factionId}
+                  type="button"
+                  className={`hud-pill synergy-hud-pill pointer-auto tier-${syn.tier}`}
+                  aria-expanded={isOpen}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== 'touch') setHoverSynergyFaction(syn.factionId);
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType !== 'touch') {
+                      setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur));
+                    }
+                  }}
+                  onFocus={() => setHoverSynergyFaction(syn.factionId)}
+                  onBlur={() =>
+                    setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur))
+                  }
+                  onClick={() => {
+                    setHoverSynergyFaction(null);
+                    setOpenSynergyFaction((cur) =>
+                      cur === syn.factionId ? null : syn.factionId
+                    );
+                  }}
+                >
+                  <GameIcon id={fd.icon} size={14} />
+                  <span>
+                    {fd.traitName} ({syn.tier})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Wave Intel Popover */}
+        {isWaveIntelVisible && hud.waveScaling && (() => {
+          const ws = hud.waveScaling;
+          return (
+            <div className="wave-intel-popover pointer-auto card-panel" role="tooltip">
+              <div className="wave-intel-header">
+                <strong className="wave-intel-title">
+                  <GameIcon id={hud.isBoss ? 'boss' : hud.isMiniboss ? 'swords' : 'wave'} size={15} />
+                  <span>
+                    Wave {hud.waveNumber} / 100
+                    {hud.isBoss ? ' · Boss' : hud.isMiniboss ? ' · Miniboss' : ''}
+                  </span>
+                </strong>
+              </div>
+              <div className="wave-intel-stats">
+                Enemy <strong>HP {ws.hpScale.toFixed(2)}×</strong> ·{' '}
+                <strong>DMG {ws.dmgScale.toFixed(2)}×</strong> ·{' '}
+                <strong>Speed +{ws.speedBonusPct}%</strong>
+              </div>
+              {ws.heavyArmorPct > 0 && (
+                <div className="wave-intel-armor">
+                  Heavy Armor <strong>{ws.heavyArmorPct}%</strong>
+                </div>
+              )}
+              <div className="wave-intel-towers">
+                {ws.towerCount > 0 ? (
+                  <>
+                    Guard Towers:{' '}
+                    <strong>
+                      {ws.activeTowerCount}/{ws.towerCount} {ws.towerName}
+                    </strong>{' '}
+                    ({ws.towerTrait})
+                  </>
+                ) : (
+                  'Guard Towers unlock at Wave 10'
+                )}
+              </div>
+              <div className="wave-intel-tip">
+                Tip: Break Towers/Gate for bonus Siege Plunder
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Active Synergy Tier Tooltip */}
         {activeSynergy && (() => {
@@ -591,7 +749,13 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 700, fontSize: 12.5 }}>{perk.name}</div>
-                      <BoonLevelBar current={level} next={level} max={maxLevel} compact />
+                      <BoonLevelBar
+                        current={level}
+                        next={level}
+                        max={maxLevel}
+                        threshold={perk.activationThreshold}
+                        compact
+                      />
                       <div className="muted-text decree-row-desc" style={{ fontSize: 11.5 }}>
                         {renderHighlightedDecreeDesc(getPerkDescAtLevel(perk.id, level, 0))}
                       </div>
@@ -850,11 +1014,21 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     </span>
                   )}
                 </div>
-                {hud.isHeadstartDraft && (
-                  <div className="muted-text">
-                    Checkpoint perks applied! Pick a bonus decree to begin:
-                  </div>
-                )}
+                {hud.isHeadstartDraft && (() => {
+                  const baseline = getCheckpointBaselineSummary(hud.waveNumber);
+                  return (
+                    <>
+                      <div className="muted-text">
+                        Checkpoint perks applied! Pick a bonus decree to begin:
+                      </div>
+                      {baseline && (
+                        <div className="checkpoint-shortcut-note">
+                          Starting Baseline: <strong>{baseline.label}</strong>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
                 {hud.lastWaveHarvest &&
                   !hud.isHeadstartDraft &&
                   (['coins', 'wood', 'stone', 'gems'] as ResourceKey[]).some(
@@ -905,11 +1079,28 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     levelDesc,
                   } = choice;
                   const isSelected = selectedPerkId === perk.id;
-                  const inlineTag =
-                    currentLevel === 0
-                      ? 'New'
-                      : `+${Math.max(1, nextLevel - currentLevel)}`;
-                  const tagClass = currentLevel === 0 ? 'is-new' : 'is-upgrade';
+                  const isGrant = Boolean(perk.isRepeatableFallback);
+                  const threshold = perk.activationThreshold;
+                  const unlocksNow =
+                    threshold !== undefined && currentLevel < threshold && nextLevel >= threshold;
+                  const inlineTag = isGrant
+                    ? 'Instant'
+                    : unlocksNow
+                    ? 'Unlocks!'
+                    : threshold !== undefined
+                    ? `Locked · ${nextLevel}/${threshold}`
+                    : currentLevel === 0
+                    ? 'New'
+                    : `+${Math.max(1, nextLevel - currentLevel)}`;
+                  const tagClass = isGrant
+                    ? 'is-instant'
+                    : unlocksNow
+                    ? 'is-unlock'
+                    : threshold !== undefined
+                    ? 'is-threshold-locked'
+                    : currentLevel === 0
+                    ? 'is-new'
+                    : 'is-upgrade';
                   return (
                     <button
                       key={perk.id}
@@ -928,15 +1119,34 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                         <span className="perk-title">{perk.name}</span>
                         <span className={`perk-inline-tag ${tagClass}`}>{inlineTag}</span>
                       </div>
-                      <div className="perk-desc-panel">
+                      <div className="perk-desc-panel" style={{ flexDirection: 'column', gap: 6 }}>
                         <div className="perk-desc">{renderHighlightedDecreeDesc(levelDesc)}</div>
+                        {threshold !== undefined && (
+                          <div
+                            className={`boon-threshold-note ${
+                              unlocksNow ? 'is-unlocking' : 'is-locked'
+                            }`}
+                          >
+                            {unlocksNow
+                              ? `Reaches ${threshold}/${threshold} — Forward Deployment Activates!`
+                              : `Charge ${currentLevel} → ${nextLevel}/${threshold} (No effect until ${threshold}/${threshold})`}
+                          </div>
+                        )}
                       </div>
-                      <BoonLevelBar
-                        current={currentLevel}
-                        next={nextLevel}
-                        max={perk.maxLevel}
-                        showGainChip={false}
-                      />
+                      {isGrant ? (
+                        <div className="boon-grant-footer">
+                          <span className="boon-grant-chip">Instant Grant</span>
+                        </div>
+                      ) : (
+                        <BoonLevelBar
+                          current={currentLevel}
+                          next={nextLevel}
+                          max={perk.maxLevel}
+                          threshold={threshold}
+                          footerRight={null}
+                          showGainChip={false}
+                        />
+                      )}
                     </button>
                   );
                 })}

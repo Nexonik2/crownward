@@ -8,6 +8,7 @@ import {
   FACTION_DEFS,
   getCardStatsAtLevel,
   getCastleBuildingSpriteKey,
+  getCheckpointBaselineSummary,
   isWorldUnlocked,
   RESOURCE_META,
   ROYAL_BLESSINGS,
@@ -227,6 +228,9 @@ interface CastleHUDProps {
   selectedLockedFaction?: FactionId | null;
   openCardsFactionReq?: { faction: FactionId; nonce: number } | null;
   audioMuted: boolean;
+  canFullscreen?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onToggleAudio: () => void;
   onToggleGender: (gender: MonarchGender) => void;
   onUpgradeBuilding: (id: CastleBuildingId) => void;
@@ -411,6 +415,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   selectedLockedFaction = null,
   openCardsFactionReq,
   audioMuted,
+  canFullscreen = false,
+  isFullscreen = false,
+  onToggleFullscreen,
   onToggleAudio,
   onToggleGender,
   onUpgradeBuilding,
@@ -440,6 +447,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   >(null);
   const [showWaveStarsInfo, setShowWaveStarsInfo] = useState(false);
   const [showAllLevels, setShowAllLevels] = useState(false);
+  const worldsScrollRef = useRef<HTMLDivElement | null>(null);
   const [selectedStartWaves, setSelectedStartWaves] = useState<Record<ExpeditionId, number>>({
     elven_greatwood: 1,
     spartan_sun_gorge: 1,
@@ -499,6 +507,15 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
     setModal('cards');
   }, [openCardsFactionReq, onDismissLockedFaction]);
 
+  useEffect(() => {
+    if (modal !== 'expeditions' || selectedWorldId !== null) return;
+    const rafId = requestAnimationFrame(() => {
+      const el = worldsScrollRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [modal, selectedWorldId]);
+
   const kingdomScore = computeKingdomScore(save);
   const bDef = selectedBuilding ? CASTLE_BUILDINGS[selectedBuilding] : null;
   const bLevel = selectedBuilding ? save.castleLevels[selectedBuilding] : 1;
@@ -535,6 +552,37 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           >
             <GameIcon id={audioMuted ? 'audio_off' : 'audio_on'} size={18} />
           </button>
+          {canFullscreen && (
+            <button
+              type="button"
+              className="btn btn-icon castle-audio-btn"
+              onClick={onToggleFullscreen}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            >
+              <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+                {isFullscreen ? (
+                  <path
+                    d="M7 3v4H3M13 3v4h4M7 17v-4H3M13 17v-4h4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ) : (
+                  <path
+                    d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                )}
+              </svg>
+            </button>
+          )}
         </div>
       </div>
 
@@ -592,14 +640,58 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       );
                     })}
                 </div>
-                <button
-                  className="btn btn-green"
-                  style={{ width: '100%' }}
-                  disabled={!bAffordable}
-                  onClick={() => onUpgradeBuilding(selectedBuilding)}
-                >
-                  {bAffordable ? 'Upgrade' : 'Need Resources'}
-                </button>
+                {bAffordable ? (
+                  <button
+                    className="btn btn-green"
+                    style={{ width: '100%' }}
+                    onClick={() => onUpgradeBuilding(selectedBuilding)}
+                  >
+                    Upgrade
+                  </button>
+                ) : (() => {
+                  const missingResources = (['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                    .map((k) => ({ key: k, missing: Math.max(0, bNextCost[k] - save.resources[k]) }))
+                    .filter((m) => m.missing > 0);
+                  return (
+                    <button
+                      type="button"
+                      className="btn btn-deficit-cta"
+                      onClick={() => {
+                        onDismissLockedFaction?.();
+                        setSelectedWorldId(null);
+                        setModal('expeditions');
+                      }}
+                    >
+                      <span className="deficit-need-group">
+                        <span>Need</span>
+                        {missingResources.map((m) => (
+                          <span key={m.key} className="deficit-res-item">
+                            <GameIcon id={RESOURCE_META[m.key].icon} size={14} /> {m.missing}
+                          </span>
+                        ))}
+                      </span>
+                      <span className="deficit-play-pill">
+                        <span>Play Battle</span>
+                        <svg
+                          className="cta-arrow-icon"
+                          viewBox="0 0 18 14"
+                          width="16"
+                          height="13"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M1.8 3.1 5.4 7l-3.6 3.9M6.2 7h9.2M11.6 2.8 15.8 7l-4.2 4.2"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.1"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </span>
+                    </button>
+                  );
+                })()}
               </>
             ) : (
               <div className="hud-pill gold" style={{ marginTop: 6 }}>
@@ -2412,7 +2504,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                 </button>
               </div>
 
-              <div className="modal-scroll-body">
+              <div className="modal-scroll-body" ref={worldsScrollRef}>
               {selectedWorldId === null ? (
                 <div className="world-ladder">
                   {[...WORLD_ORDER].reverse().map((expId) => {
@@ -2498,6 +2590,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               ) : selectedExp ? (() => {
                 const bestWave = save.expeditionBestWave[selectedWorldId] ?? 0;
                 const chosenWave = selectedStartWaves[selectedWorldId] ?? 1;
+                const checkpointSummary =
+                  chosenWave >= 10 ? getCheckpointBaselineSummary(chosenWave) : null;
                 const resumable =
                   save.activeRun && save.activeRun.expeditionId === selectedWorldId
                     ? save.activeRun
@@ -2535,6 +2629,12 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         );
                       })}
                     </div>
+
+                    {checkpointSummary && (
+                      <div className="checkpoint-shortcut-note">
+                        Headstart Baseline: <strong>{checkpointSummary.label}</strong>
+                      </div>
+                    )}
 
                     <div className="wave-picker-actions">
                       <button

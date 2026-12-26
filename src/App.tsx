@@ -104,8 +104,15 @@ const GameApp: React.FC = () => {
   const [showDevPanel, setShowDevPanel] = useState(false);
 
   const [scene, setScene] = useState<'castle' | 'expedition'>('castle');
-  const [selectedBuilding, setSelectedBuilding] = useState<CastleBuildingId | null>('keep');
+  const [selectedBuilding, setSelectedBuilding] = useState<CastleBuildingId | null>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 640 ? null : 'keep'
+  );
   const [selectedLockedFaction, setSelectedLockedFaction] = useState<FactionId | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const canFullscreen =
+    !ytPlayables.inPlayablesEnv &&
+    typeof document !== 'undefined' &&
+    Boolean(document.fullscreenEnabled && document.documentElement?.requestFullscreen);
   const [openCardsFactionReq, setOpenCardsFactionReq] = useState<{
     faction: FactionId;
     nonce: number;
@@ -178,6 +185,23 @@ const GameApp: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!canFullscreen) return;
+    const syncFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    return () => document.removeEventListener('fullscreenchange', syncFs);
+  }, [canFullscreen]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (!canFullscreen) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    } else {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  }, [canFullscreen]);
+
   const persistSave = useCallback((updater: (prev: SaveDataV1) => SaveDataV1) => {
     setSave((prev) => {
       const next = updater(prev);
@@ -212,6 +236,7 @@ const GameApp: React.FC = () => {
       },
     });
     castleEngineRef.current = engine;
+    engine.setSelectedBuilding(selectedBuilding);
     return () => {
       engine.destroy();
       castleEngineRef.current = null;
@@ -597,6 +622,9 @@ const GameApp: React.FC = () => {
             selectedLockedFaction={selectedLockedFaction}
             openCardsFactionReq={openCardsFactionReq}
             audioMuted={effectiveMuted}
+            canFullscreen={canFullscreen}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={handleToggleFullscreen}
             onToggleAudio={handleToggleAudio}
             onToggleGender={handleToggleGender}
             onUpgradeBuilding={handleUpgradeBuilding}
@@ -622,6 +650,9 @@ const GameApp: React.FC = () => {
             <ExpeditionHUD
               hud={expeditionHud}
               audioMuted={effectiveMuted}
+              canFullscreen={canFullscreen}
+              isFullscreen={isFullscreen}
+              onToggleFullscreen={handleToggleFullscreen}
               finalResult={expeditionResult}
               onToggleAudio={handleToggleAudio}
               onTogglePause={() => {
@@ -693,7 +724,7 @@ const GameApp: React.FC = () => {
               top: 56,
               right: 12,
               padding: '3px 7px',
-              zIndex: 41,
+              zIndex: 20,
               fontSize: 9.5,
               opacity: 0.5,
             }}
