@@ -1,7 +1,7 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { soundEngine } from './game/audio';
 import { CastleDioramaEngine } from './game/castleScene';
-import { CARD_DEFS, CASTLE_BUILDINGS } from './game/data';
+import { CARD_DEFS, CASTLE_BUILDINGS, COMMANDER_DEFS } from './game/data';
 import {
   ExpeditionEngine,
   ExpeditionHudSnapshot,
@@ -430,14 +430,17 @@ const GameApp: React.FC = () => {
   };
 
   const handleToggleGender = (gender: MonarchGender) => {
-    soundEngine.playClick();
+    soundEngine.playArmoryEquip('monarch');
     persistSave((prev) => ({ ...prev, monarchGender: gender }));
   };
 
   const handleUpgradeBuilding = (id: CastleBuildingId) => {
     const def = CASTLE_BUILDINGS[id];
     const lv = save.castleLevels[id];
-    if (lv >= def.maxLevel) return;
+    if (lv >= def.maxLevel) {
+      soundEngine.playDeny();
+      return;
+    }
     const cost = def.upgradeCosts[lv - 1];
     if (
       save.resources.coins < cost.coins ||
@@ -445,9 +448,10 @@ const GameApp: React.FC = () => {
       save.resources.stone < cost.stone ||
       save.resources.gems < cost.gems
     ) {
+      soundEngine.playDeny();
       return;
     }
-    soundEngine.playBuild();
+    soundEngine.playBuildingUpgrade(lv + 1, def.maxLevel);
     castleEngineRef.current?.triggerUpgradeBurst(id);
     persistSave((prev) => ({
       ...prev,
@@ -465,12 +469,11 @@ const GameApp: React.FC = () => {
   };
 
   const handleSelectKit = (kitId: RoyalKitId) => {
-    soundEngine.playClick();
+    soundEngine.playArmoryEquip('weapon');
     persistSave((prev) => ({ ...prev, equippedKit: kitId }));
   };
 
   const handleToggleBlessing = (blessingId: string) => {
-    soundEngine.playClick();
     const maxSlots =
       save.castleLevels.spire >= 4
         ? 3
@@ -479,6 +482,15 @@ const GameApp: React.FC = () => {
         : save.castleLevels.spire >= 2
         ? 1
         : 0;
+    const currentlyHas = save.equippedBlessings.includes(blessingId);
+    if (currentlyHas) {
+      soundEngine.playUiTap('deck_remove');
+    } else if (save.equippedBlessings.length >= maxSlots) {
+      soundEngine.playDeny();
+      return;
+    } else {
+      soundEngine.playArmoryEquip('blessing');
+    }
     persistSave((prev) => {
       const has = prev.equippedBlessings.includes(blessingId);
       if (has) {
@@ -496,8 +508,11 @@ const GameApp: React.FC = () => {
   };
 
   const handleSelectCommander = (commanderId: CommanderId) => {
-    if (!save.unlockedCommanders.includes(commanderId)) return;
-    soundEngine.playClick();
+    if (!save.unlockedCommanders.includes(commanderId)) {
+      soundEngine.playDeny();
+      return;
+    }
+    soundEngine.playArmoryEquip('commander', COMMANDER_DEFS[commanderId].factionId);
     persistSave((prev) => ({ ...prev, equippedCommander: commanderId }));
   };
 
@@ -509,9 +524,10 @@ const GameApp: React.FC = () => {
       save.resources.coins < def.unlockCost.coins ||
       save.resources.gems < def.unlockCost.gems
     ) {
+      soundEngine.playDeny();
       return;
     }
-    soundEngine.playBuild();
+    soundEngine.playCardUnlock();
     persistSave((prev) => ({
       ...prev,
       resources: {
@@ -533,11 +549,17 @@ const GameApp: React.FC = () => {
     const def = CARD_DEFS[cardId];
     const lv = save.cardLevels[cardId] ?? 1;
     const maxByWC = Math.min(5, save.castleLevels.warCollege + 1);
-    if (lv >= 5 || lv >= maxByWC) return;
+    if (lv >= 5 || lv >= maxByWC) {
+      soundEngine.playDeny();
+      return;
+    }
     const cost = def.upgradeCosts[lv - 1];
     if (!cost) return;
-    if (save.resources.coins < cost.coins || save.resources.gems < cost.gems) return;
-    soundEngine.playBuild();
+    if (save.resources.coins < cost.coins || save.resources.gems < cost.gems) {
+      soundEngine.playDeny();
+      return;
+    }
+    soundEngine.playCardUpgrade(lv + 1);
     persistSave((prev) => ({
       ...prev,
       resources: {
@@ -553,8 +575,24 @@ const GameApp: React.FC = () => {
   };
 
   const handleToggleDeckCard = (cardId: CardId) => {
-    if (!save.unlockedCards.includes(cardId)) return;
-    soundEngine.playClick();
+    if (!save.unlockedCards.includes(cardId)) {
+      soundEngine.playDeny();
+      return;
+    }
+    const currentlyHas = save.equippedDeck.includes(cardId);
+    if (currentlyHas) {
+      if (save.equippedDeck.length <= 4) {
+        soundEngine.playDeny();
+        return;
+      }
+      soundEngine.playUiTap('deck_remove');
+    } else {
+      if (save.equippedDeck.length >= 8) {
+        soundEngine.playDeny();
+        return;
+      }
+      soundEngine.playUiTap('deck_add');
+    }
     persistSave((prev) => {
       const has = prev.equippedDeck.includes(cardId);
       if (has) {

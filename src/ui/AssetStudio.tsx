@@ -5,7 +5,7 @@ import {
   drawAnimatedWalkSprite,
   SOLDIER_WALK_ANIM,
 } from '../game/animator';
-import { AudioDebugEntry, MusicMode, soundEngine } from '../game/audio';
+import { AudioDebugEntry, MusicMode, SfxSampleKey, soundEngine } from '../game/audio';
 import {
   BATTLE_KEEP_PLATFORM_ANCHORS,
   CARD_DEFS,
@@ -2249,14 +2249,36 @@ const AssetStudio: React.FC = () => {
 
             <div style={panelStyle}>
               <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
-                Wave, Boss & Outcome Cues
+                Progression, Wave &amp; Reward Jingles
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {(
                   [
                     ['Wave Start', () => soundEngine.playWaveStart()],
                     ['Miniboss Horn', () => soundEngine.playBossWaveStart(false)],
-                    ['Boss Wave Entrance', () => soundEngine.playBossWaveStart(true)],
+                    ['Boss Entrance', () => soundEngine.playBossWaveStart(true)],
+                    ['Overtime 3', () => soundEngine.playOvertimeTick(3)],
+                    ['Overtime 2', () => soundEngine.playOvertimeTick(2)],
+                    ['Overtime 1', () => soundEngine.playOvertimeTick(1)],
+                    ['Overtime Frenzy', () => soundEngine.playOvertimeTick(0)],
+                    ['Boon Draft Open', () => soundEngine.playBoonDraftOpen(false, false)],
+                    ['Boon: Common', () => soundEngine.playBoonPick('common')],
+                    ['Boon: Rare', () => soundEngine.playBoonPick('rare')],
+                    ['Boon: Heroic', () => soundEngine.playBoonPick('heroic')],
+                    ['Ambush 10/10!', () => soundEngine.playBoonPick('heroic', { unlockedAmbush: true })],
+                    ['Overflow Grant', () => soundEngine.playBoonPick('common', { isOverflowGrant: true })],
+                    ['Bldg Upgrade', () => soundEngine.playBuildingUpgrade(2, 5)],
+                    ['Bldg Lv.5 MAX', () => soundEngine.playBuildingUpgrade(5, 5)],
+                    ['Card Unlock', () => soundEngine.playCardUnlock()],
+                    ['Card Upgrade', () => soundEngine.playCardUpgrade(2)],
+                    ['Card Lv.3 Perk', () => soundEngine.playCardUpgrade(3)],
+                    ['Equip Weapon', () => soundEngine.playArmoryEquip('weapon')],
+                    ['Equip Blessing', () => soundEngine.playArmoryEquip('blessing')],
+                    ['Equip Commander', () => soundEngine.playArmoryEquip('commander', 'solar')],
+                    ['Swap Monarch', () => soundEngine.playArmoryEquip('monarch')],
+                    ['Siege Plunder', () => soundEngine.playPlunderDrop(false)],
+                    ['Gem Plunder', () => soundEngine.playPlunderDrop(true)],
+                    ['Tower Destroy', () => soundEngine.playTowerDestroy(true)],
                     ['Victory Fanfare', () => soundEngine.playVictory()],
                     ['Defeat', () => soundEngine.playDefeat()],
                   ] as Array<[string, () => void]>
@@ -2278,7 +2300,98 @@ const AssetStudio: React.FC = () => {
 
             <div style={panelStyle}>
               <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
-                Combat, Attack, Spell, Death &amp; Deploy SFX
+                Card UX, Archetype Summons &amp; 6 Spells
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {(
+                  [
+                    ['Card Pickup', () => soundEngine.playCardPickup()],
+                    ['Card Cancel', () => soundEngine.playCardCancel()],
+                    ['Deny / No Mana', () => soundEngine.playDeny()],
+                    ['Mana Full Ping', () => soundEngine.playManaFull()],
+                    ['Summon: Tank (Humans)', () => soundEngine.playUnitSummon('crownward', 'tank')],
+                    ['Summon: Swarm (Orcs)', () => soundEngine.playUnitSummon('orcs', 'swarm')],
+                    ['Summon: Ranged (Elves)', () => soundEngine.playUnitSummon('sylvan', 'ranged')],
+                    ['Summon: Cavalry (Spartans)', () => soundEngine.playUnitSummon('solar', 'cavalry')],
+                    ['Summon: Siege (Orcs)', () => soundEngine.playUnitSummon('orcs', 'siege')],
+                    ['Summon: Arcane (Wizards)', () => soundEngine.playUnitSummon('pyre', 'arcane')],
+                    ['Summon: Healer (Humans)', () => soundEngine.playUnitSummon('crownward', 'healer')],
+                    ['Building Summon', () => soundEngine.playBuildingSummon('crownward')],
+                    ['Spawner Tick', () => soundEngine.playSpawnerTick('orcs')],
+                    ['Spell: Arrow Rain', () => soundEngine.playSpellCast('arrow_rain')],
+                    ['Spell: Frost Nova', () => soundEngine.playSpellCast('frost_nova')],
+                    ['Spell: Barrel Roll', () => soundEngine.playSpellCast('barrel_roll')],
+                    ['Spell: Starfall', () => soundEngine.playSpellCast('elf_volley')],
+                    ['Spell: Solar Flare', () => soundEngine.playSpellCast('spartan_flare')],
+                    ['Spell: Comet Strike', () => soundEngine.playSpellCast('wiz_fireball')],
+                  ] as Array<[string, () => void]>
+                ).map(([label, playFn]) => (
+                  <button
+                    key={label}
+                    style={{ ...btnStyle(false), padding: '7px 11px' }}
+                    onClick={() => {
+                      soundEngine.unlock();
+                      soundEngine.setUserMuted(false);
+                      playFn();
+                    }}
+                  >
+                    ✨ {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={panelStyle}>
+              <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
+                Typed Attacks &amp; On-Hit Material Matrix
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {(
+                  [
+                    ['Atk: Sword', () => soundEngine.playUnitAttack('sword', true)],
+                    ['Atk: Heavy Slash', () => soundEngine.playUnitAttack('heavy_slash', true)],
+                    ['Atk: Spear', () => soundEngine.playUnitAttack('spear', true)],
+                    ['Atk: Blunt', () => soundEngine.playUnitAttack('blunt', true)],
+                    ['Atk: Heavy Slam', () => soundEngine.playUnitAttack('heavy_slam', true)],
+                    ['Atk: Bow', () => soundEngine.playUnitAttack('bow', true)],
+                    ['Atk: Crossbow', () => soundEngine.playUnitAttack('crossbow', true)],
+                    ['Atk: Javelin', () => soundEngine.playUnitAttack('javelin', true)],
+                    ['Atk: Fire', () => soundEngine.playUnitAttack('fire', true)],
+                    ['Atk: Arcane', () => soundEngine.playUnitAttack('arcane', true)],
+                    ['Atk: Heal Orb', () => soundEngine.playUnitAttack('heal_orb', true)],
+                    ['Atk: Boulder', () => soundEngine.playUnitAttack('boulder', false)],
+                    ['Hit: Slash/Flesh', () => soundEngine.playCombatHit('slash', 'flesh')],
+                    ['Hit: Pierce/Flesh', () => soundEngine.playCombatHit('pierce', 'flesh')],
+                    ['Hit: Fire/Flesh', () => soundEngine.playCombatHit('fire', 'flesh')],
+                    ['Hit: Arcane/Flesh', () => soundEngine.playCombatHit('arcane', 'flesh')],
+                    ['Hit: Armor Clang', () => soundEngine.playCombatHit('slash', 'armor')],
+                    ['Hit: Stone (Tower/Gate)', () => soundEngine.playCombatHit('blunt', 'stone', { heavy: true })],
+                    ['Hit: Stone (Keep)', () => soundEngine.playCombatHit('blunt', 'stone', { heavy: true, isAllyTarget: true })],
+                    ['Hit: Wood (Cache)', () => soundEngine.playCombatHit('slash', 'wood')],
+                    ['Hit: Shield Block', () => soundEngine.playCombatHit('slash', 'shield', { isAllyTarget: true })],
+                    ['Hit: Boss Immune', () => soundEngine.playCombatHit('slash', 'immune')],
+                    ['Proc: Ignite', () => soundEngine.playIgnite()],
+                    ['Proc: Shatter', () => soundEngine.playShatter()],
+                  ] as Array<[string, () => void]>
+                ).map(([label, playFn]) => (
+                  <button
+                    key={label}
+                    style={{ ...btnStyle(false), padding: '7px 11px' }}
+                    onClick={() => {
+                      soundEngine.unlock();
+                      soundEngine.setUserMuted(false);
+                      playFn();
+                    }}
+                  >
+                    ⚔ {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={panelStyle}>
+              <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
+                All Bundled CC0 .wav Samples ({audioCatalog.filter((e) => e.kind === 'sfx').length})
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: 8 }}>
                 {audioCatalog
@@ -2300,80 +2413,7 @@ const AssetStudio: React.FC = () => {
                         onClick={() => {
                           soundEngine.unlock();
                           soundEngine.setUserMuted(false);
-                          switch (e.key) {
-                            case 'hit':
-                              soundEngine.playEnemyHit(false);
-                              break;
-                            case 'hit_heavy':
-                              soundEngine.playEnemyHit(true);
-                              break;
-                            case 'shield_break':
-                              soundEngine.playShieldBreak();
-                              break;
-                            case 'heavy_slam':
-                              soundEngine.playHeavySlam();
-                              break;
-                            case 'attack_sword':
-                              soundEngine.playSword(false);
-                              break;
-                            case 'attack_arrow':
-                              soundEngine.playArrow();
-                              break;
-                            case 'attack_arcane':
-                              soundEngine.playArcane();
-                              break;
-                            case 'attack_bombard':
-                              soundEngine.playBombardFire();
-                              break;
-                            case 'deploy_spell':
-                              soundEngine.playCardDeploy('crownward', 'spell');
-                              break;
-                            case 'frost':
-                              soundEngine.playFrost();
-                              break;
-                            case 'fireball':
-                              soundEngine.playFireball();
-                              break;
-                            case 'heal':
-                              soundEngine.playHeal();
-                              break;
-                            case 'crit':
-                              soundEngine.playCrit();
-                              break;
-                            case 'death_enemy':
-                              soundEngine.playEnemyDeath(false);
-                              break;
-                            case 'death_boss':
-                              soundEngine.playEnemyDeath(true);
-                              break;
-                            case 'deploy_crownward':
-                              soundEngine.playCardDeploy('crownward', 'unit');
-                              break;
-                            case 'deploy_orcs':
-                              soundEngine.playCardDeploy('orcs', 'unit');
-                              break;
-                            case 'deploy_sylvan':
-                              soundEngine.playCardDeploy('sylvan', 'unit');
-                              break;
-                            case 'deploy_solar':
-                              soundEngine.playCardDeploy('solar', 'unit');
-                              break;
-                            case 'deploy_pyre':
-                              soundEngine.playCardDeploy('pyre', 'unit');
-                              break;
-                            case 'deploy_building':
-                              soundEngine.playCardDeploy('crownward', 'building');
-                              break;
-                            case 'cache_mana':
-                              soundEngine.playCacheBreak('mana');
-                              break;
-                            case 'cache_crate':
-                              soundEngine.playCacheBreak('crate');
-                              break;
-                            case 'cache_drum':
-                              soundEngine.playCacheBreak('drum');
-                              break;
-                          }
+                          soundEngine.previewSfxSample(e.key as SfxSampleKey);
                         }}
                       >
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>🔊 {e.label}</span>

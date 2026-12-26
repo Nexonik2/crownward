@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { soundEngine } from '../game/audio';
 import {
   CARD_DEFS,
   CASTLE_BUILDINGS,
@@ -604,7 +605,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               </div>
               <button
                 className="btn btn-icon btn-close"
-                onClick={() => onSelectBuilding(null)}
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  onSelectBuilding(null);
+                }}
                 aria-label="Close building details"
               >
                 ✕
@@ -817,6 +821,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           <button
             className="btn"
             onClick={() => {
+              soundEngine.playUiTap('modal_open');
               onDismissLockedFaction?.();
               setModal('cards');
             }}
@@ -826,6 +831,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           <button
             className="btn"
             onClick={() => {
+              soundEngine.playUiTap('modal_open');
               onDismissLockedFaction?.();
               setModal('armory');
             }}
@@ -835,6 +841,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           <button
             className="btn btn-primary"
             onClick={() => {
+              soundEngine.playUiTap('modal_open');
               onDismissLockedFaction?.();
               setSelectedWorldId(null);
               setModal('expeditions');
@@ -847,13 +854,22 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
 
       {/* Royal Armory Modal */}
       {modal === 'armory' && (
-        <div className="modal-backdrop" onClick={() => setModal('none')}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            soundEngine.playUiTap('modal_close');
+            setModal('none');
+          }}
+        >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2 className="title-serif">Royal Armory & Blessings</h2>
               <button
                 className="btn btn-icon btn-close"
-                onClick={() => setModal('none')}
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  setModal('none');
+                }}
                 aria-label="Close Royal Armory"
               >
                 ✕
@@ -1260,7 +1276,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           !save.unlockedFactions.includes(deckFilterTab);
 
         return (
-          <div className="modal-backdrop" onClick={closeCardsModal}>
+          <div
+            className="modal-backdrop"
+            onClick={() => {
+              soundEngine.playUiTap('modal_close');
+              closeCardsModal();
+            }}
+          >
             <div
               className="modal-card deckbuilder-modal"
               style={{ maxWidth: 920 }}
@@ -1286,7 +1308,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                 <button
                   type="button"
                   className="btn btn-icon btn-close"
-                  onClick={closeCardsModal}
+                  onClick={() => {
+                    soundEngine.playUiTap('modal_close');
+                    closeCardsModal();
+                  }}
                   aria-label="Close Cards and Deckbuilder"
                 >
                   ✕
@@ -1494,7 +1519,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       role="tab"
                       aria-selected={active}
                       className={`btn faction-tab ${active ? 'btn-primary' : ''} ${fLocked ? 'soon' : ''}`}
-                      onClick={() => setDeckFilterTab(tab.id)}
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setDeckFilterTab(tab.id);
+                      }}
                     >
                       {fIcon && <GameIcon id={fIcon} size={14} />}
                       <span>{tab.label}</span>
@@ -1512,7 +1540,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       key={opt.id}
                       type="button"
                       className={`role-chip ${roleFilter === opt.id ? 'active' : ''}`}
-                      onClick={() => setRoleFilter(opt.id)}
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setRoleFilter(opt.id);
+                      }}
                     >
                       {opt.label}
                     </button>
@@ -1524,14 +1555,20 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     <button
                       type="button"
                       className={`seg-btn ${viewMode === 'simple' ? 'active' : ''}`}
-                      onClick={() => setViewMode('simple')}
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setViewMode('simple');
+                      }}
                     >
                       Simple
                     </button>
                     <button
                       type="button"
                       className={`seg-btn ${viewMode === 'stats' ? 'active' : ''}`}
-                      onClick={() => setViewMode('stats')}
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setViewMode('stats');
+                      }}
                     >
                       Stats
                     </button>
@@ -1541,7 +1578,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     type="button"
                     className={`btn deck-compare-toggle ${compareMode ? 'btn-primary' : ''}`}
                     aria-pressed={compareMode}
-                    onClick={() => setCompareMode((prev) => !prev)}
+                    onClick={() => {
+                      soundEngine.playUiTap('tab');
+                      setCompareMode((prev) => !prev);
+                    }}
                   >
                     Compare{compareIds.length > 0 ? ` (${compareIds.length}/2)` : ''}
                   </button>
@@ -2460,7 +2500,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         };
 
         return (
-          <div className="modal-backdrop" onClick={closeWorlds}>
+          <div
+            className="modal-backdrop"
+            onClick={() => {
+              soundEngine.playUiTap('modal_close');
+              closeWorlds();
+            }}
+          >
             <div
               className={`modal-card ${selectedExp ? 'world-wave-modal' : ''}`}
               style={
@@ -2483,7 +2529,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     <button
                       type="button"
                       className="btn btn-icon btn-info-icon"
-                      onClick={() => setShowWaveStarsInfo(true)}
+                      onClick={() => {
+                        soundEngine.playUiTap('modal_open');
+                        setShowWaveStarsInfo(true);
+                      }}
                       aria-label="Star milestone details"
                       title="Star milestones"
                     >
@@ -2497,7 +2546,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                 )}
                 <button
                   className="btn btn-icon btn-close"
-                  onClick={closeWorlds}
+                  onClick={() => {
+                    soundEngine.playUiTap('modal_close');
+                    closeWorlds();
+                  }}
                   aria-label="Close Worlds"
                 >
                   ✕
@@ -2531,7 +2583,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             '--world-border': theme.border,
                           } as React.CSSProperties
                         }
-                        onClick={() => setSelectedWorldId(expId)}
+                        onClick={() => {
+                          soundEngine.playUiTap('tab');
+                          setSelectedWorldId(expId);
+                        }}
                       >
                         <div className="world-ladder-overlay">
                           <div className="world-ladder-main">
@@ -2641,6 +2696,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         type="button"
                         className="btn btn-worlds-back"
                         onClick={() => {
+                          soundEngine.playUiTap('tab');
                           setShowWaveStarsInfo(false);
                           setSelectedWorldId(null);
                         }}

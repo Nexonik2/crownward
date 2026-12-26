@@ -6,10 +6,23 @@ export type ResolvedMusicMode = 'castle' | FactionId;
 export type SfxSampleKey =
   | 'hit'
   | 'hit_heavy'
+  | 'hit_slash'
+  | 'hit_pierce'
+  | 'hit_blunt'
+  | 'hit_fire'
+  | 'hit_arcane'
+  | 'hit_armor'
+  | 'hit_stone'
+  | 'hit_wood'
   | 'shield_break'
   | 'heavy_slam'
   | 'attack_sword'
+  | 'attack_heavy_slash'
+  | 'attack_spear'
+  | 'attack_blunt'
   | 'attack_arrow'
+  | 'attack_crossbow'
+  | 'attack_fire'
   | 'attack_arcane'
   | 'attack_bombard'
   | 'deploy_spell'
@@ -25,9 +38,77 @@ export type SfxSampleKey =
   | 'deploy_solar'
   | 'deploy_pyre'
   | 'deploy_building'
+  | 'summon_armor'
+  | 'summon_cloth'
   | 'cache_mana'
   | 'cache_crate'
-  | 'cache_drum';
+  | 'cache_drum'
+  | 'ui_click'
+  | 'ui_deny'
+  | 'jingle_boon'
+  | 'jingle_upgrade'
+  | 'coin_plunder';
+
+export type SummonArchetype =
+  | 'tank'
+  | 'swarm'
+  | 'ranged'
+  | 'cavalry'
+  | 'siege'
+  | 'arcane'
+  | 'healer';
+
+export type AttackSoundType =
+  | 'sword'
+  | 'heavy_slash'
+  | 'spear'
+  | 'blunt'
+  | 'heavy_slam'
+  | 'bow'
+  | 'crossbow'
+  | 'javelin'
+  | 'fire'
+  | 'arcane'
+  | 'heal_orb'
+  | 'boulder';
+
+export type DamageSoundType =
+  | 'slash'
+  | 'pierce'
+  | 'blunt'
+  | 'fire'
+  | 'frost'
+  | 'arcane'
+  | 'explosive';
+
+export type TargetMaterial =
+  | 'flesh'
+  | 'armor'
+  | 'stone'
+  | 'wood'
+  | 'shield'
+  | 'immune';
+
+export type BoonRaritySfx = 'common' | 'rare' | 'heroic';
+
+export type UiTapKind =
+  | 'click'
+  | 'tab'
+  | 'modal_open'
+  | 'modal_close'
+  | 'deck_add'
+  | 'deck_remove';
+
+export type ArmoryEquipKind = 'weapon' | 'blessing' | 'commander' | 'monarch';
+
+type SfxPriority = 'combat' | 'ui' | 'jingle';
+
+interface SamplePlayOpts {
+  rate?: number;
+  jitterPct?: number;
+  priority?: SfxPriority;
+  delayMs?: number;
+}
 
 export interface AudioDebugEntry {
   key: string;
@@ -69,10 +150,23 @@ export const BUNDLED_MUSIC_FILES: Partial<Record<ResolvedMusicMode, string>> = {
 export const BUNDLED_SFX_FILES: Partial<Record<SfxSampleKey, string>> = {
   hit: './audio/sfx_hit.wav',
   hit_heavy: './audio/sfx_hit_heavy.wav',
+  hit_slash: './audio/sfx_hit_slash.wav',
+  hit_pierce: './audio/sfx_hit_pierce.wav',
+  hit_blunt: './audio/sfx_hit_blunt.wav',
+  hit_fire: './audio/sfx_hit_fire.wav',
+  hit_arcane: './audio/sfx_hit_arcane.wav',
+  hit_armor: './audio/sfx_hit_armor.wav',
+  hit_stone: './audio/sfx_hit_stone.wav',
+  hit_wood: './audio/sfx_hit_wood.wav',
   shield_break: './audio/sfx_shield_break.wav',
   heavy_slam: './audio/sfx_heavy_slam.wav',
   attack_sword: './audio/sfx_attack_sword.wav',
+  attack_heavy_slash: './audio/sfx_attack_heavy_slash.wav',
+  attack_spear: './audio/sfx_attack_spear.wav',
+  attack_blunt: './audio/sfx_attack_blunt.wav',
   attack_arrow: './audio/sfx_attack_arrow.wav',
+  attack_crossbow: './audio/sfx_attack_crossbow.wav',
+  attack_fire: './audio/sfx_attack_fire.wav',
   attack_arcane: './audio/sfx_attack_arcane.wav',
   attack_bombard: './audio/sfx_attack_bombard.wav',
   deploy_spell: './audio/sfx_deploy_spell.wav',
@@ -88,18 +182,38 @@ export const BUNDLED_SFX_FILES: Partial<Record<SfxSampleKey, string>> = {
   deploy_solar: './audio/sfx_deploy_solar.wav',
   deploy_pyre: './audio/sfx_deploy_pyre.wav',
   deploy_building: './audio/sfx_deploy_building.wav',
+  summon_armor: './audio/sfx_summon_armor.wav',
+  summon_cloth: './audio/sfx_summon_cloth.wav',
   cache_mana: './audio/sfx_cache_mana.wav',
   cache_crate: './audio/sfx_cache_crate.wav',
   cache_drum: './audio/sfx_cache_drum.wav',
+  ui_click: './audio/sfx_ui_click.wav',
+  ui_deny: './audio/sfx_ui_deny.wav',
+  jingle_boon: './audio/sfx_jingle_boon.wav',
+  jingle_upgrade: './audio/sfx_jingle_upgrade.wav',
+  coin_plunder: './audio/sfx_coin_plunder.wav',
 };
 
 const SFX_CATALOG: ReadonlyArray<readonly [SfxSampleKey, string]> = [
   ['hit', 'Combat: Light Hit Impact'],
   ['hit_heavy', 'Combat: Heavy Hit Impact'],
+  ['hit_slash', 'Impact: Blade Slash'],
+  ['hit_pierce', 'Impact: Arrow / Spear Pierce'],
+  ['hit_blunt', 'Impact: Blunt / Crush'],
+  ['hit_fire', 'Impact: Fire / Ignite'],
+  ['hit_arcane', 'Impact: Arcane / Frost'],
+  ['hit_armor', 'Impact: Heavy Armor / Block Clang'],
+  ['hit_stone', 'Impact: Masonry (Keep / Gate / Tower)'],
+  ['hit_wood', 'Impact: Timber (Cache / Building)'],
   ['shield_break', 'Combat: Royal Shield Break'],
   ['heavy_slam', 'Combat: Heavy Slam / Bombard Impact'],
   ['attack_sword', 'Attack: Sword Slash'],
+  ['attack_heavy_slash', 'Attack: Heavy Cleave'],
+  ['attack_spear', 'Attack: Spear / Jab'],
+  ['attack_blunt', 'Attack: Blunt Swing'],
   ['attack_arrow', 'Attack: Bow & Arrow'],
+  ['attack_crossbow', 'Attack: Crossbow / Ballista Snap'],
+  ['attack_fire', 'Attack: Fire Cast'],
   ['attack_arcane', 'Attack: Arcane Cast'],
   ['attack_bombard', 'Attack: Bombard Fire'],
   ['deploy_spell', 'Spell: Cast / Deploy Whoosh'],
@@ -115,9 +229,16 @@ const SFX_CATALOG: ReadonlyArray<readonly [SfxSampleKey, string]> = [
   ['deploy_solar', 'Deploy: Spartans (Bronze Clang)'],
   ['deploy_pyre', 'Deploy: Wizards (Ember Spark)'],
   ['deploy_building', 'Deploy: Building Thud'],
+  ['summon_armor', 'Summon Layer: Chainmail / Tank'],
+  ['summon_cloth', 'Summon / Card: Cloth Whoosh'],
   ['cache_mana', 'Cache: Mana Crystal'],
   ['cache_crate', 'Cache: Supply Crate'],
   ['cache_drum', 'Cache: War Drum'],
+  ['ui_click', 'UI: Tactile Button Tap'],
+  ['ui_deny', 'UI: Deny / Invalid Action'],
+  ['jingle_boon', 'Jingle: Boon / Card Upgrade'],
+  ['jingle_upgrade', 'Jingle: Building / Unlock Fanfare'],
+  ['coin_plunder', 'Loot: Siege Plunder Coin'],
 ];
 
 /**
@@ -152,7 +273,10 @@ class SoundEngine {
   private activeMusicGain: GainNode | null = null;
   private activeMusicKey: ResolvedMusicMode | null = null;
 
-  // Rate-limiting timestamps (ms) so dense waves stay crisp without clipping
+  // Rate-limiting timestamps (ms) & voice cap so dense 2x waves stay crisp without clipping
+  private static readonly MAX_COMBAT_VOICES = 10;
+  private activeCombatVoices = 0;
+  private familyTimestamps = new Map<string, number>();
   private lastArrowAt = 0;
   private lastHitAt = 0;
   private lastSwordAt = 0;
@@ -164,6 +288,31 @@ class SoundEngine {
   private lastSlamAt = 0;
   private coinCombo = 0;
   private sfxPreloaded = false;
+
+  private nowMs(): number {
+    return typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+
+  private allowFamily(key: string, minGapMs: number): boolean {
+    const now = this.nowMs();
+    const last = this.familyTimestamps.get(key) ?? -Infinity;
+    if (now - last < minGapMs) return false;
+    this.familyTimestamps.set(key, now);
+    return true;
+  }
+
+  private schedule(delayMs: number, fn: () => void): void {
+    if (typeof window === 'undefined' || !this.canPlay) return;
+    if (delayMs <= 0) {
+      fn();
+      return;
+    }
+    if (typeof window.setTimeout === 'function') {
+      window.setTimeout(() => {
+        if (this.canPlay) fn();
+      }, delayMs);
+    }
+  }
 
   private get canPlay(): boolean {
     return this.ytEnabled && !this.userMuted && !this.paused;
@@ -536,28 +685,75 @@ class SoundEngine {
     }
   }
 
-  private playSampleOrFallback(key: SfxSampleKey, volume: number, fallback: () => void, jitterPct = 0.09): void {
+  private playSampleOrFallback(
+    key: SfxSampleKey,
+    volume: number,
+    fallback: () => void,
+    optsOrJitter: number | SamplePlayOpts = 0.09
+  ): void {
     if (!this.canPlay) return;
+    const opts: SamplePlayOpts =
+      typeof optsOrJitter === 'number' ? { jitterPct: optsOrJitter } : optsOrJitter;
+    const priority: SfxPriority = opts.priority ?? 'combat';
+    const baseRate = opts.rate ?? 1;
+    const jitterPct = opts.jitterPct ?? 0.09;
+    const delayMs = opts.delayMs ?? 0;
+
+    if (priority === 'combat' && this.activeCombatVoices >= SoundEngine.MAX_COMBAT_VOICES) {
+      return;
+    }
+
     const cached = this.sfxBuffers.get(key);
     if (cached && cached !== 'missing') {
       const ctx = this.ensureContext();
       if (!ctx || !this.sfxBus || ctx.state !== 'running') return;
       const src = ctx.createBufferSource();
       src.buffer = cached;
-      src.playbackRate.value = 1 + (Math.random() * 2 - 1) * jitterPct;
+      src.playbackRate.value = Math.max(0.25, baseRate * (1 + (Math.random() * 2 - 1) * jitterPct));
       const gain = ctx.createGain();
       gain.gain.value = volume;
       src.connect(gain);
       gain.connect(this.sfxBus);
-      src.start();
+
+      let released = false;
+      const isCombat = priority === 'combat';
+      if (isCombat) this.activeCombatVoices++;
+      src.onended = () => {
+        if (isCombat && !released) {
+          released = true;
+          this.activeCombatVoices = Math.max(0, this.activeCombatVoices - 1);
+        }
+        try {
+          src.disconnect();
+          gain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+
+      const startAt = ctx.currentTime + Math.max(0, delayMs) / 1000;
+      src.start(startAt);
       return;
     }
 
-    fallback();
+    if (delayMs > 0) {
+      this.schedule(delayMs, fallback);
+    } else {
+      fallback();
+    }
 
     if (cached === undefined) {
       void this.loadSfxSample(key);
     }
+  }
+
+  public previewSfxSample(key: SfxSampleKey, volume = 0.78): void {
+    this.playSampleOrFallback(
+      key,
+      volume,
+      () => this.busTone(this.sfxBus, 520, 'triangle', 0.08, 0.14, 0.002, 720),
+      { jitterPct: 0.02, priority: 'ui' }
+    );
   }
 
   private busTone(
@@ -666,15 +862,675 @@ class SoundEngine {
     return this.probePromise;
   }
 
-  // --- UI & Building SFX ---
+  // --- UI, Hand & Card Interaction SFX ---
+
+  public playUiTap(kind: UiTapKind = 'click'): void {
+    if (!this.allowFamily('ui_tap', 35)) return;
+    const rateMap: Record<UiTapKind, number> = {
+      click: 1.0,
+      tab: 1.12,
+      modal_open: 1.06,
+      modal_close: 0.88,
+      deck_add: 1.18,
+      deck_remove: 0.9,
+    };
+    const volMap: Record<UiTapKind, number> = {
+      click: 0.44,
+      tab: 0.38,
+      modal_open: 0.48,
+      modal_close: 0.4,
+      deck_add: 0.5,
+      deck_remove: 0.42,
+    };
+    this.playSampleOrFallback(
+      'ui_click',
+      volMap[kind],
+      () =>
+        this.busTone(
+          this.sfxBus,
+          560 * rateMap[kind],
+          'triangle',
+          0.055,
+          0.14,
+          0.002,
+          740 * rateMap[kind]
+        ),
+      { rate: rateMap[kind], jitterPct: 0.03, priority: 'ui' }
+    );
+  }
 
   public playClick(): void {
-    this.busTone(this.sfxBus, 560, 'triangle', 0.055, 0.14, 0.002, 740);
+    this.playUiTap('click');
+  }
+
+  public playCardPickup(): void {
+    if (!this.allowFamily('card_pickup', 55)) return;
+    this.playSampleOrFallback(
+      'summon_cloth',
+      0.36,
+      () => this.busTone(this.sfxBus, 420, 'triangle', 0.06, 0.1, 0.002, 620),
+      { rate: 1.16, jitterPct: 0.05, priority: 'ui' }
+    );
+  }
+
+  public playCardCancel(): void {
+    if (!this.allowFamily('card_cancel', 55)) return;
+    this.playSampleOrFallback(
+      'summon_cloth',
+      0.26,
+      () => this.busTone(this.sfxBus, 380, 'triangle', 0.06, 0.08, 0.002, 260),
+      { rate: 0.84, jitterPct: 0.04, priority: 'ui' }
+    );
+  }
+
+  public playDeny(): void {
+    if (!this.allowFamily('ui_deny', 140)) return;
+    this.playSampleOrFallback(
+      'ui_deny',
+      0.45,
+      () => {
+        this.busTone(this.sfxBus, 210, 'sawtooth', 0.08, 0.13, 0.002, 165);
+        this.schedule(70, () => this.busTone(this.sfxBus, 175, 'sawtooth', 0.11, 0.12, 0.002, 130));
+      },
+      { rate: 1.0, jitterPct: 0.03, priority: 'ui' }
+    );
+  }
+
+  public playManaFull(): void {
+    if (!this.allowFamily('mana_full', 4000)) return;
+    this.busTone(this.sfxBus, 880, 'sine', 0.18, 0.11, 0.005);
+    this.schedule(45, () => this.busTone(this.sfxBus, 1318.51, 'sine', 0.22, 0.1, 0.006));
   }
 
   public playBuild(): void {
     this.busTone(this.sfxBus, 240, 'triangle', 0.09, 0.22, 0.003, 350);
-    setTimeout(() => this.busTone(this.sfxBus, 440, 'triangle', 0.12, 0.2, 0.003, 560), 55);
+    this.schedule(55, () => this.busTone(this.sfxBus, 440, 'triangle', 0.12, 0.2, 0.003, 560));
+  }
+
+  // --- Progression, Boon & Armory Jingles ---
+
+  public playBoonDraftOpen(isMiniboss = false, isBoss = false): void {
+    if (!this.allowFamily('boon_open', 250)) return;
+    if (isMiniboss || isBoss) {
+      this.busTone(this.sfxBus, 110, 'sine', 0.22, 0.22, 0.004, 52);
+    }
+    const notes = isBoss
+      ? [392.0, 493.88, 587.33, 783.99]
+      : isMiniboss
+      ? [392.0, 493.88, 587.33, 659.25]
+      : [440.0, 554.37, 659.25];
+    notes.forEach((n, idx) => {
+      this.schedule(idx * 55, () => {
+        this.busTone(this.sfxBus, n, 'triangle', 0.22, 0.12, 0.008);
+      });
+    });
+  }
+
+  public playBoonPick(
+    rarity: BoonRaritySfx,
+    opts?: { unlockedAmbush?: boolean; isOverflowGrant?: boolean }
+  ): void {
+    if (opts?.unlockedAmbush) {
+      this.playSampleOrFallback(
+        'jingle_upgrade',
+        0.78,
+        () => {},
+        { rate: 1.06, jitterPct: 0.01, priority: 'jingle' }
+      );
+      [523.25, 659.25, 783.99, 1046.5].forEach((n, idx) => {
+        this.schedule(idx * 60, () => {
+          this.busTone(this.sfxBus, n, 'triangle', 0.34, 0.17, 0.006);
+          if (idx === 3) this.busTone(this.sfxBus, n * 1.5, 'sine', 0.38, 0.12, 0.008);
+        });
+      });
+      return;
+    }
+
+    if (opts?.isOverflowGrant) {
+      this.playSampleOrFallback(
+        'coin_plunder',
+        0.66,
+        () => this.playCoinCollect(),
+        { rate: 1.04, jitterPct: 0.02, priority: 'jingle' }
+      );
+      this.schedule(70, () => this.busTone(this.sfxBus, 659.25, 'triangle', 0.18, 0.14, 0.005));
+      this.schedule(135, () => this.busTone(this.sfxBus, 880.0, 'sine', 0.24, 0.14, 0.005));
+      return;
+    }
+
+    if (rarity === 'heroic') {
+      this.playSampleOrFallback(
+        'jingle_upgrade',
+        0.72,
+        () => {},
+        { rate: 1.02, jitterPct: 0.01, priority: 'jingle' }
+      );
+      [523.25, 659.25, 783.99, 1046.5].forEach((n, idx) => {
+        this.schedule(idx * 55, () => this.busTone(this.sfxBus, n, 'triangle', 0.28, 0.15, 0.006));
+      });
+      return;
+    }
+
+    if (rarity === 'rare') {
+      this.playSampleOrFallback(
+        'jingle_boon',
+        0.66,
+        () => {},
+        { rate: 1.08, jitterPct: 0.015, priority: 'jingle' }
+      );
+      [523.25, 659.25, 783.99].forEach((n, idx) => {
+        this.schedule(idx * 55, () => this.busTone(this.sfxBus, n, 'triangle', 0.24, 0.13, 0.006));
+      });
+      return;
+    }
+
+    this.playSampleOrFallback(
+      'jingle_boon',
+      0.56,
+      () => {},
+      { rate: 0.98, jitterPct: 0.015, priority: 'jingle' }
+    );
+    this.schedule(0, () => this.busTone(this.sfxBus, 523.25, 'triangle', 0.18, 0.11, 0.005));
+    this.schedule(65, () => this.busTone(this.sfxBus, 783.99, 'sine', 0.22, 0.11, 0.005));
+  }
+
+  public playBuildingUpgrade(newLevel: number, maxLevel = 5): void {
+    this.playSampleOrFallback(
+      'hit_stone',
+      0.5,
+      () => this.playNoiseBurst(this.sfxBus, 0.1, 0.16, 480, 'lowpass'),
+      { rate: 0.92, jitterPct: 0.02, priority: 'jingle' }
+    );
+    const triad = [392.0, 493.88, 587.33];
+    triad.forEach((n, idx) => {
+      this.schedule(80 + idx * 60, () => {
+        this.busTone(this.sfxBus, n, 'triangle', 0.24, 0.16, 0.006);
+      });
+    });
+    if (newLevel >= maxLevel) {
+      this.playSampleOrFallback(
+        'jingle_upgrade',
+        0.74,
+        () => {},
+        { rate: 1.04, jitterPct: 0.01, priority: 'jingle', delayMs: 110 }
+      );
+      this.schedule(260, () => this.busTone(this.sfxBus, 783.99, 'sine', 0.36, 0.15, 0.008));
+    }
+  }
+
+  public playCardUnlock(): void {
+    this.playSampleOrFallback(
+      'jingle_upgrade',
+      0.74,
+      () => this.playBuild(),
+      { rate: 1.05, jitterPct: 0.015, priority: 'jingle' }
+    );
+    [523.25, 659.25, 783.99].forEach((n, idx) => {
+      this.schedule(idx * 55, () => this.busTone(this.sfxBus, n, 'sine', 0.22, 0.12, 0.005));
+    });
+  }
+
+  public playCardUpgrade(newLevel: number): void {
+    this.playSampleOrFallback(
+      'hit_armor',
+      0.42,
+      () => this.busTone(this.sfxBus, 680, 'triangle', 0.07, 0.14, 0.002, 540),
+      { rate: 1.15, jitterPct: 0.02, priority: 'jingle' }
+    );
+    this.playSampleOrFallback(
+      'jingle_boon',
+      0.62,
+      () => this.playBuild(),
+      { rate: newLevel >= 5 ? 1.16 : 1.04, jitterPct: 0.015, priority: 'jingle', delayMs: 45 }
+    );
+    if (newLevel === 3 || newLevel === 5) {
+      this.schedule(95, () => this.busTone(this.sfxBus, 1046.5, 'sine', 0.24, 0.13, 0.005));
+      this.schedule(160, () => this.busTone(this.sfxBus, 1318.51, 'sine', 0.3, 0.12, 0.006));
+    }
+  }
+
+  public playArmoryEquip(kind: ArmoryEquipKind, faction: FactionId = 'crownward'): void {
+    if (kind === 'weapon') {
+      this.playSampleOrFallback(
+        'deploy_crownward',
+        0.52,
+        () => this.busTone(this.sfxBus, 587.33, 'triangle', 0.12, 0.14, 0.003, 880),
+        { rate: 1.02, jitterPct: 0.02, priority: 'ui' }
+      );
+      this.playSampleOrFallback(
+        'hit_armor',
+        0.36,
+        () => {},
+        { rate: 1.12, jitterPct: 0.03, priority: 'ui', delayMs: 35 }
+      );
+      return;
+    }
+    if (kind === 'blessing') {
+      this.playSampleOrFallback(
+        'jingle_boon',
+        0.5,
+        () => this.busTone(this.sfxBus, 880, 'sine', 0.16, 0.13, 0.004, 1174.66),
+        { rate: 1.18, jitterPct: 0.02, priority: 'ui' }
+      );
+      return;
+    }
+    if (kind === 'commander') {
+      const key = `deploy_${faction}` as SfxSampleKey;
+      this.playSampleOrFallback(
+        key,
+        0.6,
+        () => this.playCardDeploy(faction, 'unit'),
+        { rate: 1.0, jitterPct: 0.02, priority: 'ui' }
+      );
+      return;
+    }
+    // monarch swap
+    this.busTone(this.sfxBus, 587.33, 'triangle', 0.12, 0.14, 0.004);
+    this.schedule(55, () => this.busTone(this.sfxBus, 880.0, 'sine', 0.18, 0.13, 0.005));
+  }
+
+  public playPlunderDrop(hasGem = false): void {
+    const now = this.nowMs();
+    if (now - this.lastCoinAt < 650) {
+      this.coinCombo = Math.min(6, this.coinCombo + 1);
+    } else {
+      this.coinCombo = 0;
+    }
+    this.lastCoinAt = now;
+    const rate = Math.pow(1.045, this.coinCombo);
+    this.playSampleOrFallback(
+      'coin_plunder',
+      0.62,
+      () => this.playCoinCollect(),
+      { rate, jitterPct: 0.02, priority: 'jingle' }
+    );
+    if (hasGem) {
+      this.schedule(75, () => this.busTone(this.sfxBus, 1567.98, 'sine', 0.16, 0.14, 0.003));
+      this.schedule(135, () => this.busTone(this.sfxBus, 2093.0, 'sine', 0.24, 0.13, 0.004));
+    }
+  }
+
+  // --- Archetype-Layered Summons & Spells ---
+
+  public playUnitSummon(faction: FactionId, archetype: SummonArchetype): void {
+    const factionKey = `deploy_${faction}` as SfxSampleKey;
+    this.playSampleOrFallback(
+      factionKey,
+      0.66,
+      () => this.playCardDeploy(faction, 'unit'),
+      { jitterPct: 0.06, priority: 'ui' }
+    );
+
+    switch (archetype) {
+      case 'tank':
+        this.playSampleOrFallback(
+          'summon_armor',
+          0.48,
+          () => this.playNoiseBurst(this.sfxBus, 0.08, 0.12, 2200, 'highpass'),
+          { rate: 0.96, jitterPct: 0.05, priority: 'ui', delayMs: 28 }
+        );
+        break;
+      case 'swarm':
+        this.playSampleOrFallback(
+          'summon_cloth',
+          0.4,
+          () => this.playNoiseBurst(this.sfxBus, 0.05, 0.09, 1800, 'bandpass'),
+          { rate: 1.24, jitterPct: 0.06, priority: 'ui', delayMs: 24 }
+        );
+        this.playSampleOrFallback(
+          'summon_cloth',
+          0.28,
+          () => {},
+          { rate: 1.34, jitterPct: 0.07, priority: 'ui', delayMs: 65 }
+        );
+        break;
+      case 'ranged':
+        this.playSampleOrFallback(
+          'attack_crossbow',
+          0.34,
+          () => this.busTone(this.sfxBus, 640, 'triangle', 0.06, 0.1, 0.002, 420),
+          { rate: 1.14, jitterPct: 0.05, priority: 'ui', delayMs: 28 }
+        );
+        break;
+      case 'cavalry':
+        this.schedule(24, () => this.busTone(this.sfxBus, 120, 'sine', 0.09, 0.24, 0.002, 52));
+        this.schedule(86, () => {
+          this.busTone(this.sfxBus, 126, 'sine', 0.09, 0.22, 0.002, 50);
+          this.busTone(this.sfxBus, 392, 'triangle', 0.14, 0.1, 0.005);
+        });
+        break;
+      case 'siege':
+        this.playSampleOrFallback(
+          'deploy_building',
+          0.36,
+          () => this.busTone(this.sfxBus, 145, 'triangle', 0.12, 0.18, 0.002, 62),
+          { rate: 0.82, jitterPct: 0.04, priority: 'ui', delayMs: 28 }
+        );
+        this.schedule(35, () => this.playNoiseBurst(this.sfxBus, 0.07, 0.1, 3200, 'bandpass'));
+        break;
+      case 'arcane':
+        this.playSampleOrFallback(
+          'attack_fire',
+          0.34,
+          () => this.busTone(this.sfxBus, 540, 'sine', 0.12, 0.1, 0.004, 880),
+          { rate: 1.12, jitterPct: 0.05, priority: 'ui', delayMs: 28 }
+        );
+        this.schedule(45, () => this.busTone(this.sfxBus, 987.77, 'sine', 0.14, 0.08, 0.004));
+        break;
+      case 'healer':
+        this.playSampleOrFallback(
+          'heal',
+          0.36,
+          () => this.busTone(this.sfxBus, 659.25, 'sine', 0.16, 0.1, 0.006),
+          { rate: 1.08, jitterPct: 0.03, priority: 'ui', delayMs: 28 }
+        );
+        break;
+    }
+  }
+
+  public playBuildingSummon(faction: FactionId): void {
+    this.playSampleOrFallback(
+      'deploy_building',
+      0.72,
+      () => {
+        this.busTone(this.sfxBus, 145, 'triangle', 0.16, 0.28, 0.003, 58);
+        this.playNoiseBurst(this.sfxBus, 0.12, 0.18, 520, 'lowpass');
+      },
+      { jitterPct: 0.05, priority: 'ui' }
+    );
+    switch (faction) {
+      case 'crownward':
+        this.playSampleOrFallback('heal', 0.3, () => {}, { rate: 1.1, priority: 'ui', delayMs: 35 });
+        break;
+      case 'orcs':
+        this.playSampleOrFallback('deploy_orcs', 0.36, () => {}, { rate: 0.92, priority: 'ui', delayMs: 35 });
+        break;
+      case 'sylvan':
+        this.playSampleOrFallback('deploy_sylvan', 0.38, () => {}, { rate: 1.04, priority: 'ui', delayMs: 35 });
+        break;
+      case 'solar':
+        this.playSampleOrFallback('deploy_solar', 0.38, () => {}, { rate: 1.0, priority: 'ui', delayMs: 35 });
+        break;
+      case 'pyre':
+        this.playSampleOrFallback('attack_arcane', 0.34, () => {}, { rate: 1.08, priority: 'ui', delayMs: 35 });
+        break;
+    }
+  }
+
+  public playSpawnerTick(faction: FactionId): void {
+    if (!this.allowFamily(`spawner_${faction}`, 220)) return;
+    const key = `deploy_${faction}` as SfxSampleKey;
+    this.playSampleOrFallback(
+      key,
+      0.32,
+      () => this.busTone(this.sfxBus, 240, 'triangle', 0.07, 0.08, 0.002, 160),
+      { rate: 1.14, jitterPct: 0.07, priority: 'combat' }
+    );
+  }
+
+  public playSpellCast(cardId: string): void {
+    switch (cardId) {
+      case 'frost_nova':
+        this.playSampleOrFallback('frost', 0.74, () => this.playFrost(), { priority: 'ui' });
+        this.playSampleOrFallback('hit_arcane', 0.34, () => {}, {
+          rate: 1.25,
+          jitterPct: 0.04,
+          priority: 'ui',
+          delayMs: 45,
+        });
+        break;
+      case 'wiz_fireball':
+        this.busTone(this.sfxBus, 520, 'sine', 0.14, 0.1, 0.003, 180);
+        this.playSampleOrFallback('fireball', 0.8, () => this.playFireball(), {
+          priority: 'ui',
+          delayMs: 30,
+        });
+        break;
+      case 'spartan_flare':
+        this.busTone(this.sfxBus, 880, 'triangle', 0.18, 0.14, 0.004);
+        this.busTone(this.sfxBus, 1318.51, 'sine', 0.2, 0.11, 0.004);
+        this.playSampleOrFallback('heavy_slam', 0.68, () => this.playHeavySlam(), {
+          rate: 1.1,
+          priority: 'ui',
+          delayMs: 25,
+        });
+        break;
+      case 'barrel_roll':
+        this.busTone(this.sfxBus, 150, 'triangle', 0.1, 0.18, 0.002, 72);
+        this.playSampleOrFallback('hit_wood', 0.55, () => {}, {
+          priority: 'ui',
+          delayMs: 20,
+        });
+        this.playSampleOrFallback('heavy_slam', 0.7, () => this.playHeavySlam(), {
+          priority: 'ui',
+          delayMs: 60,
+        });
+        break;
+      case 'arrow_rain':
+      case 'elf_volley':
+        [0, 55, 110].forEach((delayMs, i) => {
+          const rates = [0.94, 1.06, 1.16];
+          this.playSampleOrFallback(
+            'attack_arrow',
+            0.54,
+            () => {
+              if (i === 0) this.playArrow();
+            },
+            { rate: rates[i], jitterPct: 0.04, priority: 'ui', delayMs }
+          );
+        });
+        if (cardId === 'elf_volley') {
+          this.playSampleOrFallback('deploy_sylvan', 0.36, () => {}, {
+            rate: 1.12,
+            priority: 'ui',
+            delayMs: 15,
+          });
+        }
+        break;
+      default:
+        this.playSampleOrFallback(
+          'deploy_spell',
+          0.72,
+          () => {
+            this.busTone(this.sfxBus, 420, 'sine', 0.18, 0.18, 0.005, 880);
+            this.playNoiseBurst(this.sfxBus, 0.14, 0.11, 2200, 'bandpass');
+          },
+          { priority: 'ui' }
+        );
+        break;
+    }
+  }
+
+  // --- Typed Attacks & Material On-Hit Matrix ---
+
+  public playUnitAttack(attackType: AttackSoundType, isPlayer = true): void {
+    const gap =
+      attackType === 'heavy_slam' || attackType === 'boulder'
+        ? 110
+        : attackType === 'heavy_slash' || attackType === 'fire'
+        ? 85
+        : attackType === 'bow' || attackType === 'crossbow' || attackType === 'javelin'
+        ? 55
+        : 75;
+    if (!this.allowFamily(`atk_${attackType}`, gap)) return;
+
+    const gainScale = isPlayer ? 1.0 : 0.84;
+    const rateScale = isPlayer ? 1.0 : 0.94;
+
+    const map: Record<AttackSoundType, [SfxSampleKey, number, number]> = {
+      sword: ['attack_sword', 0.42, 1.0],
+      heavy_slash: ['attack_heavy_slash', 0.56, 0.96],
+      spear: ['attack_spear', 0.46, 1.06],
+      blunt: ['attack_blunt', 0.5, 0.94],
+      heavy_slam: ['heavy_slam', 0.72, 0.92],
+      bow: ['attack_arrow', 0.44, 1.0],
+      crossbow: ['attack_crossbow', 0.48, 1.12],
+      javelin: ['attack_spear', 0.46, 1.24],
+      fire: ['attack_fire', 0.48, 1.02],
+      arcane: ['attack_arcane', 0.48, 1.04],
+      heal_orb: ['heal', 0.34, 1.15],
+      boulder: ['attack_bombard', 0.64, 0.9],
+    };
+
+    const [sampleKey, baseVol, baseRate] = map[attackType];
+    this.playSampleOrFallback(
+      sampleKey,
+      baseVol * gainScale,
+      () => {
+        if (attackType === 'bow' || attackType === 'crossbow' || attackType === 'javelin') {
+          this.busTone(this.sfxBus, 740 * rateScale, 'triangle', 0.065, 0.09 * gainScale, 0.002, 290);
+        } else if (attackType === 'arcane' || attackType === 'fire' || attackType === 'heal_orb') {
+          this.busTone(this.sfxBus, 540 * rateScale, 'sine', 0.12, 0.1 * gainScale, 0.004, 880);
+        } else {
+          this.busTone(this.sfxBus, 280 * rateScale, 'sawtooth', 0.08, 0.09 * gainScale, 0.002, 105);
+        }
+      },
+      { rate: baseRate * rateScale, jitterPct: 0.08, priority: 'combat' }
+    );
+  }
+
+  public playCombatHit(
+    damageType: DamageSoundType,
+    material: TargetMaterial,
+    opts?: { heavy?: boolean; isAllyTarget?: boolean }
+  ): void {
+    const heavy = Boolean(opts?.heavy);
+    const isAlly = Boolean(opts?.isAllyTarget);
+
+    if (material === 'immune') {
+      if (!this.allowFamily('hit_immune', 280)) return;
+      this.playSampleOrFallback(
+        'hit_armor',
+        0.62,
+        () => this.busTone(this.sfxBus, 1280, 'triangle', 0.1, 0.15, 0.002, 920),
+        { rate: 1.38, jitterPct: 0.04, priority: 'combat' }
+      );
+      this.busTone(this.sfxBus, 1480, 'sine', 0.11, 0.09, 0.002, 1220);
+      return;
+    }
+
+    if (material === 'shield') {
+      if (!this.allowFamily('hit_shield', 110)) return;
+      this.playSampleOrFallback(
+        'hit_armor',
+        0.56 * (isAlly ? 0.78 : 1),
+        () => this.busTone(this.sfxBus, 980, 'triangle', 0.08, 0.14, 0.002, 640),
+        { rate: 1.22 * (isAlly ? 0.94 : 1), jitterPct: 0.05, priority: 'combat' }
+      );
+      return;
+    }
+
+    if (material === 'stone') {
+      if (!this.allowFamily(isAlly ? 'hit_stone_keep' : 'hit_stone', 65)) return;
+      this.playSampleOrFallback(
+        'hit_stone',
+        isAlly ? 0.68 : heavy ? 0.64 : 0.48,
+        () => this.busTone(this.sfxBus, isAlly ? 115 : 160, 'triangle', 0.09, 0.18, 0.002, 64),
+        { rate: isAlly ? 0.8 : heavy ? 0.9 : 1.0, jitterPct: 0.07, priority: 'combat' }
+      );
+      return;
+    }
+
+    if (material === 'wood') {
+      if (!this.allowFamily('hit_wood', 65)) return;
+      this.playSampleOrFallback(
+        'hit_wood',
+        (heavy ? 0.58 : 0.44) * (isAlly ? 0.72 : 1),
+        () => this.playNoiseBurst(this.sfxBus, 0.07, 0.13, 860, 'bandpass'),
+        { rate: heavy ? 0.9 : 1.04, jitterPct: 0.08, priority: 'combat' }
+      );
+      return;
+    }
+
+    const gap = material === 'armor' ? 55 : 48;
+    if (!this.allowFamily(`hit_${damageType}`, gap)) return;
+
+    const allyVol = isAlly ? 0.62 : 1.0;
+    const allyRate = isAlly ? 0.9 : 1.0;
+    const keyMap: Record<DamageSoundType, [SfxSampleKey, number, number]> = {
+      slash: ['hit_slash', 0.44, 1.0],
+      pierce: ['hit_pierce', 0.4, 1.05],
+      blunt: ['hit_blunt', 0.56, 0.95],
+      fire: ['hit_fire', 0.5, 1.02],
+      frost: ['hit_arcane', 0.46, 1.22],
+      arcane: ['hit_arcane', 0.46, 1.0],
+      explosive: ['heavy_slam', 0.64, 0.96],
+    };
+
+    const [sampleKey, baseVol, baseRate] = keyMap[damageType];
+    this.playSampleOrFallback(
+      sampleKey,
+      Math.min(0.88, (heavy ? baseVol + 0.12 : baseVol) * allyVol),
+      () => {
+        const pitch = (heavy ? 185 : 270) * allyRate * (0.9 + Math.random() * 0.2);
+        this.busTone(this.sfxBus, pitch, 'triangle', 0.065, heavy ? 0.16 : 0.11, 0.002, 85);
+      },
+      { rate: (heavy ? baseRate * 0.92 : baseRate) * allyRate, jitterPct: 0.08, priority: 'combat' }
+    );
+
+    if (material === 'armor') {
+      this.playSampleOrFallback(
+        'hit_armor',
+        0.32 * allyVol,
+        () => {},
+        { rate: 1.08 * allyRate, jitterPct: 0.06, priority: 'combat', delayMs: 12 }
+      );
+    }
+  }
+
+  public playIgnite(): void {
+    if (!this.allowFamily('ignite', 160)) return;
+    this.playSampleOrFallback(
+      'hit_fire',
+      0.62,
+      () => this.playNoiseBurst(this.sfxBus, 0.16, 0.18, 920, 'bandpass'),
+      { rate: 1.12, jitterPct: 0.06, priority: 'combat' }
+    );
+    this.busTone(this.sfxBus, 740, 'sawtooth', 0.1, 0.07, 0.004, 1180);
+  }
+
+  public playShatter(): void {
+    if (!this.allowFamily('shatter', 180)) return;
+    this.playSampleOrFallback(
+      'hit_armor',
+      0.54,
+      () => this.busTone(this.sfxBus, 440, 'triangle', 0.12, 0.14, 0.002, 160),
+      { rate: 0.84, jitterPct: 0.05, priority: 'combat' }
+    );
+  }
+
+  public playTowerDestroy(hasGem = false): void {
+    this.playSampleOrFallback(
+      'hit_stone',
+      0.76,
+      () => this.playNoiseBurst(this.sfxBus, 0.24, 0.24, 380, 'lowpass'),
+      { rate: 0.78, jitterPct: 0.03, priority: 'jingle' }
+    );
+    this.playSampleOrFallback(
+      'heavy_slam',
+      0.72,
+      () => this.playHeavySlam(),
+      { rate: 0.85, jitterPct: 0.03, priority: 'jingle', delayMs: 35 }
+    );
+    this.schedule(130, () => this.playPlunderDrop(hasGem));
+  }
+
+  public playOvertimeTick(secondsLeft: number): void {
+    if (secondsLeft <= 0) {
+      this.busTone(this.sfxBus, 261.63, 'sawtooth', 0.22, 0.14, 0.01);
+      this.schedule(75, () => this.busTone(this.sfxBus, 392.0, 'sawtooth', 0.3, 0.16, 0.01));
+      this.schedule(150, () => this.busTone(this.sfxBus, 523.25, 'triangle', 0.38, 0.18, 0.01));
+      return;
+    }
+    const freqMap: Record<number, number> = { 3: 523.25, 2: 659.25, 1: 783.99 };
+    const freq = freqMap[secondsLeft] ?? 587.33;
+    this.playSampleOrFallback(
+      'ui_click',
+      0.42,
+      () => {},
+      { rate: 0.95 + (3 - Math.min(3, secondsLeft)) * 0.12, jitterPct: 0.01, priority: 'jingle' }
+    );
+    this.busTone(this.sfxBus, freq, 'triangle', 0.14, 0.14, 0.004);
   }
 
   public playCardDeploy(faction: FactionId, kind: 'unit' | 'spell' | 'building'): void {

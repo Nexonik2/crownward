@@ -237,10 +237,12 @@ async function main() {
         isInsideKeepFootprint,
         computeUnitSpawnPositions,
         getCommanderAnchorPos,
+        getCardSummonArchetype,
+        getUnitAttackSound,
       } = engineMod;
       const { SPRITE_KEYS } = spritesMod;
       const { tokenizeDecreeDesc, renderHighlightedDecreeDesc } = kwMod;
-      const { soundEngine } = audioMod;
+      const { soundEngine, BUNDLED_SFX_FILES } = audioMod;
       const { CastleDioramaEngine } = castleSceneMod;
 
       // =======================================================================
@@ -1016,7 +1018,7 @@ async function main() {
         // Validate every .wav file in public/audio/ is valid 16-bit PCM RIFF WAV with non-zero energy
         const audioDir = path.join(ROOT_DIR, 'public/audio');
         const files = (await fs.readdir(audioDir)).filter((f) => f.endsWith('.wav')).sort();
-        check(files.length >= 20, `Expected >= 20 .wav files in public/audio/, got ${files.length}`);
+        check(files.length >= 40, `Expected >= 40 .wav files in public/audio/, got ${files.length}`);
 
         for (const f of files) {
           const buf = await fs.readFile(path.join(audioDir, f));
@@ -2821,6 +2823,248 @@ async function main() {
           } finally {
             engGp.destroy();
           }
+        }
+      });
+
+      // =======================================================================
+      // Probe R19: SFX Pass Routing, Variety & Jingle Coverage
+      // =======================================================================
+      await runProbe('Probe R19: SFX Pass Routing, Variety & Jingle Coverage', async () => {
+        // 1. Catalog parity (44 bundled WAVs)
+        const bundledKeys = Object.keys(BUNDLED_SFX_FILES);
+        const catalogSfx = soundEngine.getAudioDebugCatalog().filter((e) => e.kind === 'sfx');
+        check(bundledKeys.length === 44, `Expected 44 BUNDLED_SFX_FILES keys, got ${bundledKeys.length}`);
+        check(catalogSfx.length === 44, `Expected 44 SFX catalog entries, got ${catalogSfx.length}`);
+
+        // 2. Smoke-test every new public SoundEngine method in headless Node mode (must never throw)
+        const smokeCalls = [
+          ['playUiTap', () => soundEngine.playUiTap('tab')],
+          ['playCardPickup', () => soundEngine.playCardPickup()],
+          ['playCardCancel', () => soundEngine.playCardCancel()],
+          ['playDeny', () => soundEngine.playDeny()],
+          ['playManaFull', () => soundEngine.playManaFull()],
+          ['playBoonDraftOpen', () => soundEngine.playBoonDraftOpen(true, false)],
+          ['playBoonPick common', () => soundEngine.playBoonPick('common')],
+          ['playBoonPick rare', () => soundEngine.playBoonPick('rare')],
+          ['playBoonPick heroic', () => soundEngine.playBoonPick('heroic')],
+          ['playBoonPick ambush', () => soundEngine.playBoonPick('heroic', { unlockedAmbush: true })],
+          ['playBoonPick overflow', () => soundEngine.playBoonPick('common', { isOverflowGrant: true })],
+          ['playBuildingUpgrade', () => soundEngine.playBuildingUpgrade(5, 5)],
+          ['playCardUnlock', () => soundEngine.playCardUnlock()],
+          ['playCardUpgrade', () => soundEngine.playCardUpgrade(3)],
+          ['playArmoryEquip weapon', () => soundEngine.playArmoryEquip('weapon')],
+          ['playArmoryEquip blessing', () => soundEngine.playArmoryEquip('blessing')],
+          ['playArmoryEquip commander', () => soundEngine.playArmoryEquip('commander', 'pyre')],
+          ['playArmoryEquip monarch', () => soundEngine.playArmoryEquip('monarch')],
+          ['playPlunderDrop', () => soundEngine.playPlunderDrop(true)],
+          ['playUnitSummon', () => soundEngine.playUnitSummon('crownward', 'tank')],
+          ['playBuildingSummon', () => soundEngine.playBuildingSummon('sylvan')],
+          ['playSpawnerTick', () => soundEngine.playSpawnerTick('orcs')],
+          ['playSpellCast', () => soundEngine.playSpellCast('frost_nova')],
+          ['playUnitAttack', () => soundEngine.playUnitAttack('fire', true)],
+          ['playCombatHit stone', () => soundEngine.playCombatHit('blunt', 'stone', { heavy: true })],
+          ['playIgnite', () => soundEngine.playIgnite()],
+          ['playShatter', () => soundEngine.playShatter()],
+          ['playTowerDestroy', () => soundEngine.playTowerDestroy(true)],
+          ['playOvertimeTick', () => soundEngine.playOvertimeTick(2)],
+          ['previewSfxSample', () => soundEngine.previewSfxSample('ui_click')],
+        ];
+        for (const [label, fn] of smokeCalls) {
+          let threw = null;
+          try {
+            fn();
+          } catch (err) {
+            threw = err;
+          }
+          check(threw === null, `soundEngine.${label} threw headlessly: ${threw}`);
+        }
+
+        // 3. Pure routing functions: summon archetypes & weapon/damage profiles
+        check(getCardSummonArchetype('guard') === 'tank', 'guard -> tank');
+        check(getCardSummonArchetype('goblin_swarm') === 'swarm', 'goblin_swarm -> swarm');
+        check(getCardSummonArchetype('royal_cleric') === 'healer', 'royal_cleric -> healer');
+        check(getCardSummonArchetype('sun_knight') === 'cavalry', 'sun_knight -> cavalry');
+        check(getCardSummonArchetype('wiz_pyro') === 'arcane', 'wiz_pyro -> arcane');
+        check(getCardSummonArchetype('sapper_duo') === 'siege', 'sapper_duo -> siege');
+
+        const mkUnit = (overrides) => ({
+          team: 'player',
+          unitKind: 'guard',
+          isRanged: false,
+          isHealer: false,
+          isSapper: false,
+          isBoss: false,
+          faction: 'crownward',
+          ...overrides,
+        });
+        const fireAtk = getUnitAttackSound(mkUnit({ cardId: 'wiz_pyro', faction: 'pyre', isRanged: true }));
+        check(fireAtk.attack === 'fire' && fireAtk.damage === 'fire', `wiz_pyro expected fire/fire, got ${JSON.stringify(fireAtk)}`);
+        const prismAtk = getUnitAttackSound(mkUnit({ cardId: 'wiz_prism', faction: 'pyre', isRanged: true }));
+        check(prismAtk.attack === 'arcane' && prismAtk.damage === 'arcane', `wiz_prism expected arcane/arcane, got ${JSON.stringify(prismAtk)}`);
+        const xbowAtk = getUnitAttackSound(mkUnit({ cardId: 'crossbow', faction: 'orcs', isRanged: true }));
+        check(xbowAtk.attack === 'crossbow' && xbowAtk.damage === 'pierce', `crossbow expected crossbow/pierce, got ${JSON.stringify(xbowAtk)}`);
+        const ballistaAtk = getUnitAttackSound(mkUnit({ cardId: 'spartan_ballista', faction: 'solar', isRanged: true }));
+        check(ballistaAtk.attack === 'crossbow' && ballistaAtk.damage === 'pierce', `spartan_ballista expected crossbow/pierce, got ${JSON.stringify(ballistaAtk)}`);
+        const elfAtk = getUnitAttackSound(mkUnit({ cardId: 'elf_archer', faction: 'sylvan', isRanged: true }));
+        check(elfAtk.attack === 'bow' && elfAtk.damage === 'pierce', `elf_archer expected bow/pierce, got ${JSON.stringify(elfAtk)}`);
+        const bruteAtk = getUnitAttackSound(mkUnit({ cardId: 'orc_brute', faction: 'orcs' }));
+        check(bruteAtk.attack === 'blunt' && bruteAtk.damage === 'blunt', `orc_brute expected blunt/blunt, got ${JSON.stringify(bruteAtk)}`);
+        const guardAtk = getUnitAttackSound(mkUnit({ cardId: 'guard', faction: 'crownward' }));
+        check(guardAtk.attack === 'sword' && guardAtk.damage === 'slash', `guard expected sword/slash, got ${JSON.stringify(guardAtk)}`);
+
+        // 4. Spy on soundEngine during headless ExpeditionEngine runs
+        const spellCasts = [];
+        const cardDeploys = [];
+        const unitSummons = [];
+        const combatHits = [];
+        const boonPicks = [];
+        const savedMethods = {
+          playSpellCast: soundEngine.playSpellCast,
+          playCardDeploy: soundEngine.playCardDeploy,
+          playUnitSummon: soundEngine.playUnitSummon,
+          playCombatHit: soundEngine.playCombatHit,
+          playBoonPick: soundEngine.playBoonPick,
+        };
+        soundEngine.playSpellCast = (cardId) => spellCasts.push(cardId);
+        soundEngine.playCardDeploy = (faction, kind) => cardDeploys.push([faction, kind]);
+        soundEngine.playUnitSummon = (faction, archetype) => unitSummons.push([faction, archetype]);
+        soundEngine.playCombatHit = (dmg, mat, opts) => combatHits.push({ dmg, mat, opts });
+        soundEngine.playBoonPick = (rarity, opts) => boonPicks.push({ rarity, opts });
+
+        const { engine: engSfx } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'elven_greatwood', 10);
+        try {
+          // 4a. Spells fire playSpellCast ONLY (zero double-deploy)
+          engSfx.mana = 10;
+          engSfx.hand = ['frost_nova', 'wiz_fireball', 'arrow_rain', 'guard'];
+          check(engSfx.tryDeployCardAt(0, 420, 420) === true, 'frost_nova deploy failed');
+          engSfx.mana = 10;
+          engSfx.hand[0] = 'wiz_fireball';
+          check(engSfx.tryDeployCardAt(0, 420, 420) === true, 'wiz_fireball deploy failed');
+          engSfx.mana = 10;
+          engSfx.hand[0] = 'arrow_rain';
+          check(engSfx.tryDeployCardAt(0, 420, 420) === true, 'arrow_rain deploy failed');
+          check(
+            spellCasts.includes('frost_nova') &&
+              spellCasts.includes('wiz_fireball') &&
+              spellCasts.includes('arrow_rain'),
+            `Expected all 3 spells in spellCasts, got ${JSON.stringify(spellCasts)}`
+          );
+          check(
+            cardDeploys.filter(([, k]) => k === 'spell').length === 0,
+            `Spell deploy must NOT double-fire playCardDeploy(..., 'spell'), got ${JSON.stringify(cardDeploys)}`
+          );
+
+          // 4b. Unit deploys use archetype layering
+          engSfx.mana = 10;
+          engSfx.hand = ['guard', 'goblin_swarm', 'royal_cleric', 'sun_knight'];
+          engSfx.tryDeployCardAt(0, 260, 820);
+          engSfx.mana = 10;
+          engSfx.tryDeployCardAt(1, 260, 860);
+          engSfx.mana = 10;
+          engSfx.tryDeployCardAt(2, 560, 820);
+          engSfx.mana = 10;
+          engSfx.tryDeployCardAt(3, 560, 860);
+          const archetypes = unitSummons.map(([, a]) => a);
+          check(
+            archetypes.includes('tank') &&
+              archetypes.includes('swarm') &&
+              archetypes.includes('healer') &&
+              archetypes.includes('cavalry'),
+            `Expected distinct summon archetypes tank/swarm/healer/cavalry, got ${JSON.stringify(archetypes)}`
+          );
+
+          // 4c. Material hits: stone (tower/keep/gate), immune (boss gate), shield (firstHitShield), armor (heavy armor)
+          combatHits.length = 0;
+          engSfx.damageKeep(25, 'blunt');
+          check(
+            combatHits.some((h) => h.mat === 'stone' && h.opts?.isAllyTarget === true),
+            `damageKeep must play stone hit with isAllyTarget=true, got ${JSON.stringify(combatHits)}`
+          );
+          combatHits.length = 0;
+          if (engSfx.enemyTowers.length > 0) {
+            engSfx.damageEnemyTower(engSfx.enemyTowers[0], 20, 'pierce');
+            check(
+              combatHits.some((h) => h.mat === 'stone' && h.dmg === 'pierce'),
+              `damageEnemyTower must play stone hit, got ${JSON.stringify(combatHits)}`
+            );
+          }
+          combatHits.length = 0;
+          // Boss wave W10 has queued boss so Gate is immune
+          engSfx.elapsed = 10;
+          engSfx.gateImmuneAlertAt = -10;
+          engSfx.damageGate(30, 'slash');
+          check(
+            combatHits.some((h) => h.mat === 'immune'),
+            `Boss-immune Gate must play immune deflect, got ${JSON.stringify(combatHits)}`
+          );
+          combatHits.length = 0;
+          engSfx.pendingSpawns = engSfx.pendingSpawns.filter((ps) => ps.enemyType !== 'boss');
+          engSfx.units = engSfx.units.filter((u) => !u.isBoss);
+          engSfx.damageGate(30, 'blunt');
+          check(
+            combatHits.some((h) => h.mat === 'stone' && h.dmg === 'blunt'),
+            `Vulnerable Gate must play stone hit, got ${JSON.stringify(combatHits)}`
+          );
+
+          // Shield & armor unit hits
+          combatHits.length = 0;
+          const shieldTarget = {
+            id: 999901,
+            team: 'player',
+            x: 300,
+            y: 700,
+            hp: 100,
+            maxHp: 100,
+            shieldHp: 0,
+            maxShieldHp: 0,
+            firstHitShield: true,
+            armorPct: 0,
+            faction: 'crownward',
+            phalanxLinked: false,
+            outOfCombatTimer: 0,
+            hitFlash: 0,
+            kbVx: 0,
+            kbVy: 0,
+            markStacks: 0,
+            shatterTimer: 0,
+            burnTimer: 0,
+            stunTimer: 0,
+            slowTimer: 0,
+            slowFactor: 0,
+            chargeReady: false,
+            cardId: 'guard',
+          };
+          engSfx.damageUnit(shieldTarget, 20, 0, 0, undefined, false, 'slash');
+          check(
+            combatHits.some((h) => h.mat === 'shield'),
+            `First-hit shield block must play shield material, got ${JSON.stringify(combatHits)}`
+          );
+          combatHits.length = 0;
+          shieldTarget.armorPct = 0.25;
+          shieldTarget.team = 'enemy';
+          engSfx.damageUnit(shieldTarget, 20, 0, 0, undefined, false, 'pierce');
+          check(
+            combatHits.some((h) => h.mat === 'armor' && h.dmg === 'pierce'),
+            `High-armor target (armorPct=0.25) must play armor material, got ${JSON.stringify(combatHits)}`
+          );
+
+          // 4d. pickPerk jingles: rolled rarity & ambush 10/10 unlock
+          boonPicks.length = 0;
+          const ambushPerk = PERK_DEFS.find((p) => p.id === 'ambush_deployment');
+          check(Boolean(ambushPerk), 'Missing ambush_deployment perk');
+          engSfx.phase = 'perk_draft';
+          engSfx.ownedPerks.set('ambush_deployment', 9);
+          engSfx.perkChoices = [{ perk: ambushPerk, rolledRarity: 'rare', levelGain: 1 }];
+          engSfx.pickPerk('ambush_deployment');
+          check(
+            boonPicks.length === 1 &&
+              boonPicks[0].rarity === 'rare' &&
+              boonPicks[0].opts?.unlockedAmbush === true,
+            `Expected pickPerk ambush 9->10 to fire rare + unlockedAmbush=true, got ${JSON.stringify(boonPicks)}`
+          );
+        } finally {
+          Object.assign(soundEngine, savedMethods);
+          engSfx.destroy();
         }
       });
     } finally {

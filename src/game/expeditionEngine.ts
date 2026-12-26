@@ -8,7 +8,13 @@ import {
   SOLDIER_WALK_ANIM,
   WalkAnimState,
 } from './animator';
-import { soundEngine } from './audio';
+import {
+  AttackSoundType,
+  DamageSoundType,
+  soundEngine,
+  SummonArchetype,
+  TargetMaterial,
+} from './audio';
 import {
   ActiveSynergy,
   BATTLE_KEEP_PLATFORM_ANCHORS,
@@ -55,6 +61,111 @@ import {
   STARTER_CARDS,
 } from './saveSchema';
 import { spriteRegistry } from './sprites';
+
+export function getCardSummonArchetype(cardId: CardId): SummonArchetype {
+  switch (cardId) {
+    case 'guard':
+    case 'orc_brute':
+    case 'warlord':
+    case 'elf_treant':
+    case 'spartan_hoplites':
+    case 'spartan_captain':
+    case 'wiz_golem':
+      return 'tank';
+    case 'goblin_swarm':
+    case 'squire_trio':
+    case 'elf_sprites':
+    case 'elf_dancer':
+    case 'wiz_sparks':
+      return 'swarm';
+    case 'crossbow':
+    case 'elf_archer':
+    case 'spartan_javelin':
+    case 'spartan_ballista':
+      return 'ranged';
+    case 'sun_knight':
+    case 'elf_stag':
+    case 'spartan_chariot':
+      return 'cavalry';
+    case 'sapper_duo':
+      return 'siege';
+    case 'wiz_pyro':
+    case 'wiz_prism':
+    case 'wiz_phoenix':
+      return 'arcane';
+    case 'royal_cleric':
+      return 'healer';
+    default:
+      return 'swarm';
+  }
+}
+
+export function getUnitAttackSound(u: {
+  team: Team;
+  unitKind: EnemyType | 'guard';
+  cardId?: CardId;
+  isRanged: boolean;
+  isHealer: boolean;
+  isSapper: boolean;
+  isBoss: boolean;
+  faction: FactionId;
+}): { attack: AttackSoundType; damage: DamageSoundType } {
+  if (u.isHealer) return { attack: 'heal_orb', damage: 'arcane' };
+  if (u.isSapper) return { attack: 'boulder', damage: 'explosive' };
+
+  if (u.isRanged) {
+    if (u.cardId === 'wiz_pyro' || u.cardId === 'wiz_phoenix') {
+      return { attack: 'fire', damage: 'fire' };
+    }
+    if (u.cardId === 'wiz_prism') {
+      return { attack: 'arcane', damage: 'arcane' };
+    }
+    if (u.cardId === 'spartan_javelin') {
+      return { attack: 'javelin', damage: 'pierce' };
+    }
+    if (u.cardId === 'elf_archer') {
+      return { attack: 'bow', damage: 'pierce' };
+    }
+    if (
+      u.cardId === 'crossbow' ||
+      u.cardId === 'spartan_ballista' ||
+      (u.team === 'enemy' && u.unitKind === 'archer')
+    ) {
+      return { attack: 'crossbow', damage: 'pierce' };
+    }
+    return { attack: 'bow', damage: 'pierce' };
+  }
+
+  if (u.isBoss || u.cardId === 'elf_treant' || u.cardId === 'wiz_golem') {
+    return { attack: 'heavy_slam', damage: 'blunt' };
+  }
+  if (
+    u.cardId === 'sun_knight' ||
+    u.cardId === 'spartan_captain' ||
+    u.cardId === 'warlord'
+  ) {
+    return { attack: 'heavy_slash', damage: 'slash' };
+  }
+  if (
+    u.cardId === 'spartan_hoplites' ||
+    u.cardId === 'elf_stag' ||
+    u.cardId === 'elf_sprites'
+  ) {
+    return { attack: 'spear', damage: 'pierce' };
+  }
+  if (
+    u.cardId === 'orc_brute' ||
+    u.cardId === 'spartan_chariot' ||
+    u.cardId === 'wiz_sparks' ||
+    (u.team === 'enemy' && u.unitKind === 'orc')
+  ) {
+    return { attack: 'blunt', damage: 'blunt' };
+  }
+  if (u.cardId === 'wiz_phoenix') {
+    return { attack: 'fire', damage: 'fire' };
+  }
+  return { attack: 'sword', damage: 'slash' };
+}
 
 export type ExpeditionPhase = 'wave' | 'wave_clear' | 'perk_draft' | 'victory' | 'defeat';
 export type Team = 'player' | 'enemy';
@@ -301,6 +412,7 @@ interface Projectile {
   isHeal?: boolean;
   kind: 'arrow' | 'arcane' | 'enemy_bolt' | 'turret_bolt';
   style?: ProjectileStyle;
+  damageType?: DamageSoundType;
   progress: number;
   duration: number;
   damage: number;
@@ -605,6 +717,8 @@ export class ExpeditionEngine {
   private waveClearTransitionTimer = 0;
   private waveClearGateBreaker = false;
   private lastOvertimeTick = 0;
+  private overtimeHornPlayed = false;
+  private wasManaFull = false;
   private pendingSpawns: PendingSpawn[] = [];
   private laneWarnings: LaneWarning[] = [];
   private isHeadstartDraft = false;
@@ -770,6 +884,7 @@ export class ExpeditionEngine {
         this.currentWave = generateLaneWave(this.expeditionId, this.waveNumber);
         this.gateMaxHp = this.currentWave.gateHp;
         this.gateHp = this.gateMaxHp;
+        soundEngine.playBoonDraftOpen(false, true);
       } else {
         this.beginWave(this.waveNumber);
       }
@@ -1018,6 +1133,8 @@ export class ExpeditionEngine {
     this.waveTotalEnemies = this.pendingSpawns.length;
     this.wasGateImmune = this.isEnemyGateImmune();
     this.lastOvertimeTick = 0;
+    this.overtimeHornPlayed = false;
+    this.wasManaFull = false;
     this.waveClearTransitionTimer = 0;
 
     this.mana = Math.max(this.mana, this.getStartingMana());
@@ -1132,21 +1249,34 @@ export class ExpeditionEngine {
   public selectHandCard(handIdx: number | null): void {
     if (this.phase !== 'wave') return;
     if (handIdx === null || handIdx < 0 || handIdx >= this.hand.length) {
+      if (this.selectedHandIndex !== null) soundEngine.playCardCancel();
       this.selectedHandIndex = null;
       this.pushHudSnapshot();
       return;
     }
     const cardId = this.hand[handIdx];
-    if (this.mana < this.getEffectiveManaCost(cardId)) return;
-    soundEngine.playClick();
-    this.selectedHandIndex = this.selectedHandIndex === handIdx ? null : handIdx;
+    if (this.mana < this.getEffectiveManaCost(cardId, handIdx)) {
+      soundEngine.playDeny();
+      return;
+    }
+    if (this.selectedHandIndex === handIdx) {
+      soundEngine.playCardCancel();
+      this.selectedHandIndex = null;
+    } else {
+      soundEngine.playCardPickup();
+      this.selectedHandIndex = handIdx;
+    }
     this.pushHudSnapshot();
   }
 
   public beginCardDrag(handIdx: number, clientX: number, clientY: number): void {
     if (this.phase !== 'wave') return;
     if (handIdx < 0 || handIdx >= this.hand.length) return;
-    if (this.mana < this.getEffectiveManaCost(this.hand[handIdx])) return;
+    if (this.mana < this.getEffectiveManaCost(this.hand[handIdx], handIdx)) {
+      soundEngine.playDeny();
+      return;
+    }
+    soundEngine.playCardPickup();
     this.draggingHandIndex = handIdx;
     this.selectedHandIndex = handIdx;
     const w = this.screenToWorld(clientX, clientY);
@@ -1175,11 +1305,18 @@ export class ExpeditionEngine {
     const deployed = this.tryDeployCardAt(idx, w.x, w.y);
     if (deployed) {
       this.selectedHandIndex = null;
+    } else if (w.y <= DEPLOY_MAX_Y + 40) {
+      soundEngine.playDeny();
+    } else {
+      soundEngine.playCardCancel();
     }
     this.pushHudSnapshot();
   }
 
   public cancelCardDrag(): void {
+    if (this.draggingHandIndex !== null) {
+      soundEngine.playCardCancel();
+    }
     this.draggingHandIndex = null;
     this.pushHudSnapshot();
   }
@@ -1200,6 +1337,8 @@ export class ExpeditionEngine {
     if (this.tryDeployCardAt(this.selectedHandIndex, w.x, w.y)) {
       this.selectedHandIndex = null;
       this.pushHudSnapshot();
+    } else {
+      soundEngine.playDeny();
     }
   }
 
@@ -1307,16 +1446,15 @@ export class ExpeditionEngine {
         this.vexDiscountCd = 6.0;
       }
       this.castSpellCard(cardId, x, y, stats);
-      soundEngine.playCardDeploy(def.faction, 'spell');
     } else if (def.kind === 'building') {
       const lane: 0 | 1 = x < 420 ? 0 : 1;
       this.spawnPlayerBuilding(cardId, lane, x, deployY, stats);
-      soundEngine.playCardDeploy(def.faction, 'building');
+      soundEngine.playBuildingSummon(def.faction);
       this.spawnRing(x, deployY, 72, def.accentColor, 4);
     } else {
       const lane: 0 | 1 = x < 420 ? 0 : 1;
       this.spawnPlayerCardUnits(cardId, lane, x, y, stats);
-      soundEngine.playCardDeploy(def.faction, 'unit');
+      soundEngine.playUnitSummon(def.faction, getCardSummonArchetype(cardId));
       this.spawnRing(x, y, 56, def.accentColor, 3.5);
     }
 
@@ -1358,14 +1496,13 @@ export class ExpeditionEngine {
     const damage = Math.round(stats.damage * dmgMult);
     const cardLv = this.save.cardLevels[cardId] ?? 1;
 
+    soundEngine.playSpellCast(cardId);
     if (cardId === 'frost_nova') {
-      soundEngine.playFrost();
       this.spawnRing(x, y, radius, '#6ce2ff', 6);
       this.spawnStarburst(x, y, radius * 0.72, '#c8f6ff', 10);
       this.spawnFrostBurst(x, y, radius);
       this.triggerShake(0.16, 5);
     } else if (cardId === 'wiz_fireball') {
-      soundEngine.playFireball();
       this.spawnDropVfx('meteor', x, y);
       this.spawnRing(x, y, radius, '#ff8a42', 6);
       this.spawnStarburst(x, y, radius * 0.85, '#ffe082', 12);
@@ -1381,12 +1518,10 @@ export class ExpeditionEngine {
         dps: Math.round(damage * 0.28),
       });
     } else if (cardId === 'spartan_flare') {
-      soundEngine.playBombardImpact();
       this.spawnRing(x, y, radius, '#ffd54f', 6);
       this.spawnStarburst(x, y, radius * 0.9, '#fff7c2', 12);
       this.triggerShake(0.18, 5);
     } else if (cardId === 'barrel_roll') {
-      soundEngine.playBombardImpact();
       this.spawnDropVfx('keg', x, y);
       this.spawnRing(x, y, radius, '#ff9f43', 5);
       this.spawnStarburst(x, y, radius * 0.75, '#ffe694', 10);
@@ -1403,7 +1538,6 @@ export class ExpeditionEngine {
         true
       );
     } else {
-      soundEngine.playArrow();
       this.spawnRing(x, y, radius, cardId === 'elf_volley' ? '#4fd18a' : '#73f09b', 5);
       for (let i = 0; i < 12; i++) {
         const ang = Math.random() * Math.PI * 2;
@@ -1428,10 +1562,21 @@ export class ExpeditionEngine {
       }
     }
 
+    const spellDmgType: DamageSoundType =
+      cardId === 'frost_nova'
+        ? 'frost'
+        : cardId === 'wiz_fireball'
+        ? 'fire'
+        : cardId === 'spartan_flare'
+        ? 'arcane'
+        : cardId === 'barrel_roll'
+        ? 'explosive'
+        : 'pierce';
+
     for (const u of this.units) {
       if (u.team !== 'enemy') continue;
       if (Math.hypot(u.x - x, u.y - y) <= radius + u.radius) {
-        this.damageUnit(u, damage, 0, cardId === 'barrel_roll' ? -160 : -60);
+        this.damageUnit(u, damage, 0, cardId === 'barrel_roll' ? -160 : -60, undefined, false, spellDmgType);
         if (this.activeCommander === 'ignis' || cardId === 'wiz_fireball') {
           u.burnTimer = Math.max(u.burnTimer, 3.0);
           u.burnDps = Math.max(u.burnDps, Math.round(damage * 0.22));
@@ -1459,6 +1604,7 @@ export class ExpeditionEngine {
       if (Math.hypot(c.x - x, c.y - y) <= radius + c.radius) {
         c.hp -= damage;
         c.hitFlash = 0.14;
+        soundEngine.playCombatHit(spellDmgType, 'wood', { heavy: damage >= 45 });
       }
     }
 
@@ -1466,13 +1612,13 @@ export class ExpeditionEngine {
     for (const t of this.enemyTowers) {
       if (t.hp <= 0) continue;
       if (Math.hypot(t.x - x, t.y - y) <= radius + t.radius) {
-        this.damageEnemyTower(t, Math.round(damage * 0.85));
+        this.damageEnemyTower(t, Math.round(damage * 0.85), spellDmgType);
       }
     }
 
     // Spells can also chip the Enemy Gate if aimed on it
     if (Math.hypot(420 - x, ENEMY_GATE_Y - y) <= radius + 120 || y <= 265) {
-      this.damageGate(Math.round(damage * 0.65));
+      this.damageGate(Math.round(damage * 0.65), spellDmgType);
     }
   }
 
@@ -2128,7 +2274,22 @@ export class ExpeditionEngine {
     const picked = this.perkChoices.find((c) => c.perk.id === perkId);
     if (!picked) return;
 
-    soundEngine.playBuild();
+    const prevLvForSfx = picked.perk.isRepeatableFallback ? 0 : this.getPerkLevel(perkId);
+    const nextLvForSfx = picked.perk.isRepeatableFallback
+      ? 0
+      : Math.min(picked.perk.maxLevel, prevLvForSfx + picked.levelGain);
+    const threshold = picked.perk.activationThreshold ?? 0;
+    const unlockedAmbush = threshold > 0 && prevLvForSfx < threshold && nextLvForSfx >= threshold;
+    const sfxRarity =
+      picked.rolledRarity === 'heroic' || picked.rolledRarity === 'epic'
+        ? 'heroic'
+        : picked.rolledRarity === 'rare'
+        ? 'rare'
+        : 'common';
+    soundEngine.playBoonPick(sfxRarity, {
+      unlockedAmbush,
+      isOverflowGrant: Boolean(picked.perk.isRepeatableFallback),
+    });
     if (picked.perk.isRepeatableFallback) {
       const reward = getOverflowGrantReward(perkId, this.waveNumber, picked.rolledRarity);
       this.harvested.coins += reward.coins;
@@ -2234,6 +2395,7 @@ export class ExpeditionEngine {
           this.rollPerkChoices(this.currentWave.isMiniboss, this.currentWave.isBoss);
           this.isHeadstartDraft = false;
           this.phase = 'perk_draft';
+          soundEngine.playBoonDraftOpen(this.currentWave.isMiniboss, this.currentWave.isBoss);
           this.pushHudSnapshot();
         }
       }
@@ -2265,8 +2427,11 @@ export class ExpeditionEngine {
       const tick = Math.ceil(32 - this.waveElapsed);
       if (tick !== this.lastOvertimeTick) {
         this.lastOvertimeTick = tick;
-        soundEngine.playClick();
+        soundEngine.playOvertimeTick(tick);
       }
+    } else if (!this.currentWave.isBoss && this.waveElapsed >= 32 && !this.overtimeHornPlayed) {
+      this.overtimeHornPlayed = true;
+      soundEngine.playOvertimeTick(0);
     }
     if (this.waveBanner) {
       this.waveBanner.remainingSec -= dt;
@@ -2296,6 +2461,7 @@ export class ExpeditionEngine {
           hp: Math.round(stats.hp * 1.45),
           damage: Math.round(stats.damage * 1.15),
         });
+        soundEngine.playSpawnerTick('sylvan');
         this.spawnFloatingText(LANE_X[lane], 880, 'SAPLING!', '#76c442');
       }
     }
@@ -2312,7 +2478,7 @@ export class ExpeditionEngine {
           for (const u of this.units) {
             if (u.team !== 'enemy' || u.hp <= 0) continue;
             if (Math.hypot(u.x - bz.x, u.y - bz.y) <= bz.radius + u.radius) {
-              this.damageUnit(u, bz.dps ?? 18);
+              this.damageUnit(u, bz.dps ?? 18, 0, 0, undefined, false, 'fire');
               u.burnTimer = Math.max(u.burnTimer, 2.0);
               u.burnDps = Math.max(u.burnDps, bz.dps ?? 18);
             }
@@ -2336,6 +2502,12 @@ export class ExpeditionEngine {
 
     // Mana regeneration
     this.mana = Math.min(this.maxMana, this.mana + this.getManaRegenRate() * dt);
+    if (this.mana >= this.maxMana - 0.001 && !this.wasManaFull) {
+      this.wasManaFull = true;
+      soundEngine.playManaFull();
+    } else if (this.mana < this.maxMana - 0.15) {
+      this.wasManaFull = false;
+    }
 
     // Spawn scheduled enemy clusters + lane warnings
     for (const ps of this.pendingSpawns) {
@@ -2433,6 +2605,7 @@ export class ExpeditionEngine {
           targetUnitId: closest.id,
           kind: kit.id === 'warstaff' ? 'arcane' : 'arrow',
           style: kit.id === 'warstaff' ? 'arcane_bolt' : kit.id === 'crossbow' ? 'piercing_bolt' : 'arrow',
+          damageType: kit.id === 'warstaff' ? 'arcane' : 'pierce',
           knockbackY: kit.id === 'crossbow' ? -65 : 0,
           progress: 0,
           duration: Math.max(0.16, bestDist / 680),
@@ -2441,8 +2614,9 @@ export class ExpeditionEngine {
           slowDuration: kit.id === 'warstaff' ? 2.0 : 0,
           splashRadius: 0,
         });
-        if (kit.id === 'warstaff') soundEngine.playArcane();
-        else soundEngine.playArrow();
+        if (kit.id === 'warstaff') soundEngine.playUnitAttack('arcane', true);
+        else if (kit.id === 'crossbow') soundEngine.playUnitAttack('crossbow', true);
+        else soundEngine.playUnitAttack('bow', true);
       }
     }
 
@@ -2482,6 +2656,7 @@ export class ExpeditionEngine {
             targetUnitId: best.id,
             kind: 'turret_bolt',
             style: 'sunbolt',
+            damageType: 'pierce',
             progress: 0,
             duration: Math.max(0.15, bestDist / 650),
             damage: turretDmg,
@@ -2489,7 +2664,7 @@ export class ExpeditionEngine {
             slowDuration: 0,
             splashRadius: 0,
           });
-          soundEngine.playArrow();
+          soundEngine.playUnitAttack('crossbow', true);
         }
       }
     }
@@ -2557,6 +2732,14 @@ export class ExpeditionEngine {
         targetPlayerBuildingId: bestBuilding?.id,
         kind: t.style === 'ember_bolt' || t.style === 'sunbolt' ? 'arcane' : 'enemy_bolt',
         style: t.style,
+        damageType:
+          t.style === 'boulder'
+            ? 'blunt'
+            : t.style === 'ember_bolt'
+            ? 'fire'
+            : t.style === 'sunbolt'
+            ? 'arcane'
+            : 'pierce',
         isPiercing: t.isPiercing,
         pierceMult: t.isPiercing ? t.pierceMult : undefined,
         progress: 0,
@@ -2569,9 +2752,10 @@ export class ExpeditionEngine {
         burnDuration: t.burnDuration,
       });
 
-      if (t.style === 'boulder') soundEngine.playBombardFire();
-      else if (t.style === 'ember_bolt') soundEngine.playArcane();
-      else soundEngine.playArrow();
+      if (t.style === 'boulder') soundEngine.playUnitAttack('boulder', false);
+      else if (t.style === 'ember_bolt') soundEngine.playUnitAttack('fire', false);
+      else if (t.style === 'sunbolt') soundEngine.playUnitAttack('arcane', false);
+      else soundEngine.playUnitAttack('bow', false);
     }
   }
 
@@ -2783,7 +2967,7 @@ export class ExpeditionEngine {
           u.targetTowerId = null;
           targetCache.hp -= u.damage;
           targetCache.hitFlash = 0.14;
-          soundEngine.playEnemyHit(false);
+          soundEngine.playCombatHit(getUnitAttackSound(u).damage, 'wood', { heavy: u.isBoss });
         }
         continue;
       }
@@ -2802,7 +2986,10 @@ export class ExpeditionEngine {
             u.targetTowerId = null;
             targetDeployed.hp -= u.damage;
             targetDeployed.hitFlash = 0.14;
-            soundEngine.playEnemyHit(u.isBoss);
+            soundEngine.playCombatHit(getUnitAttackSound(u).damage, 'wood', {
+              heavy: u.isBoss,
+              isAllyTarget: true,
+            });
           }
           continue;
         }
@@ -3071,11 +3258,12 @@ export class ExpeditionEngine {
   }
 
   private executeUnitAttack(u: BattleUnit): void {
+    const sfx = getUnitAttackSound(u);
     // Healer orb cast (Royal Cleric)
     if (u.isHealer && u.team === 'player') {
       const ally = u.targetUnitId ? this.units.find((o) => o.id === u.targetUnitId && o.hp > 0) : null;
       if (ally) {
-        soundEngine.playArcane();
+        soundEngine.playUnitAttack('heal_orb', true);
         const dist = Math.hypot(ally.x - u.x, ally.y - u.y);
         this.projectiles.push({
           team: 'player',
@@ -3090,6 +3278,7 @@ export class ExpeditionEngine {
           isHeal: true,
           kind: 'arcane',
           style: 'heal_orb',
+          damageType: 'arcane',
           progress: 0,
           duration: Math.max(0.14, dist / 520),
           damage: u.damage,
@@ -3117,12 +3306,12 @@ export class ExpeditionEngine {
       this.triggerShake(0.14, 4.5);
 
       if (sapperTower) {
-        this.damageEnemyTower(sapperTower, Math.round(u.damage * u.gateDmgMult));
+        this.damageEnemyTower(sapperTower, Math.round(u.damage * u.gateDmgMult), 'explosive');
       } else if (u.targetBuilding) {
         if (u.team === 'player') {
-          this.damageGate(Math.round(u.damage * u.gateDmgMult));
+          this.damageGate(Math.round(u.damage * u.gateDmgMult), 'explosive');
         } else {
-          this.damageKeep(u.damage);
+          this.damageKeep(u.damage, 'explosive');
         }
       }
       for (const other of this.units) {
@@ -3131,7 +3320,7 @@ export class ExpeditionEngine {
           const dx = other.x - u.x;
           const dy = other.y - u.y;
           const d = Math.max(1, Math.hypot(dx, dy));
-          this.damageUnit(other, u.damage, (dx / d) * u.knockbackForce, (dy / d) * u.knockbackForce);
+          this.damageUnit(other, u.damage, (dx / d) * u.knockbackForce, (dy / d) * u.knockbackForce, u, false, 'explosive');
         }
       }
 
@@ -3159,7 +3348,7 @@ export class ExpeditionEngine {
           return;
         }
       }
-      soundEngine.playArrow();
+      soundEngine.playUnitAttack(sfx.attack, u.team === 'player');
       const target = u.targetUnitId ? this.units.find((o) => o.id === u.targetUnitId) : null;
       const tx = rangedTower
         ? rangedTower.x
@@ -3191,6 +3380,7 @@ export class ExpeditionEngine {
 
       const baseShotDmg = empoweredWizard ? Math.round(u.damage * 1.8) : u.damage;
       const shotDmg = rangedTower ? Math.round(baseShotDmg * u.gateDmgMult) : baseShotDmg;
+      const projDmgType: DamageSoundType = empoweredWizard ? 'fire' : sfx.damage;
 
       const fireBolt = (offsetX = 0) => {
         this.projectiles.push({
@@ -3214,6 +3404,7 @@ export class ExpeditionEngine {
           isPiercing: u.isPiercing,
           kind: u.faction === 'pyre' || empoweredWizard ? 'arcane' : u.team === 'player' ? 'arrow' : 'enemy_bolt',
           style: projStyle,
+          damageType: projDmgType,
           progress: 0,
           duration: Math.max(0.14, dist / 600),
           damage: shotDmg,
@@ -3236,12 +3427,10 @@ export class ExpeditionEngine {
     }
 
     // Melee Attack
+    soundEngine.playUnitAttack(sfx.attack, u.team === 'player');
     if (u.isBoss || u.cardId === 'elf_treant' || u.cardId === 'wiz_golem') {
-      soundEngine.playHeavySlam();
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
       this.triggerShake(0.12, 4);
-    } else {
-      soundEngine.playSword(u.team === 'player');
     }
 
     const heavyImpactLv = u.team === 'player' ? this.getPerkLevel('heavy_impact') : 0;
@@ -3267,7 +3456,7 @@ export class ExpeditionEngine {
         const isChargeHit = u.chargeReady;
         if (isChargeHit) u.chargeReady = false;
         const dmg = Math.round(u.damage * (isChargeHit ? 1.8 : 1) * u.gateDmgMult);
-        this.damageEnemyTower(tower, dmg);
+        this.damageEnemyTower(tower, dmg, sfx.damage);
         this.spawnStarburst(tower.x, tower.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
       } else {
         u.targetTowerId = null;
@@ -3277,14 +3466,14 @@ export class ExpeditionEngine {
 
     if (u.targetBuilding) {
       if (u.team === 'player') {
-        this.damageGate(Math.round(u.damage * u.gateDmgMult));
+        this.damageGate(Math.round(u.damage * u.gateDmgMult), sfx.damage);
         this.spawnStarburst(u.x, ENEMY_GATE_PORTAL_Y, u.isBoss ? 48 : 30, '#fff2ad', 7);
       } else {
-        this.damageKeep(u.damage);
+        this.damageKeep(u.damage, sfx.damage);
         this.spawnStarburst(u.x, COMMANDER_Y + 12, u.isBoss ? 48 : 28, '#ff9c8a', 7);
         // Keep melee retaliatory thorns bounce (scaled by Masons' Guild)
         const thornsDmg = 14 + this.save.castleLevels.masons * 10;
-        this.damageUnit(u, thornsDmg, 0, -95);
+        this.damageUnit(u, thornsDmg, 0, -95, undefined, false, 'pierce');
         this.spawnRing(u.x, u.y, 30, '#ffd54f', 2.5);
       }
       return;
@@ -3304,7 +3493,8 @@ export class ExpeditionEngine {
       const dy = primary.y - u.y;
       const d = Math.max(1, Math.hypot(dx, dy));
       const kbMag = (u.knockbackForce * kbBoost * kbMult) / Math.max(0.8, primary.mass * 0.55);
-      this.damageUnit(primary, Math.round(u.damage * dmgMult), (dx / d) * kbMag, (dy / d) * kbMag, u, empoweredWizard);
+      const hitDmgType: DamageSoundType = empoweredWizard ? 'fire' : sfx.damage;
+      this.damageUnit(primary, Math.round(u.damage * dmgMult), (dx / d) * kbMag, (dy / d) * kbMag, u, empoweredWizard, hitDmgType);
       if (u.stunOnHit > 0 || (isChargeHit && u.cardId === 'sun_knight')) {
         primary.stunTimer = Math.max(primary.stunTimer, Math.max(0.6, u.stunOnHit));
       }
@@ -3316,7 +3506,7 @@ export class ExpeditionEngine {
         for (const other of this.units) {
           if (other.team !== 'enemy' || other.id === primary.id || other.hp <= 0) continue;
           if (other.y < u.y && Math.abs(other.x - u.x) <= 55 && Math.hypot(other.x - u.x, other.y - u.y) <= 135) {
-            this.damageUnit(other, Math.round(u.damage * 0.9), 0, -60, u);
+            this.damageUnit(other, Math.round(u.damage * 0.9), 0, -60, u, false, 'pierce');
           }
         }
       }
@@ -3331,7 +3521,7 @@ export class ExpeditionEngine {
             const oy = other.y - u.y;
             const od = Math.max(1, Math.hypot(ox, oy));
             const okb = (u.knockbackForce * 0.75 * kbBoost) / Math.max(0.8, other.mass * 0.55);
-            this.damageUnit(other, sDmg, (ox / od) * okb, (oy / od) * okb, u, empoweredWizard);
+            this.damageUnit(other, sDmg, (ox / od) * okb, (oy / od) * okb, u, empoweredWizard, hitDmgType);
           }
         }
       }
@@ -3357,12 +3547,14 @@ export class ExpeditionEngine {
     kbX = 0,
     kbY = 0,
     attacker?: BattleUnit,
-    empoweredSpellfire = false
+    empoweredSpellfire = false,
+    damageType: DamageSoundType = 'slash'
   ): void {
     if (target.hp <= 0) return;
 
     if (target.firstHitShield) {
       target.firstHitShield = false;
+      soundEngine.playCombatHit(damageType, 'shield', { isAllyTarget: target.team === 'player' });
       this.spawnRing(target.x, target.y - 10, 32, '#99dbff', 3);
       this.spawnFloatingText(target.x, target.y - 38, 'BLOCK!', '#99dbff');
       return;
@@ -3432,6 +3624,7 @@ export class ExpeditionEngine {
     if (empoweredSpellfire && target.burnTimer > 0 && this.getSynergyTier('pyre') >= 6) {
       dmg *= 1.5;
       this.chainDiscountReady = true;
+      soundEngine.playIgnite();
       this.spawnStarburst(target.x, target.y - 18, 56, '#ff9842', 11);
       this.spawnFloatingText(target.x, target.y - 48, 'IGNITE!', '#ff9842');
     }
@@ -3474,6 +3667,9 @@ export class ExpeditionEngine {
       ((this.activeCommander === 'solon' && attacker.isRanged) ||
         (attacker.faction === 'solar' && this.getPerkLevel('spartan_sun_shatter') > 0))
     ) {
+      if (target.shatterTimer <= 0) {
+        soundEngine.playShatter();
+      }
       target.shatterTimer = Math.max(target.shatterTimer, 4.0);
     }
 
@@ -3558,14 +3754,25 @@ export class ExpeditionEngine {
     target.hitFlash = 0.12;
     target.kbVx += kbX;
     target.kbVy += kbY;
-    soundEngine.playEnemyHit(rawAmount >= 45);
+    const hitMaterial: TargetMaterial =
+      effArmor >= 0.18 || (target.team === 'player' && target.phalanxLinked)
+        ? 'armor'
+        : 'flesh';
+    soundEngine.playCombatHit(damageType, hitMaterial, {
+      heavy: rawAmount >= 45,
+      isAllyTarget: target.team === 'player',
+    });
   }
 
-  private damageEnemyTower(tower: EnemyGuardTower, amount: number): void {
+  private damageEnemyTower(
+    tower: EnemyGuardTower,
+    amount: number,
+    damageType: DamageSoundType = 'slash'
+  ): void {
     if (tower.hp <= 0 || amount <= 0) return;
     tower.hp = Math.max(0, tower.hp - amount);
     tower.hitFlash = 0.14;
-    soundEngine.playEnemyHit(amount >= 45);
+    soundEngine.playCombatHit(damageType, 'stone', { heavy: amount >= 45 });
     this.spawnFloatingText(
       tower.x + (Math.random() - 0.5) * 26,
       tower.y - 46,
@@ -3604,15 +3811,16 @@ export class ExpeditionEngine {
       this.spawnDustBurst(tower.x, tower.y, 16, '#d7ccc8');
       this.spawnRing(tower.x, tower.y, 92, '#ffd54f', 5);
       this.triggerShake(0.22, 6);
-      soundEngine.playEnemyDeath(true);
+      soundEngine.playTowerDestroy(resKey === 'gems');
     }
   }
 
-  private damageGate(amount: number): void {
+  private damageGate(amount: number, damageType: DamageSoundType = 'slash'): void {
     if (this.gateHp <= 0 || amount <= 0) return;
     if (this.isEnemyGateImmune()) {
       if (this.elapsed - this.gateImmuneAlertAt >= 0.65) {
         this.gateImmuneAlertAt = this.elapsed;
+        soundEngine.playCombatHit(damageType, 'immune');
         this.spawnRing(420, ENEMY_GATE_Y, 130, '#ffd54f', 4);
         this.spawnFloatingText(
           420 + (Math.random() - 0.5) * 60,
@@ -3625,10 +3833,11 @@ export class ExpeditionEngine {
     }
     this.gateHp = Math.max(0, this.gateHp - amount);
     this.gateHitFlash = 0.16;
+    soundEngine.playCombatHit(damageType, 'stone', { heavy: amount >= 45 });
     this.spawnFloatingText(420 + (Math.random() - 0.5) * 80, ENEMY_GATE_Y - 12, `-${amount}`, '#ffd54f');
   }
 
-  private damageKeep(rawAmount: number): void {
+  private damageKeep(rawAmount: number, damageType: DamageSoundType = 'slash'): void {
     if (this.keepHp <= 0 || rawAmount <= 0) return;
     const masonsLv = this.save.castleLevels.masons;
     const armor =
@@ -3637,6 +3846,7 @@ export class ExpeditionEngine {
     const dmg = Math.max(1, Math.round(rawAmount * (1 - Math.min(0.55, armor + ward))));
     this.keepHp = Math.max(0, this.keepHp - dmg);
     this.keepHitFlash = 0.18;
+    soundEngine.playCombatHit(damageType, 'stone', { heavy: true, isAllyTarget: true });
     this.triggerShake(0.14, 5);
     this.spawnFloatingText(KEEP_X + (Math.random() - 0.5) * 60, KEEP_Y - 72, `-${dmg}`, '#ff6b6b');
   }
@@ -3827,17 +4037,29 @@ export class ExpeditionEngine {
           }
         } else if (p.damage > 0) {
           const pStyle = this.resolveProjectileStyle(p);
+          const dmgType: DamageSoundType =
+            p.damageType ??
+            (pStyle === 'ember_bolt'
+              ? 'fire'
+              : pStyle === 'arcane_bolt' || pStyle === 'sunbolt'
+              ? 'arcane'
+              : pStyle === 'boulder'
+              ? 'blunt'
+              : 'pierce');
           if (p.targetTowerId) {
             const tw = this.enemyTowers.find((et) => et.id === p.targetTowerId && et.hp > 0);
             if (tw) {
-              this.damageEnemyTower(tw, p.damage);
+              this.damageEnemyTower(tw, p.damage, dmgType);
             }
           } else if (p.targetPlayerBuildingId) {
             const bd = this.buildings.find((b) => b.id === p.targetPlayerBuildingId && b.hp > 0);
             if (bd) {
               bd.hp -= p.damage;
               bd.hitFlash = 0.14;
-              soundEngine.playEnemyHit(p.damage >= 45);
+              soundEngine.playCombatHit(dmgType, 'wood', {
+                heavy: p.damage >= 45,
+                isAllyTarget: true,
+              });
               if (p.splashRadius > 0) {
                 if (pStyle === 'boulder' || pStyle === 'sunbolt') {
                   soundEngine.playBombardImpact();
@@ -3854,7 +4076,7 @@ export class ExpeditionEngine {
                 for (const other of this.units) {
                   if (other.team === p.team || other.hp <= 0) continue;
                   if (Math.hypot(other.x - bd.x, other.y - bd.y) <= p.splashRadius) {
-                    this.damageUnit(other, Math.round(p.damage * 0.65), 0, 0, attacker);
+                    this.damageUnit(other, Math.round(p.damage * 0.65), 0, 0, attacker, false, dmgType);
                   }
                 }
                 if (p.team === 'enemy') {
@@ -3869,14 +4091,14 @@ export class ExpeditionEngine {
               }
             }
           } else if (p.targetBuilding === 'gate') {
-            this.damageGate(p.damage);
+            this.damageGate(p.damage, dmgType);
           } else if (p.targetBuilding === 'keep') {
-            this.damageKeep(p.damage);
+            this.damageKeep(p.damage, dmgType);
           } else if (p.targetUnitId) {
             const t = this.units.find((u) => u.id === p.targetUnitId && u.hp > 0);
             if (t) {
               const empowered = p.splashRadius >= 85;
-              this.damageUnit(t, p.damage, 0, p.knockbackY ?? 0, attacker, empowered);
+              this.damageUnit(t, p.damage, 0, p.knockbackY ?? 0, attacker, empowered, dmgType);
               if (p.burnDps && p.burnDps > 0 && p.burnDuration && p.burnDuration > 0) {
                 t.burnTimer = Math.max(t.burnTimer, p.burnDuration);
                 t.burnDps = Math.max(t.burnDps, p.burnDps);
@@ -3901,7 +4123,7 @@ export class ExpeditionEngine {
                 for (const other of this.units) {
                   if (other.team === p.team || other.id === t.id || other.hp <= 0) continue;
                   if (Math.hypot(other.x - t.x, other.y - t.y) <= p.splashRadius) {
-                    this.damageUnit(other, Math.round(p.damage * 0.65), 0, 0, attacker, empowered);
+                    this.damageUnit(other, Math.round(p.damage * 0.65), 0, 0, attacker, empowered, dmgType);
                   }
                 }
                 if (p.team === 'enemy') {
@@ -3938,7 +4160,7 @@ export class ExpeditionEngine {
                     Math.hypot(other.x - t.x, other.y - t.y) <= 95 &&
                     pierced < pierceCap
                   ) {
-                    this.damageUnit(other, pierceDmg, 0, 0, attacker);
+                    this.damageUnit(other, pierceDmg, 0, 0, attacker, false, dmgType);
                     pierced++;
                   }
                 }
@@ -4065,6 +4287,11 @@ export class ExpeditionEngine {
     };
     this.runScore += 80 + cleared * 12 + (gateBreaker ? 45 : 0);
     soundEngine.playHarvest();
+    if (gateBreaker && typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+      window.setTimeout(() => {
+        soundEngine.playPlunderDrop(gatePlunder.gems > 0);
+      }, 150);
+    }
 
     // Auto-save checkpoint between waves
     if (cleared < 100) {
@@ -4136,7 +4363,7 @@ export class ExpeditionEngine {
             ...gobStats,
             spawnCount: count,
           });
-          soundEngine.playCardDeploy('orcs', 'unit');
+          soundEngine.playSpawnerTick('orcs');
           this.spawnRing(b.x, b.y - 16, 48, '#6ec44f', 2.5);
         } else if (b.kind === 'sniper' || b.kind === 'splash') {
           let target: BattleUnit | null = null;
@@ -4152,7 +4379,7 @@ export class ExpeditionEngine {
           if (target) {
             const dist = Math.hypot(target.x - b.x, target.y - b.y);
             if (b.kind === 'sniper') {
-              soundEngine.playArrow();
+              soundEngine.playUnitAttack('bow', true);
               target.markStacks = Math.min(3, target.markStacks + (b.level >= 3 ? 2 : 1));
               this.projectiles.push({
                 team: 'player',
@@ -4165,6 +4392,7 @@ export class ExpeditionEngine {
                 targetUnitId: target.id,
                 kind: 'arrow',
                 style: 'arrow',
+                damageType: 'pierce',
                 progress: 0,
                 duration: Math.max(0.12, dist / 760),
                 damage: b.damage,
@@ -4173,7 +4401,7 @@ export class ExpeditionEngine {
                 splashRadius: 0,
               });
             } else {
-              soundEngine.playBombardFire();
+              soundEngine.playUnitAttack('arcane', true);
               if (b.level >= 3) {
                 target.shatterTimer = Math.max(target.shatterTimer, 4.0);
               }
@@ -4188,6 +4416,7 @@ export class ExpeditionEngine {
                 targetUnitId: target.id,
                 kind: 'arcane',
                 style: 'sunbolt',
+                damageType: 'arcane',
                 progress: 0,
                 duration: Math.max(0.18, dist / 500),
                 damage: b.damage,

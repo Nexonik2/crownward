@@ -693,7 +693,7 @@ async function main() {
       }
 
       assert(entries.length > 0, 'audio.ts must expose BUNDLED_SFX_FILES or soundEngine.getAudioDebugCatalog() SFX entries');
-      softAssert(entries.length >= 4, `Expected >= 4 bundled SFX entries, got ${entries.length}`);
+      softAssert(entries.length >= 40, `Expected >= 40 bundled SFX entries, got ${entries.length}`);
 
       const keys = new Set(entries.map(([k]) => k));
       softAssert(keys.has('hit') || keys.has('heavy_slam'), 'Bundled SFX should cover hit/impact SFX');
@@ -729,6 +729,13 @@ async function main() {
       const licenseText = await fs.readFile(licensePath, 'utf8').catch(() => '');
       softAssert(licenseText.length > 50, 'docs/AUDIO_LICENSES.md must exist and be non-empty');
       softAssert(/CC0\s*1\.0/i.test(licenseText), 'docs/AUDIO_LICENSES.md must explicitly document CC0 1.0 licensing');
+      for (const [key, relPath] of entries) {
+        const baseName = path.basename(relPath);
+        softAssert(
+          licenseText.includes(baseName),
+          `docs/AUDIO_LICENSES.md missing provenance row for ${key} (${baseName})`
+        );
+      }
     });
 
     // -------------------------------------------------------------------------

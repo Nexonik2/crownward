@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { soundEngine } from '../game/audio';
 import {
   CARD_DEFS,
   COMMANDER_DEFS,
@@ -533,7 +534,10 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
               onBlur={() => setWaveIntelHover(false)}
               onClick={() => {
                 setWaveIntelHover(false);
-                setWaveIntelOpen((v) => !v);
+                setWaveIntelOpen((v) => {
+                  soundEngine.playUiTap(v ? 'modal_close' : 'modal_open');
+                  return !v;
+                });
               }}
             >
               <GameIcon id={hud.isBoss ? 'boss' : hud.isMiniboss ? 'swords' : 'wave'} size={17} />
@@ -570,7 +574,12 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
             </button>
             <button
               className={`btn btn-icon ${decreesOpen ? 'btn-primary' : ''}`}
-              onClick={() => setDecreesOpen((v) => !v)}
+              onClick={() =>
+                setDecreesOpen((v) => {
+                  soundEngine.playUiTap(v ? 'modal_close' : 'modal_open');
+                  return !v;
+                })
+              }
               title="View Active Decrees"
             >
               <GameIcon id="scroll" size={16} /> <span>{pickedPerks.length}</span>
@@ -868,7 +877,11 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     } ${isDragging ? 'dragging' : ''}`}
                     style={{ '--card-accent': def.accentColor } as React.CSSProperties}
                     onPointerDown={(e) => {
-                      if (!item.affordable || e.isPrimary === false || dragRef.current !== null) return;
+                      if (e.isPrimary === false || dragRef.current !== null) return;
+                      if (!item.affordable) {
+                        soundEngine.playDeny();
+                        return;
+                      }
                       e.preventDefault();
                       dragRef.current = {
                         idx,
@@ -1109,7 +1122,10 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       className={`perk-card perk-rarity-${rolledRarity} ${
                         isSelected ? 'perk-selected' : ''
                       }`}
-                      onClick={() => setSelectedPerkId(perk.id)}
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setSelectedPerkId(perk.id);
+                      }}
                       onDoubleClick={() => onPickPerk(perk.id)}
                     >
                       <span className="perk-watermark" aria-hidden="true">
