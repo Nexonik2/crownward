@@ -236,6 +236,7 @@ async function main() {
         DEPLOY_MAX_Y,
         isInsideKeepFootprint,
         computeUnitSpawnPositions,
+        computeMobileUnitVisualScale,
         getCommanderAnchorPos,
         getCardSummonArchetype,
         getUnitAttackSound,
@@ -2179,6 +2180,22 @@ async function main() {
             engMax.viewScale >= 0.39,
             `390x664 mobile battle viewScale must be >= 0.39 (larger zoom), got ${engMax.viewScale}`
           );
+          check(
+            computeMobileUnitVisualScale(1280, 44) === 1.0 &&
+              computeMobileUnitVisualScale(560, 56) === 1.0 &&
+              computeMobileUnitVisualScale(390, 44) === 1.45 &&
+              computeMobileUnitVisualScale(390, 56) === 1.45 &&
+              computeMobileUnitVisualScale(390, 66) === 1.35 &&
+              computeMobileUnitVisualScale(390, 88) === 1.22,
+            `computeMobileUnitVisualScale mismatch across desktop/mobile tiers`
+          );
+          for (const worldId of WORLD_ORDER) {
+            const bhw = EXPEDITIONS[worldId].layout?.bridgeHalfWidths ?? [];
+            check(
+              bhw.length === 2 && bhw[0] >= 84 && bhw[1] >= 84,
+              `${worldId} bridgeHalfWidths must both be >= 84, got ${JSON.stringify(bhw)}`
+            );
+          }
           for (const p of PERK_DEFS) {
             engMax.ownedPerks.set(p.id, p.maxLevel);
           }
@@ -2830,11 +2847,17 @@ async function main() {
       // Probe R19: SFX Pass Routing, Variety & Jingle Coverage
       // =======================================================================
       await runProbe('Probe R19: SFX Pass Routing, Variety & Jingle Coverage', async () => {
-        // 1. Catalog parity (44 bundled WAVs)
+        // 1. Catalog parity (48 bundled WAVs)
         const bundledKeys = Object.keys(BUNDLED_SFX_FILES);
         const catalogSfx = soundEngine.getAudioDebugCatalog().filter((e) => e.kind === 'sfx');
-        check(bundledKeys.length === 44, `Expected 44 BUNDLED_SFX_FILES keys, got ${bundledKeys.length}`);
-        check(catalogSfx.length === 44, `Expected 44 SFX catalog entries, got ${catalogSfx.length}`);
+        check(bundledKeys.length === 48, `Expected 48 BUNDLED_SFX_FILES keys, got ${bundledKeys.length}`);
+        check(catalogSfx.length === 48, `Expected 48 SFX catalog entries, got ${catalogSfx.length}`);
+        for (const newKey of ['card_place', 'scroll_open', 'ko_goblin', 'ko_brute']) {
+          check(
+            newKey in BUNDLED_SFX_FILES,
+            `Missing upgraded foley key '${newKey}' in BUNDLED_SFX_FILES`
+          );
+        }
 
         // 2. Smoke-test every new public SoundEngine method in headless Node mode (must never throw)
         const smokeCalls = [
@@ -2867,8 +2890,22 @@ async function main() {
           ['playShatter', () => soundEngine.playShatter()],
           ['playTowerDestroy', () => soundEngine.playTowerDestroy(true)],
           ['playOvertimeTick', () => soundEngine.playOvertimeTick(2)],
+          ['playEnemyDeath goblin', () => soundEngine.playEnemyDeath(false, 'goblin')],
+          ['playEnemyDeath orc', () => soundEngine.playEnemyDeath(false, 'orc')],
+          ['playEnemyDeath boss', () => soundEngine.playEnemyDeath(true, 'boss')],
           ['previewSfxSample', () => soundEngine.previewSfxSample('ui_click')],
         ];
+        soundEngine.setMusicMuted(true);
+        check(soundEngine.isMusicMuted() === true, 'setMusicMuted(true) must set isMusicMuted() true');
+        soundEngine.unlock();
+        soundEngine.setUserMuted(false);
+        check(
+          soundEngine.isMusicMuted() === true,
+          'musicMuted must stay true after unlock() and setUserMuted(false)'
+        );
+        soundEngine.setMusicMuted(false);
+        check(soundEngine.isMusicMuted() === false, 'setMusicMuted(false) must restore musicMuted to false');
+        check(typeof soundEngine.dispose === 'function', 'soundEngine.dispose() must be defined for HMR cleanup');
         for (const [label, fn] of smokeCalls) {
           let threw = null;
           try {
@@ -3066,6 +3103,117 @@ async function main() {
           Object.assign(soundEngine, savedMethods);
           engSfx.destroy();
         }
+      });
+
+      // =======================================================================
+      // Probe R20: Mobile Playtest Regressions (Citadel DPR Reset, Building Click
+      //            Isolation, Sticky Footers, Wave Tile Style)
+      // =======================================================================
+      await runProbe('Probe R20: Mobile Playtest Regressions', async () => {
+        // 1. Citadel canvas DPR transform reset even when backing dimensions already match
+        const prevDpr = globalThis.window.devicePixelRatio;
+        globalThis.window.devicePixelRatio = 2;
+        const canvasR20 = createMockCanvas(390, 664);
+        canvasR20.width = 780;
+        canvasR20.height = 1328;
+        const origGetCtx = canvasR20.getContext.bind(canvasR20);
+        const transformCalls = [];
+        let staleTransform = [2, 0, 0, 2, 0, 0];
+        canvasR20.getContext = (type) => {
+          const ctx = origGetCtx(type);
+          ctx.setTransform = (a, b, c, d, e, f) => {
+            transformCalls.push([a, b, c, d, e, f]);
+            staleTransform = [a, b, c, d, e, f];
+          };
+          return ctx;
+        };
+
+        const dR20 = new CastleDioramaEngine(canvasR20, createDefaultSave(), {
+          onSelectBuilding: () => {},
+          onSelectFactionMonument: () => {},
+        });
+        try {
+          check(
+            transformCalls.length >= 1 &&
+              staleTransform.join(',') === '1,0,0,1,0,0',
+            `CastleDioramaEngine constructor must reset ctx transform to identity, got ${JSON.stringify(transformCalls)}`
+          );
+          // Simulate stale 2x transform left behind by ExpeditionEngine
+          transformCalls.length = 0;
+          staleTransform = [2, 0, 0, 2, 0, 0];
+          dR20.render();
+          check(
+            transformCalls.length >= 1 &&
+              staleTransform.join(',') === '1,0,0,1,0,0',
+            `CastleDioramaEngine.render() must reset ctx transform to identity even when canvas size matches, got ${JSON.stringify(transformCalls)}`
+          );
+        } finally {
+          dR20.destroy();
+          globalThis.window.devicePixelRatio = prevDpr;
+        }
+
+        // 2. App.tsx distinct canvas keys & stable callbacks
+        const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+        check(
+          appSrc.includes('key="castle-canvas"') && appSrc.includes('key="expedition-canvas"'),
+          'App.tsx must assign distinct React keys to castle and expedition canvases'
+        );
+        check(
+          appSrc.includes('handleDismissLockedFaction = useCallback') &&
+            appSrc.includes('handleConsumeOpenCardsReq = useCallback') &&
+            appSrc.includes('onConsumeOpenCardsReq={handleConsumeOpenCardsReq}'),
+          'App.tsx must stabilize onDismissLockedFaction and onConsumeOpenCardsReq via useCallback'
+        );
+
+        // 3. CastleHUD.tsx nonce guard & consumption on openCardsFactionReq
+        const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+        check(
+          castleHudSrc.includes('lastHandledCardsReqNonceRef') &&
+            castleHudSrc.includes('onConsumeOpenCardsReq?.()'),
+          'CastleHUD.tsx must guard openCardsFactionReq with lastHandledCardsReqNonceRef and consume it'
+        );
+
+        // 4. ExpeditionHUD.tsx pinned boon footer outside .modal-scroll-body
+        const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+        const perkStart = expHudSrc.indexOf('className="modal-card perk-modal-card"');
+        const perkFooterIdx = expHudSrc.indexOf('modal-footer perk-confirm-footer', perkStart);
+        const perkScrollOpenIdx = expHudSrc.indexOf('className="modal-scroll-body"', perkStart);
+        const perkChunkBeforeFooter = expHudSrc.slice(perkScrollOpenIdx, perkFooterIdx);
+        // Count <div> vs </div> balancing — footer must appear after .modal-scroll-body closes
+        check(
+          perkStart !== -1 && perkFooterIdx > perkScrollOpenIdx,
+          'ExpeditionHUD.tsx must render modal-footer perk-confirm-footer after .modal-scroll-body'
+        );
+        const openDivs = (perkChunkBeforeFooter.match(/<div\b/g) || []).length;
+        const closeDivs = (perkChunkBeforeFooter.match(/<\/div>/g) || []).length;
+        check(
+          openDivs === closeDivs,
+          `ExpeditionHUD.tsx perk-confirm-footer must be a sibling outside .modal-scroll-body (open=${openDivs}, close=${closeDivs})`
+        );
+
+        // 5. CastleHUD.tsx Wave tile uses .selected (not btn-primary) & pins .wave-picker-actions in .modal-footer
+        const waveBtnMatch = castleHudSrc.match(/className=\{`btn checkpoint-cell [^`]+`\}/);
+        check(
+          Boolean(waveBtnMatch) &&
+            waveBtnMatch[0].includes('selected') &&
+            !waveBtnMatch[0].includes('btn-primary'),
+          `Starting wave .checkpoint-cell must use .selected instead of btn-primary, got ${waveBtnMatch?.[0]}`
+        );
+        const waveFooterIdx = castleHudSrc.indexOf('<div className="modal-footer">\n                  <div className="wave-picker-actions">');
+        check(
+          waveFooterIdx !== -1,
+          'CastleHUD.tsx must render .wave-picker-actions inside .modal-footer'
+        );
+
+        // 6. styles.css .checkpoint-cell.selected shares background with unlocked (no override)
+        const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+        const selectedRule = cssSrc.match(/\.checkpoint-cell\.selected\s*\{([^}]*)\}/);
+        check(
+          Boolean(selectedRule) &&
+            !/background\s*:/.test(selectedRule[1]) &&
+            /border\s*:/.test(selectedRule[1]),
+          '.checkpoint-cell.selected must inherit background and differentiate via border only'
+        );
       });
     } finally {
       restoreGlobals();

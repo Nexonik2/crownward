@@ -587,6 +587,9 @@ export class CastleDioramaEngine {
     cancelAnimationFrame(this.rafId);
     this.canvas.style.cursor = 'default';
     window.removeEventListener('resize', this.handleResize);
+    if (typeof window !== 'undefined' && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', this.handleResize);
+    }
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
@@ -595,6 +598,9 @@ export class CastleDioramaEngine {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
+    if (typeof window !== 'undefined' && window.visualViewport) {
+      window.visualViewport.addEventListener('resize', this.handleResize);
+    }
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
@@ -609,6 +615,9 @@ export class CastleDioramaEngine {
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
+    }
+    if (typeof this.ctx.setTransform === 'function') {
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
   };
 
@@ -954,6 +963,10 @@ export class CastleDioramaEngine {
 
   private render(): void {
     const ctx = this.ctx;
+    this.handleResize();
+    if (typeof ctx.setTransform === 'function') {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
     const w = this.canvas.width;
     const h = this.canvas.height;
     this.computeCamera();

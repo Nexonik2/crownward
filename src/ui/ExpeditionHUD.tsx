@@ -1167,30 +1167,30 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   );
                 })}
               </div>
+            </div>
 
-              <div className="perk-confirm-footer">
-                {hud.bossChest ? (
-                  <button type="button" className="btn btn-primary" onClick={onCashOut}>
-                    <GameIcon id="keep" size={16} /> Cash Out
-                  </button>
-                ) : (
-                  <div className="muted-text" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    {selectedPerkChoice
-                      ? 'Tap "Claim & Fight" to confirm'
-                      : 'Tap a Decree card above to select'}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-green"
-                  disabled={!selectedPerkChoice}
-                  onClick={() => {
-                    if (selectedPerkChoice) onPickPerk(selectedPerkChoice.perk.id);
-                  }}
-                >
-                  {selectedPerkChoice ? 'Claim & Fight' : 'Pick a Decree'}
+            <div className="modal-footer perk-confirm-footer">
+              {hud.bossChest ? (
+                <button type="button" className="btn btn-primary" onClick={onCashOut}>
+                  <GameIcon id="keep" size={16} /> Cash Out
                 </button>
-              </div>
+              ) : (
+                <div className="muted-text" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {selectedPerkChoice
+                    ? 'Tap "Claim & Fight" to confirm'
+                    : 'Tap a Decree card above to select'}
+                </div>
+              )}
+              <button
+                type="button"
+                className="btn btn-green"
+                disabled={!selectedPerkChoice}
+                onClick={() => {
+                  if (selectedPerkChoice) onPickPerk(selectedPerkChoice.perk.id);
+                }}
+              >
+                {selectedPerkChoice ? 'Claim & Fight' : 'Pick a Decree'}
+              </button>
             </div>
           </div>
         </div>
@@ -1242,11 +1242,13 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 ))}
               </div>
 
-              <div className="muted-text" style={{ marginBottom: 16 }}>
+              <div className="muted-text" style={{ marginBottom: 4 }}>
                 Run Score: <strong style={{ color: 'var(--gold)' }}>{finalResult.runScore}</strong> ·
                 Enemies Defeated: <strong>{finalResult.enemiesKilled}</strong>
               </div>
+            </div>
 
+            <div className="modal-footer">
               <button
                 className="btn btn-primary"
                 style={{ width: '100%', padding: '12px 16px' }}

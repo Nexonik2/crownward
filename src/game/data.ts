@@ -3160,7 +3160,7 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     enemyGateSpriteKey: 'gate_sylvan',
     layout: {
       laneX: [210, 630],
-      bridgeHalfWidths: [72, 72],
+      bridgeHalfWidths: [84, 84],
       bgSpriteKey: 'bg_elven_greatwood',
     },
     recommendedKeepLevel: 1,
@@ -3273,7 +3273,7 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     enemyGateSpriteKey: 'gate_solar',
     layout: {
       laneX: [238, 596],
-      bridgeHalfWidths: [42, 92],
+      bridgeHalfWidths: [84, 92],
       bgSpriteKey: 'bg_spartan_sun_gorge',
     },
     recommendedKeepLevel: 2,
@@ -3409,7 +3409,7 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     enemyGateSpriteKey: 'gate_orcs',
     layout: {
       laneX: [232, 608],
-      bridgeHalfWidths: [68, 68],
+      bridgeHalfWidths: [84, 84],
       crossroadCenter: { y: 670, pullStrength: 0.52 },
       bgSpriteKey: 'bg_orc_war_marsh',
     },
@@ -3545,7 +3545,7 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     enemyGateSpriteKey: 'gate_pyre',
     layout: {
       laneX: [230, 610],
-      bridgeHalfWidths: [68, 68],
+      bridgeHalfWidths: [84, 84],
       laneBuffs: ['haste', 'ward'],
       bgSpriteKey: 'bg_wizard_ember_spire',
     },

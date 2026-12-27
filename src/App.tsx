@@ -39,6 +39,7 @@ const StudioRouteShell: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.classList.add('studio-mode');
+    soundEngine.setMusicMuted(true);
     if (window.location.pathname.endsWith('/studio/')) {
       window.history.replaceState(null, '', '/studio');
     }
@@ -48,6 +49,7 @@ const StudioRouteShell: React.FC = () => {
     });
     return () => {
       cancelled = true;
+      soundEngine.setMusicMuted(false);
       document.documentElement.classList.remove('studio-mode');
     };
   }, []);
@@ -610,6 +612,14 @@ const GameApp: React.FC = () => {
     });
   };
 
+  const handleDismissLockedFaction = useCallback(() => {
+    setSelectedLockedFaction(null);
+  }, []);
+
+  const handleConsumeOpenCardsReq = useCallback(() => {
+    setOpenCardsFactionReq(null);
+  }, []);
+
   const handleStartExpedition = (
     id: ExpeditionId,
     startWave: number,
@@ -617,6 +627,7 @@ const GameApp: React.FC = () => {
   ) => {
     soundEngine.playWaveStart();
     setSelectedLockedFaction(null);
+    setOpenCardsFactionReq(null);
     setUserPaused(false);
     setActiveExpedition({ id, startWave, resumeCheckpoint });
     setScene('expedition');
@@ -626,6 +637,7 @@ const GameApp: React.FC = () => {
     soundEngine.playClick();
     soundEngine.setMusicMode('castle');
     setUserPaused(false);
+    setOpenCardsFactionReq(null);
     setExpeditionHud(null);
     setExpeditionResult(null);
     setActiveExpedition(null);
@@ -653,7 +665,7 @@ const GameApp: React.FC = () => {
     <div className="game-shell">
       {scene === 'castle' ? (
         <>
-          <canvas ref={castleCanvasRef} className="game-canvas" />
+          <canvas key="castle-canvas" ref={castleCanvasRef} className="game-canvas" />
           <CastleHUD
             save={save}
             selectedBuilding={selectedBuilding}
@@ -673,7 +685,8 @@ const GameApp: React.FC = () => {
             onUpgradeCard={handleUpgradeCard}
             onToggleDeckCard={handleToggleDeckCard}
             onStartExpedition={handleStartExpedition}
-            onDismissLockedFaction={() => setSelectedLockedFaction(null)}
+            onDismissLockedFaction={handleDismissLockedFaction}
+            onConsumeOpenCardsReq={handleConsumeOpenCardsReq}
             onSelectBuilding={(id) => {
               setSelectedLockedFaction(null);
               setSelectedBuilding(id);
@@ -683,7 +696,7 @@ const GameApp: React.FC = () => {
         </>
       ) : (
         <>
-          <canvas ref={expCanvasRef} className="game-canvas" />
+          <canvas key="expedition-canvas" ref={expCanvasRef} className="game-canvas" />
           {expeditionHud && (
             <ExpeditionHUD
               hud={expeditionHud}
@@ -724,30 +737,30 @@ const GameApp: React.FC = () => {
               <h2 className="title-serif" style={{ marginBottom: 8 }}>
                 {systemPaused ? 'Game Paused' : 'Expedition Paused'}
               </h2>
-              <p className="muted-text" style={{ marginBottom: 16 }}>
+              <p className="muted-text" style={{ marginBottom: 4 }}>
                 {systemPaused
                   ? 'Waiting for YouTube Playables resume signal.'
                   : 'Your castle and battlefield await your command.'}
               </p>
-              {!systemPaused && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => {
-                      setUserPaused(false);
-                      expEngineRef.current?.setUserPaused(false);
-                    }}
-                  >
-                    Resume
-                  </button>
-                  {scene === 'expedition' && (
-                    <button className="btn btn-danger" onClick={handleReturnToCastle}>
-                      Back to Castle
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
+            {!systemPaused && (
+              <div className="modal-footer" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setUserPaused(false);
+                    expEngineRef.current?.setUserPaused(false);
+                  }}
+                >
+                  Resume
+                </button>
+                {scene === 'expedition' && (
+                  <button className="btn btn-danger" onClick={handleReturnToCastle}>
+                    Back to Castle
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

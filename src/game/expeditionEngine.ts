@@ -622,6 +622,16 @@ export function getCommanderAnchorPos(keepLevel: number): { x: number; footY: nu
   };
 }
 
+export function computeMobileUnitVisualScale(
+  viewportW: number,
+  baseDrawSize: number
+): number {
+  if (viewportW >= 560) return 1.0;
+  if (baseDrawSize >= 78) return 1.22;
+  if (baseDrawSize >= 64) return 1.35;
+  return 1.45;
+}
+
 export function isInsideKeepFootprint(x: number, y: number, pad = 0): boolean {
   return (
     x >= KEEP_FOOTPRINT.minX - pad &&
@@ -1633,7 +1643,7 @@ export class ExpeditionEngine {
   }
 
   private getBridgeHalfW(lane: 0 | 1): number {
-    return this.def.layout?.bridgeHalfWidths?.[lane] ?? 72;
+    return this.def.layout?.bridgeHalfWidths?.[lane] ?? 84;
   }
 
   private getLaneBuff(lane: 0 | 1): 'haste' | 'ward' | null {
@@ -3872,7 +3882,7 @@ export class ExpeditionEngine {
 
     if (u.team === 'enemy') {
       const def = ENEMY_DEFS[u.unitKind as EnemyType];
-      soundEngine.playEnemyDeath(u.isBoss);
+      soundEngine.playEnemyDeath(u.isBoss, u.unitKind);
       this.enemiesKilled++;
       this.runScore += def?.scoreValue ?? 20;
     } else {
@@ -5585,7 +5595,7 @@ export class ExpeditionEngine {
         const usingFallback = Boolean(def.walkSpriteKey && !spriteRegistry.get(def.walkSpriteKey));
         if (sheet && sheet.width > 0) {
           const sortedPos = [...positions].sort((a, b) => a.y - b.y);
-          const mobileUnitScale = this.viewportW < 560 ? 1.12 : 1.0;
+          const mobileUnitScale = computeMobileUnitVisualScale(this.viewportW, def.drawSize);
           ctx.globalAlpha = valid ? 0.78 : 0.48;
           for (const pos of sortedPos) {
             drawAnimatedWalkSprite(
@@ -5605,7 +5615,9 @@ export class ExpeditionEngine {
 
         if (positions.length > 1) {
           const minPosY = positions.reduce((acc, pos) => Math.min(acc, pos.y), py);
-          const pillY = Math.max(84, minPosY - def.drawSize - 10);
+          const previewDrawSize =
+            def.drawSize * computeMobileUnitVisualScale(this.viewportW, def.drawSize);
+          const pillY = Math.max(84, minPosY - previewDrawSize - 10);
           ctx.fillStyle = valid ? 'rgba(18, 26, 40, 0.88)' : 'rgba(60, 18, 20, 0.9)';
           ctx.strokeStyle = valid ? '#73c6ff' : '#ff6b6b';
           ctx.lineWidth = 2;
@@ -6314,9 +6326,9 @@ export class ExpeditionEngine {
     for (const u of sorted) {
       const footY = u.y + u.radius * 0.65;
 
-      // Rampage max-stack glow swell + mobile readability boost
+      // Rampage max-stack glow swell + adaptive mobile readability boost
       const maxRampage = u.team === 'player' && u.rampageStacks >= 3;
-      const mobileUnitScale = this.viewportW < 560 ? 1.12 : 1.0;
+      const mobileUnitScale = computeMobileUnitVisualScale(this.viewportW, u.drawSize);
       const drawSize = (maxRampage ? u.drawSize * 1.12 : u.drawSize) * mobileUnitScale;
 
       // High-readability team ground ring
@@ -6494,7 +6506,7 @@ export class ExpeditionEngine {
           ctx.fillText(
             '★',
             u.x + Math.cos(ang) * 16,
-            footY - u.drawSize + 2 + Math.sin(ang) * 5
+            footY - drawSize + 2 + Math.sin(ang) * 5
           );
         }
       }
@@ -6504,7 +6516,7 @@ export class ExpeditionEngine {
         this.drawHpBar(
           ctx,
           u.x,
-          footY - u.drawSize + 4,
+          footY - drawSize + 4,
           u.isBoss ? 68 : 34,
           u.hp / Math.max(1, u.maxHp),
           u.team === 'player' ? '#4aa8ff' : '#ef5350'
@@ -6523,7 +6535,7 @@ export class ExpeditionEngine {
         sheet,
         k.x,
         k.y,
-        k.drawSize,
+        k.drawSize * computeMobileUnitVisualScale(this.viewportW, k.drawSize),
         k.facingLeft,
         k.rotation,
         ratio,

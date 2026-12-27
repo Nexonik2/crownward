@@ -488,7 +488,12 @@ const AssetStudio: React.FC = () => {
   const [liveFrame, setLiveFrame] = useState(0);
   const [gateBackdrop, setGateBackdrop] = useState<'arena' | 'checker'>('checker');
   const [propBackdrop, setPropBackdrop] = useState<'arena' | 'checker'>('checker');
-  const [activeMusicPreview, setActiveMusicPreview] = useState<string>('castle');
+  const [activeMusicPreview, setActiveMusicPreview] = useState<string | null>(null);
+  const [studioMusicMuted, setStudioMusicMuted] = useState(true);
+  const [studioAllMuted, setStudioAllMuted] = useState(false);
+  const [audioTopic, setAudioTopic] = useState<
+    'all' | 'wave' | 'boons' | 'citadel' | 'cards' | 'spells' | 'attacks' | 'hits' | 'raw'
+  >('all');
   const [audioCatalog, setAudioCatalog] = useState<AudioDebugEntry[]>(() =>
     soundEngine.getAudioDebugCatalog()
   );
@@ -652,9 +657,12 @@ const AssetStudio: React.FC = () => {
     }
   }, [editingKey, pausedFrame, currentSheetCfg, currentFrameCfg]);
 
-  // Probe drop-in .mp3 audio samples only when Audio tab is active
+  // Default music off inside Audio tab so auditioning SFX never triggers background music
   useEffect(() => {
     if (tab !== 'audio') return;
+    soundEngine.setMusicMuted(true);
+    setStudioMusicMuted(true);
+    setActiveMusicPreview(null);
     let active = true;
     setAudioProbing(true);
     void soundEngine.probeAudioSamples().then((catalog) => {
@@ -664,6 +672,7 @@ const AssetStudio: React.FC = () => {
     });
     return () => {
       active = false;
+      soundEngine.setMusicMuted(true);
     };
   }, [tab]);
 
@@ -2182,7 +2191,101 @@ const AssetStudio: React.FC = () => {
         )}
 
         {/* ================= AUDIO TAB ================= */}
-        {tab === 'audio' && (
+        {tab === 'audio' && (() => {
+          const previewSfx = (playFn: () => void) => {
+            soundEngine.setUserMuted(false);
+            setStudioAllMuted(false);
+            soundEngine.unlock();
+            playFn();
+          };
+          const showTopic = (id: typeof audioTopic) =>
+            audioTopic === 'all' || audioTopic === id;
+          const renderButtons = (
+            items: Array<[string, () => void]>,
+            glyph: string
+          ) => (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {items.map(([label, playFn]) => (
+                <button
+                  key={label}
+                  style={{ ...btnStyle(false), padding: '7px 11px' }}
+                  onClick={() => previewSfx(playFn)}
+                >
+                  {glyph} {label}
+                </button>
+              ))}
+            </div>
+          );
+          const subLabelStyle: React.CSSProperties = {
+            fontSize: 11,
+            fontWeight: 700,
+            color: '#94a3b8',
+            textTransform: 'uppercase',
+            letterSpacing: '0.05em',
+            marginBottom: 6,
+          };
+          const sfxEntries = audioCatalog.filter((e) => e.kind === 'sfx');
+          const rawGroups: Array<{ title: string; entries: AudioDebugEntry[] }> = [
+            { title: 'Attacks', entries: sfxEntries.filter((e) => e.key.startsWith('attack_')) },
+            {
+              title: 'On-Hit & Impacts',
+              entries: sfxEntries.filter(
+                (e) =>
+                  e.key === 'hit' ||
+                  e.key.startsWith('hit_') ||
+                  e.key === 'shield_break' ||
+                  e.key === 'heavy_slam'
+              ),
+            },
+            {
+              title: 'Spells & Combat Effects',
+              entries: sfxEntries.filter((e) =>
+                ['deploy_spell', 'frost', 'fireball', 'heal', 'crit'].includes(e.key)
+              ),
+            },
+            {
+              title: 'Summons & Deploy',
+              entries: sfxEntries.filter(
+                (e) =>
+                  (e.key.startsWith('deploy_') && e.key !== 'deploy_spell') ||
+                  e.key.startsWith('summon_') ||
+                  e.key === 'card_place'
+              ),
+            },
+            {
+              title: 'Caches & Deaths',
+              entries: sfxEntries.filter(
+                (e) =>
+                  e.key.startsWith('cache_') ||
+                  e.key.startsWith('death_') ||
+                  e.key.startsWith('ko_')
+              ),
+            },
+            {
+              title: 'UI, Loot & Jingles',
+              entries: sfxEntries.filter(
+                (e) =>
+                  e.key.startsWith('ui_') ||
+                  e.key.startsWith('jingle_') ||
+                  e.key === 'coin_plunder' ||
+                  e.key === 'scroll_open'
+              ),
+            },
+          ];
+
+          const topicPills: Array<[typeof audioTopic, string]> = [
+            ['all', 'All Topics'],
+            ['wave', 'Wave & Outcome'],
+            ['boons', 'Boons & Loot'],
+            ['citadel', 'Citadel & Armory'],
+            ['cards', 'Cards & Summons'],
+            ['spells', 'Spells (6)'],
+            ['attacks', 'Weapon Attacks'],
+            ['hits', 'On-Hit & Procs'],
+            ['raw', `Raw .wav Samples (${sfxEntries.length})`],
+          ];
+
+          return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={panelStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
@@ -2196,18 +2299,36 @@ const AssetStudio: React.FC = () => {
                 </span>
               </div>
               <div style={{ fontSize: 11.5, color: '#94a3b8', marginBottom: 10 }}>
-                Combat, attack, spell, deploy, and death SFX are bundled as CC0 <code>.wav</code> clips in <code>public/audio/</code> (with procedural fallbacks). Drop optional music loops into <code>public/audio/music_&lt;faction&gt;.mp3</code> (or <code>.wav</code>) and register them in <code>BUNDLED_MUSIC_FILES</code>.
+                Background music starts <strong>muted</strong> here so SFX previews stay isolated. Click any music track to audition it, or click <strong>Stop Music</strong> anytime.
+              </div>
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: '#fde68a',
+                  background: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid rgba(245, 158, 11, 0.3)',
+                  borderRadius: 8,
+                  padding: '7px 10px',
+                  marginBottom: 10,
+                }}
+              >
+                <strong>Suitability Check:</strong> Preserved Wave Start, Overtime Frenzy, Victory Fanfare, Defeat, and Boon Draft Open harp arpeggio; upgraded 31 retro clips to Kenney CC0 foley + 4 new clips (<code>card_place</code>, <code>scroll_open</code>, <code>ko_goblin</code>, <code>ko_brute</code>). Note any key from <strong>Raw .wav Samples ({sfxEntries.length})</strong> you want swapped or tweaked.
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {audioCatalog
                   .filter((e) => e.kind === 'music')
                   .map((e) => {
                     const extLabel = e.dropInPath.endsWith('.wav') ? '.wav' : '.mp3';
+                    const isPlayingTrack = !studioMusicMuted && activeMusicPreview === e.key;
                     return (
                       <button
                         key={e.key}
-                        style={{ ...btnStyle(activeMusicPreview === e.key), display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        style={{ ...btnStyle(isPlayingTrack), display: 'inline-flex', alignItems: 'center', gap: 6 }}
                         onClick={() => {
+                          soundEngine.setUserMuted(false);
+                          setStudioAllMuted(false);
+                          soundEngine.setMusicMuted(false);
+                          setStudioMusicMuted(false);
                           soundEngine.unlock();
                           soundEngine.setMusicMode(e.key as MusicMode);
                           setActiveMusicPreview(e.key);
@@ -2230,29 +2351,48 @@ const AssetStudio: React.FC = () => {
                     );
                   })}
                 <button
-                  style={btnStyle(false)}
-                  onClick={() => soundEngine.setUserMuted(true)}
-                >
-                  🔇 Mute
-                </button>
-                <button
-                  style={btnStyle(false)}
+                  style={btnStyle(studioMusicMuted)}
                   onClick={() => {
-                    soundEngine.setUserMuted(false);
-                    soundEngine.unlock();
+                    soundEngine.setMusicMuted(true);
+                    setStudioMusicMuted(true);
+                    setActiveMusicPreview(null);
                   }}
                 >
-                  🔊 Unmute
+                  🔇 Stop Music
+                </button>
+                <button
+                  style={btnStyle(studioAllMuted)}
+                  onClick={() => {
+                    const next = !studioAllMuted;
+                    setStudioAllMuted(next);
+                    soundEngine.setUserMuted(next);
+                    if (!next) soundEngine.unlock();
+                  }}
+                >
+                  {studioAllMuted ? '🔊 Unmute All' : '🔇 Mute All'}
                 </button>
               </div>
             </div>
 
-            <div style={panelStyle}>
-              <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
-                Progression, Wave &amp; Reward Jingles
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {(
+            {/* Topic Filter Pill Bar */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {topicPills.map(([id, label]) => (
+                <button
+                  key={id}
+                  style={{ ...btnStyle(audioTopic === id), padding: '6px 11px', fontSize: 12 }}
+                  onClick={() => setAudioTopic(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {showTopic('wave') && (
+              <div style={panelStyle}>
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
+                  Wave &amp; Battle Flow (9)
+                </div>
+                {renderButtons(
                   [
                     ['Wave Start', () => soundEngine.playWaveStart()],
                     ['Miniboss Horn', () => soundEngine.playBossWaveStart(false)],
@@ -2261,12 +2401,43 @@ const AssetStudio: React.FC = () => {
                     ['Overtime 2', () => soundEngine.playOvertimeTick(2)],
                     ['Overtime 1', () => soundEngine.playOvertimeTick(1)],
                     ['Overtime Frenzy', () => soundEngine.playOvertimeTick(0)],
+                    ['Victory Fanfare', () => soundEngine.playVictory()],
+                    ['Defeat', () => soundEngine.playDefeat()],
+                  ],
+                  '🎺'
+                )}
+              </div>
+            )}
+
+            {showTopic('boons') && (
+              <div style={panelStyle}>
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
+                  Boons &amp; Siege Plunder (9)
+                </div>
+                {renderButtons(
+                  [
                     ['Boon Draft Open', () => soundEngine.playBoonDraftOpen(false, false)],
                     ['Boon: Common', () => soundEngine.playBoonPick('common')],
                     ['Boon: Rare', () => soundEngine.playBoonPick('rare')],
                     ['Boon: Heroic', () => soundEngine.playBoonPick('heroic')],
                     ['Ambush 10/10!', () => soundEngine.playBoonPick('heroic', { unlockedAmbush: true })],
                     ['Overflow Grant', () => soundEngine.playBoonPick('common', { isOverflowGrant: true })],
+                    ['Siege Plunder', () => soundEngine.playPlunderDrop(false)],
+                    ['Gem Plunder', () => soundEngine.playPlunderDrop(true)],
+                    ['Tower Destroy', () => soundEngine.playTowerDestroy(true)],
+                  ],
+                  '🏆'
+                )}
+              </div>
+            )}
+
+            {showTopic('citadel') && (
+              <div style={panelStyle}>
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
+                  Citadel, Cards &amp; Armory (9)
+                </div>
+                {renderButtons(
+                  [
                     ['Bldg Upgrade', () => soundEngine.playBuildingUpgrade(2, 5)],
                     ['Bldg Lv.5 MAX', () => soundEngine.playBuildingUpgrade(5, 5)],
                     ['Card Unlock', () => soundEngine.playCardUnlock()],
@@ -2276,167 +2447,229 @@ const AssetStudio: React.FC = () => {
                     ['Equip Blessing', () => soundEngine.playArmoryEquip('blessing')],
                     ['Equip Commander', () => soundEngine.playArmoryEquip('commander', 'solar')],
                     ['Swap Monarch', () => soundEngine.playArmoryEquip('monarch')],
-                    ['Siege Plunder', () => soundEngine.playPlunderDrop(false)],
-                    ['Gem Plunder', () => soundEngine.playPlunderDrop(true)],
-                    ['Tower Destroy', () => soundEngine.playTowerDestroy(true)],
-                    ['Victory Fanfare', () => soundEngine.playVictory()],
-                    ['Defeat', () => soundEngine.playDefeat()],
-                  ] as Array<[string, () => void]>
-                ).map(([label, playFn]) => (
-                  <button
-                    key={label}
-                    style={{ ...btnStyle(false), padding: '7px 11px' }}
-                    onClick={() => {
-                      soundEngine.unlock();
-                      soundEngine.setUserMuted(false);
-                      playFn();
-                    }}
-                  >
-                    🎺 {label}
-                  </button>
-                ))}
+                  ],
+                  '🏰'
+                )}
               </div>
-            </div>
+            )}
 
-            <div style={panelStyle}>
-              <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
-                Card UX, Archetype Summons &amp; 6 Spells
+            {showTopic('cards') && (
+              <div style={{ ...panelStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14 }}>
+                  Card Hand UX &amp; Unit Summons (13)
+                </div>
+                <div>
+                  <div style={subLabelStyle}>Hand UX (4)</div>
+                  {renderButtons(
+                    [
+                      ['Card Pickup', () => soundEngine.playCardPickup()],
+                      ['Card Cancel', () => soundEngine.playCardCancel()],
+                      ['Deny / No Mana', () => soundEngine.playDeny()],
+                      ['Mana Full Ping', () => soundEngine.playManaFull()],
+                    ],
+                    '🃏'
+                  )}
+                </div>
+                <div>
+                  <div style={subLabelStyle}>Archetype &amp; Building Summons (9)</div>
+                  {renderButtons(
+                    [
+                      ['Tank (Humans)', () => soundEngine.playUnitSummon('crownward', 'tank')],
+                      ['Swarm (Orcs)', () => soundEngine.playUnitSummon('orcs', 'swarm')],
+                      ['Ranged (Elves)', () => soundEngine.playUnitSummon('sylvan', 'ranged')],
+                      ['Cavalry (Spartans)', () => soundEngine.playUnitSummon('solar', 'cavalry')],
+                      ['Siege (Orcs)', () => soundEngine.playUnitSummon('orcs', 'siege')],
+                      ['Arcane (Wizards)', () => soundEngine.playUnitSummon('pyre', 'arcane')],
+                      ['Healer (Humans)', () => soundEngine.playUnitSummon('crownward', 'healer')],
+                      ['Building Summon', () => soundEngine.playBuildingSummon('crownward')],
+                      ['Spawner Tick', () => soundEngine.playSpawnerTick('orcs')],
+                    ],
+                    '🛡'
+                  )}
+                </div>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {(
+            )}
+
+            {showTopic('spells') && (
+              <div style={panelStyle}>
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
+                  Spells (6)
+                </div>
+                {renderButtons(
                   [
-                    ['Card Pickup', () => soundEngine.playCardPickup()],
-                    ['Card Cancel', () => soundEngine.playCardCancel()],
-                    ['Deny / No Mana', () => soundEngine.playDeny()],
-                    ['Mana Full Ping', () => soundEngine.playManaFull()],
-                    ['Summon: Tank (Humans)', () => soundEngine.playUnitSummon('crownward', 'tank')],
-                    ['Summon: Swarm (Orcs)', () => soundEngine.playUnitSummon('orcs', 'swarm')],
-                    ['Summon: Ranged (Elves)', () => soundEngine.playUnitSummon('sylvan', 'ranged')],
-                    ['Summon: Cavalry (Spartans)', () => soundEngine.playUnitSummon('solar', 'cavalry')],
-                    ['Summon: Siege (Orcs)', () => soundEngine.playUnitSummon('orcs', 'siege')],
-                    ['Summon: Arcane (Wizards)', () => soundEngine.playUnitSummon('pyre', 'arcane')],
-                    ['Summon: Healer (Humans)', () => soundEngine.playUnitSummon('crownward', 'healer')],
-                    ['Building Summon', () => soundEngine.playBuildingSummon('crownward')],
-                    ['Spawner Tick', () => soundEngine.playSpawnerTick('orcs')],
-                    ['Spell: Arrow Rain', () => soundEngine.playSpellCast('arrow_rain')],
-                    ['Spell: Frost Nova', () => soundEngine.playSpellCast('frost_nova')],
-                    ['Spell: Barrel Roll', () => soundEngine.playSpellCast('barrel_roll')],
-                    ['Spell: Starfall', () => soundEngine.playSpellCast('elf_volley')],
-                    ['Spell: Solar Flare', () => soundEngine.playSpellCast('spartan_flare')],
-                    ['Spell: Comet Strike', () => soundEngine.playSpellCast('wiz_fireball')],
-                  ] as Array<[string, () => void]>
-                ).map(([label, playFn]) => (
-                  <button
-                    key={label}
-                    style={{ ...btnStyle(false), padding: '7px 11px' }}
-                    onClick={() => {
-                      soundEngine.unlock();
-                      soundEngine.setUserMuted(false);
-                      playFn();
-                    }}
-                  >
-                    ✨ {label}
-                  </button>
+                    ['Arrow Rain', () => soundEngine.playSpellCast('arrow_rain')],
+                    ['Frost Nova', () => soundEngine.playSpellCast('frost_nova')],
+                    ['Barrel Roll', () => soundEngine.playSpellCast('barrel_roll')],
+                    ['Starfall', () => soundEngine.playSpellCast('elf_volley')],
+                    ['Solar Flare', () => soundEngine.playSpellCast('spartan_flare')],
+                    ['Comet Strike', () => soundEngine.playSpellCast('wiz_fireball')],
+                  ],
+                  '✨'
+                )}
+              </div>
+            )}
+
+            {showTopic('attacks') && (
+              <div style={{ ...panelStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14 }}>
+                  Weapon Attacks (12)
+                </div>
+                <div>
+                  <div style={subLabelStyle}>Melee (5)</div>
+                  {renderButtons(
+                    [
+                      ['Sword', () => soundEngine.playUnitAttack('sword', true)],
+                      ['Heavy Slash', () => soundEngine.playUnitAttack('heavy_slash', true)],
+                      ['Spear', () => soundEngine.playUnitAttack('spear', true)],
+                      ['Blunt', () => soundEngine.playUnitAttack('blunt', true)],
+                      ['Heavy Slam', () => soundEngine.playUnitAttack('heavy_slam', true)],
+                    ],
+                    '⚔'
+                  )}
+                </div>
+                <div>
+                  <div style={subLabelStyle}>Ranged &amp; Magic (7)</div>
+                  {renderButtons(
+                    [
+                      ['Bow', () => soundEngine.playUnitAttack('bow', true)],
+                      ['Crossbow', () => soundEngine.playUnitAttack('crossbow', true)],
+                      ['Javelin', () => soundEngine.playUnitAttack('javelin', true)],
+                      ['Fire', () => soundEngine.playUnitAttack('fire', true)],
+                      ['Arcane', () => soundEngine.playUnitAttack('arcane', true)],
+                      ['Heal Orb', () => soundEngine.playUnitAttack('heal_orb', true)],
+                      ['Boulder', () => soundEngine.playUnitAttack('boulder', false)],
+                    ],
+                    '🏹'
+                  )}
+                </div>
+              </div>
+            )}
+
+            {showTopic('hits') && (
+              <div style={{ ...panelStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14 }}>
+                  On-Hit Materials, Procs &amp; Combat KOs (15)
+                </div>
+                <div>
+                  <div style={subLabelStyle}>Flesh Hits (4)</div>
+                  {renderButtons(
+                    [
+                      ['Slash', () => soundEngine.playCombatHit('slash', 'flesh')],
+                      ['Pierce', () => soundEngine.playCombatHit('pierce', 'flesh')],
+                      ['Fire', () => soundEngine.playCombatHit('fire', 'flesh')],
+                      ['Arcane', () => soundEngine.playCombatHit('arcane', 'flesh')],
+                    ],
+                    '💥'
+                  )}
+                </div>
+                <div>
+                  <div style={subLabelStyle}>Armor &amp; Structures (6)</div>
+                  {renderButtons(
+                    [
+                      ['Heavy Armor Clang', () => soundEngine.playCombatHit('slash', 'armor')],
+                      ['Stone (Tower/Gate)', () => soundEngine.playCombatHit('blunt', 'stone', { heavy: true })],
+                      ['Stone (Keep)', () => soundEngine.playCombatHit('blunt', 'stone', { heavy: true, isAllyTarget: true })],
+                      ['Wood (Cache)', () => soundEngine.playCombatHit('slash', 'wood')],
+                      ['Shield Block', () => soundEngine.playCombatHit('slash', 'shield', { isAllyTarget: true })],
+                      ['Boss Immune', () => soundEngine.playCombatHit('slash', 'immune')],
+                    ],
+                    '🪨'
+                  )}
+                </div>
+                <div>
+                  <div style={subLabelStyle}>Status Procs (2)</div>
+                  {renderButtons(
+                    [
+                      ['Ignite', () => soundEngine.playIgnite()],
+                      ['Armor Shatter', () => soundEngine.playShatter()],
+                    ],
+                    '🔥'
+                  )}
+                </div>
+                <div>
+                  <div style={subLabelStyle}>Combat KOs (3)</div>
+                  {renderButtons(
+                    [
+                      ['KO: Goblin / Swarm', () => soundEngine.previewSfxSample('ko_goblin', 0.56)],
+                      ['KO: Orc Brute', () => soundEngine.previewSfxSample('ko_brute', 0.64)],
+                      ['KO: Boss Giant', () => soundEngine.playEnemyDeath(true)],
+                    ],
+                    '💫'
+                  )}
+                </div>
+              </div>
+            )}
+
+            {showTopic('raw') && (
+              <div style={{ ...panelStyle, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14 }}>
+                  All Bundled CC0 .wav Samples ({sfxEntries.length})
+                </div>
+                {rawGroups.map((group) => (
+                  <div key={group.title}>
+                    <div style={subLabelStyle}>
+                      {group.title} ({group.entries.length})
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 8 }}>
+                      {group.entries.map((e) => {
+                        const extLabel = e.dropInPath.endsWith('.wav') ? '.wav' : '.mp3';
+                        return (
+                          <button
+                            key={e.key}
+                            style={{
+                              ...btnStyle(false),
+                              textAlign: 'left',
+                              padding: '8px 10px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                            }}
+                            onClick={() =>
+                              previewSfx(() => soundEngine.previewSfxSample(e.key as SfxSampleKey))
+                            }
+                          >
+                            <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden', gap: 2 }}>
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                🔊 {e.label}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 10.5,
+                                  fontFamily: 'monospace',
+                                  color: '#94a3b8',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {e.key}
+                              </span>
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                padding: '1px 6px',
+                                borderRadius: 99,
+                                flexShrink: 0,
+                                background: e.loadedSample ? 'rgba(16,185,129,0.22)' : 'rgba(148,163,184,0.18)',
+                                color: e.loadedSample ? '#6ee7b7' : '#cbd5e1',
+                              }}
+                            >
+                              {e.loadedSample ? extLabel : '(synth)'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 ))}
               </div>
-            </div>
-
-            <div style={panelStyle}>
-              <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
-                Typed Attacks &amp; On-Hit Material Matrix
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {(
-                  [
-                    ['Atk: Sword', () => soundEngine.playUnitAttack('sword', true)],
-                    ['Atk: Heavy Slash', () => soundEngine.playUnitAttack('heavy_slash', true)],
-                    ['Atk: Spear', () => soundEngine.playUnitAttack('spear', true)],
-                    ['Atk: Blunt', () => soundEngine.playUnitAttack('blunt', true)],
-                    ['Atk: Heavy Slam', () => soundEngine.playUnitAttack('heavy_slam', true)],
-                    ['Atk: Bow', () => soundEngine.playUnitAttack('bow', true)],
-                    ['Atk: Crossbow', () => soundEngine.playUnitAttack('crossbow', true)],
-                    ['Atk: Javelin', () => soundEngine.playUnitAttack('javelin', true)],
-                    ['Atk: Fire', () => soundEngine.playUnitAttack('fire', true)],
-                    ['Atk: Arcane', () => soundEngine.playUnitAttack('arcane', true)],
-                    ['Atk: Heal Orb', () => soundEngine.playUnitAttack('heal_orb', true)],
-                    ['Atk: Boulder', () => soundEngine.playUnitAttack('boulder', false)],
-                    ['Hit: Slash/Flesh', () => soundEngine.playCombatHit('slash', 'flesh')],
-                    ['Hit: Pierce/Flesh', () => soundEngine.playCombatHit('pierce', 'flesh')],
-                    ['Hit: Fire/Flesh', () => soundEngine.playCombatHit('fire', 'flesh')],
-                    ['Hit: Arcane/Flesh', () => soundEngine.playCombatHit('arcane', 'flesh')],
-                    ['Hit: Armor Clang', () => soundEngine.playCombatHit('slash', 'armor')],
-                    ['Hit: Stone (Tower/Gate)', () => soundEngine.playCombatHit('blunt', 'stone', { heavy: true })],
-                    ['Hit: Stone (Keep)', () => soundEngine.playCombatHit('blunt', 'stone', { heavy: true, isAllyTarget: true })],
-                    ['Hit: Wood (Cache)', () => soundEngine.playCombatHit('slash', 'wood')],
-                    ['Hit: Shield Block', () => soundEngine.playCombatHit('slash', 'shield', { isAllyTarget: true })],
-                    ['Hit: Boss Immune', () => soundEngine.playCombatHit('slash', 'immune')],
-                    ['Proc: Ignite', () => soundEngine.playIgnite()],
-                    ['Proc: Shatter', () => soundEngine.playShatter()],
-                  ] as Array<[string, () => void]>
-                ).map(([label, playFn]) => (
-                  <button
-                    key={label}
-                    style={{ ...btnStyle(false), padding: '7px 11px' }}
-                    onClick={() => {
-                      soundEngine.unlock();
-                      soundEngine.setUserMuted(false);
-                      playFn();
-                    }}
-                  >
-                    ⚔ {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div style={panelStyle}>
-              <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
-                All Bundled CC0 .wav Samples ({audioCatalog.filter((e) => e.kind === 'sfx').length})
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: 8 }}>
-                {audioCatalog
-                  .filter((e) => e.kind === 'sfx')
-                  .map((e) => {
-                    const extLabel = e.dropInPath.endsWith('.wav') ? '.wav' : '.mp3';
-                    return (
-                      <button
-                        key={e.key}
-                        style={{
-                          ...btnStyle(false),
-                          textAlign: 'left',
-                          padding: '8px 10px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                        }}
-                        onClick={() => {
-                          soundEngine.unlock();
-                          soundEngine.setUserMuted(false);
-                          soundEngine.previewSfxSample(e.key as SfxSampleKey);
-                        }}
-                      >
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>🔊 {e.label}</span>
-                        <span
-                          style={{
-                            fontSize: 10,
-                            fontWeight: 700,
-                            padding: '1px 6px',
-                            borderRadius: 99,
-                            flexShrink: 0,
-                            background: e.loadedSample ? 'rgba(16,185,129,0.22)' : 'rgba(148,163,184,0.18)',
-                            color: e.loadedSample ? '#6ee7b7' : '#cbd5e1',
-                          }}
-                        >
-                          {e.loadedSample ? extLabel : '(synth)'}
-                        </span>
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
+            )}
           </div>
-        )}
+          );
+        })()}
       </main>
     </div>
   );

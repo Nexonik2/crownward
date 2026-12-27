@@ -247,6 +247,7 @@ interface CastleHUDProps {
     resumeCheckpoint?: SavedRunCheckpoint | null
   ) => void;
   onDismissLockedFaction?: () => void;
+  onConsumeOpenCardsReq?: () => void;
   onSelectBuilding: (id: CastleBuildingId | null) => void;
 }
 
@@ -430,9 +431,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   onToggleDeckCard,
   onStartExpedition,
   onDismissLockedFaction,
+  onConsumeOpenCardsReq,
   onSelectBuilding,
 }) => {
   const [modal, setModal] = useState<'none' | 'armory' | 'cards' | 'expeditions'>('none');
+  const lastHandledCardsReqNonceRef = useRef<number>(0);
   const [deckFilterTab, setDeckFilterTab] = useState<DeckFilterTab>('all');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [viewMode, setViewMode] = useState<CardViewMode>('simple');
@@ -503,10 +506,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
 
   useEffect(() => {
     if (!openCardsFactionReq) return;
+    if (openCardsFactionReq.nonce === lastHandledCardsReqNonceRef.current) return;
+    lastHandledCardsReqNonceRef.current = openCardsFactionReq.nonce;
     onDismissLockedFaction?.();
     setDeckFilterTab(openCardsFactionReq.faction);
     setModal('cards');
-  }, [openCardsFactionReq, onDismissLockedFaction]);
+    onConsumeOpenCardsReq?.();
+  }, [openCardsFactionReq, onDismissLockedFaction, onConsumeOpenCardsReq]);
 
   useEffect(() => {
     if (modal !== 'expeditions' || selectedWorldId !== null) return;
@@ -2400,12 +2406,12 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                   }}
                 >
                   <div
-                    className="armory-info-popup card-panel"
+                    className="armory-info-popup card-panel has-pinned-footer"
                     onClick={(e) => e.stopPropagation()}
                     role="dialog"
                     aria-modal="true"
                   >
-                    <div className="modal-header" style={{ marginBottom: 8 }}>
+                    <div className="popup-header">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                         <CardPortrait cardId={cardInfoId} size={48} />
                         <div style={{ minWidth: 0 }}>
@@ -2428,42 +2434,44 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       </button>
                     </div>
 
-                    <div className="muted-text" style={{ color: '#f3e5c7', marginBottom: 10 }}>
-                      {def.desc}
-                    </div>
-
-                    <div className="cost-row" style={{ marginTop: 0, marginBottom: 10 }}>
-                      <span className="cost-chip">
-                        <GameIcon id="mana" size={13} /> {def.manaCost} Mana
-                      </span>
-                      <span className="cost-chip">HP {tel.hpDisplay}</span>
-                      <span className="cost-chip">DMG {tel.dmgDisplay}</span>
-                      <span className="cost-chip">DPS {tel.dpsDisplay}</span>
-                      <span className="cost-chip">Atk Spd {tel.atkSpdDisplay}</span>
-                      <span className="cost-chip">Speed {tel.speedDisplay}</span>
-                      <span className="cost-chip">Range {tel.rangeDisplay}</span>
-                      {def.kind === 'unit' && (
-                        <span className="cost-chip">Count ×{stats.spawnCount}</span>
-                      )}
-                      {def.kind === 'building' && (
-                        <span className="cost-chip">Duration {def.buildingDuration ?? 26}s</span>
-                      )}
-                    </div>
-
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 10 }}>
-                      <div className={`trait-line ${level >= 3 ? 'active' : ''}`}>
-                        Lv.3: {def.lv3Trait}
+                    <div className="popup-scroll-body">
+                      <div className="muted-text" style={{ color: '#f3e5c7', marginBottom: 10 }}>
+                        {def.desc}
                       </div>
-                      <div className={`trait-line ${level >= 5 ? 'active' : ''}`}>
-                        Lv.5: {def.lv5Trait}
+
+                      <div className="cost-row" style={{ marginTop: 0, marginBottom: 10 }}>
+                        <span className="cost-chip">
+                          <GameIcon id="mana" size={13} /> {def.manaCost} Mana
+                        </span>
+                        <span className="cost-chip">HP {tel.hpDisplay}</span>
+                        <span className="cost-chip">DMG {tel.dmgDisplay}</span>
+                        <span className="cost-chip">DPS {tel.dpsDisplay}</span>
+                        <span className="cost-chip">Atk Spd {tel.atkSpdDisplay}</span>
+                        <span className="cost-chip">Speed {tel.speedDisplay}</span>
+                        <span className="cost-chip">Range {tel.rangeDisplay}</span>
+                        {def.kind === 'unit' && (
+                          <span className="cost-chip">Count ×{stats.spawnCount}</span>
+                        )}
+                        {def.kind === 'building' && (
+                          <span className="cost-chip">Duration {def.buildingDuration ?? 26}s</span>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                        <div className={`trait-line ${level >= 3 ? 'active' : ''}`}>
+                          Lv.3: {def.lv3Trait}
+                        </div>
+                        <div className={`trait-line ${level >= 5 ? 'active' : ''}`}>
+                          Lv.5: {def.lv5Trait}
+                        </div>
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', gap: 8 }}>
+                    <div className="popup-footer">
                       <button
                         type="button"
                         className={`btn ${inCompare ? 'btn-primary' : ''}`}
-                        style={{ flex: 1, minHeight: 40 }}
+                        style={{ flex: 1, minHeight: 44 }}
                         onClick={() => {
                           setCompareMode(true);
                           toggleCompareCard(cardInfoId);
@@ -2490,6 +2498,15 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         };
         const selectedExp = selectedWorldId ? EXPEDITIONS[selectedWorldId] : null;
         const selectedBestWave = selectedWorldId ? (save.expeditionBestWave[selectedWorldId] ?? 0) : 0;
+        const chosenWave = selectedWorldId ? (selectedStartWaves[selectedWorldId] ?? 1) : 1;
+        const selectedCheckpointSummary =
+          selectedWorldId && chosenWave >= 10
+            ? getCheckpointBaselineSummary(chosenWave)
+            : null;
+        const resumable =
+          selectedWorldId && save.activeRun && save.activeRun.expeditionId === selectedWorldId
+            ? save.activeRun
+            : null;
         const formatMult = (m: number) => m.toFixed(2).replace(/\.?0+$/, '');
         const gateBadgeLabelByFaction: Partial<Record<FactionId, string>> = {
           sylvan: 'Elven Gate',
@@ -2642,35 +2659,27 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     );
                   })}
                 </div>
-              ) : selectedExp ? (() => {
-                const bestWave = save.expeditionBestWave[selectedWorldId] ?? 0;
-                const chosenWave = selectedStartWaves[selectedWorldId] ?? 1;
-                const checkpointSummary =
-                  chosenWave >= 10 ? getCheckpointBaselineSummary(chosenWave) : null;
-                const resumable =
-                  save.activeRun && save.activeRun.expeditionId === selectedWorldId
-                    ? save.activeRun
-                    : null;
-
-                return (
+              ) : selectedExp && selectedWorldId ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div className="wave-grid-label">Select Starting Wave</div>
                     {/* 2x5 Wave Grid (1 + Checkpoints 10..90) */}
                     <div className="checkpoint-grid">
                       {WAVE_START_OPTIONS.map((w) => {
-                        const unlocked = w === 1 || bestWave >= w;
+                        const unlocked = w === 1 || selectedBestWave >= w;
                         const selected = chosenWave === w;
                         return (
                           <button
                             key={w}
                             type="button"
-                            className={`btn checkpoint-cell ${
-                              selected ? 'btn-primary' : unlocked ? 'unlocked' : ''
+                            aria-pressed={selected}
+                            className={`btn checkpoint-cell ${unlocked ? 'unlocked' : ''} ${
+                              selected ? 'selected' : ''
                             }`}
                             disabled={!unlocked}
-                            onClick={() =>
-                              setSelectedStartWaves((prev) => ({ ...prev, [selectedWorldId]: w }))
-                            }
+                            onClick={() => {
+                              soundEngine.playUiTap('tab');
+                              setSelectedStartWaves((prev) => ({ ...prev, [selectedWorldId]: w }));
+                            }}
                           >
                             {unlocked ? (
                               w
@@ -2685,51 +2694,58 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       })}
                     </div>
 
-                    {checkpointSummary && (
+                    {selectedCheckpointSummary && (
                       <div className="checkpoint-shortcut-note">
-                        Headstart Baseline: <strong>{checkpointSummary.label}</strong>
+                        Headstart Baseline: <strong>{selectedCheckpointSummary.label}</strong>
                       </div>
                     )}
+                  </div>
+              ) : null}
+              </div>
 
-                    <div className="wave-picker-actions">
+              {selectedExp && selectedWorldId && (
+                <div className="modal-footer">
+                  <div className="wave-picker-actions">
+                    <button
+                      type="button"
+                      className="btn btn-worlds-back"
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setShowWaveStarsInfo(false);
+                        setSelectedWorldId(null);
+                      }}
+                    >
+                      ‹ All Worlds
+                    </button>
+                    {resumable && (
                       <button
                         type="button"
-                        className="btn btn-worlds-back"
-                        onClick={() => {
-                          soundEngine.playUiTap('tab');
-                          setShowWaveStarsInfo(false);
-                          setSelectedWorldId(null);
-                        }}
-                      >
-                        ‹ All Worlds
-                      </button>
-                      {resumable && (
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          onClick={() => {
-                            closeWorlds();
-                            onStartExpedition(selectedWorldId, resumable.waveNumber, resumable);
-                          }}
-                        >
-                          Resume (Wave: {resumable.waveNumber})
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-green"
+                        className="btn btn-primary"
                         onClick={() => {
                           closeWorlds();
-                          onStartExpedition(selectedWorldId, chosenWave, null);
+                          onStartExpedition(
+                            selectedWorldId,
+                            resumable.waveNumber,
+                            resumable
+                          );
                         }}
                       >
-                        Start (Wave: {chosenWave})
+                        Resume (Wave: {resumable.waveNumber})
                       </button>
-                    </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-green"
+                      onClick={() => {
+                        closeWorlds();
+                        onStartExpedition(selectedWorldId, chosenWave, null);
+                      }}
+                    >
+                      Start (Wave: {chosenWave})
+                    </button>
                   </div>
-                );
-              })() : null}
-              </div>
+                </div>
+              )}
             </div>
 
             {showWaveStarsInfo && selectedExp && (

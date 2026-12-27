@@ -447,6 +447,17 @@ html.studio-mode #root {
   padding-top: clamp(16px, 2vmin, 28px);
 }
 
+.modal-footer {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+  padding: clamp(10px, 1.3vmin, 14px) clamp(16px, 2vmin, 28px)
+    max(clamp(12px, 1.5vmin, 18px), env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(29, 22, 20, 0.94) 0%, rgba(22, 16, 15, 0.99) 100%);
+  border-top: 1px solid rgba(255, 224, 150, 0.18);
+  box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.45);
+}
+
 .modal-card.world-wave-modal {
   background-color: #1a1412;
   background-image: linear-gradient(rgba(26, 20, 18, 0.78), rgba(22, 17, 16, 0.86)), var(--world-bg);
@@ -1230,6 +1241,7 @@ html.studio-mode #root {
   width: min(440px, calc(100vw - 32px));
   max-width: 440px;
   max-height: min(82vh, 560px);
+  max-height: min(84dvh, 560px);
   padding: 20px 22px;
   overflow-y: auto;
   touch-action: pan-y;
@@ -1238,6 +1250,43 @@ html.studio-mode #root {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.armory-info-popup.has-pinned-footer {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.popup-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 10px;
+}
+
+.popup-scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 4px 20px 14px;
+}
+
+.popup-footer {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  padding: 10px 20px max(14px, env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(29, 22, 20, 0.94) 0%, rgba(22, 16, 15, 0.99) 100%);
+  border-top: 1px solid rgba(255, 224, 150, 0.18);
+  box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.42);
 }
 
 .armory-info-lock-badge {
@@ -1321,14 +1370,17 @@ html.studio-mode #root {
 }
 
 .perk-confirm-footer {
-  margin-top: clamp(12px, 1.4vmin, 18px);
-  padding-top: clamp(10px, 1.2vmin, 14px);
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
+}
+
+.perk-confirm-footer:not(.modal-footer) {
+  margin-top: clamp(12px, 1.4vmin, 18px);
+  padding-top: clamp(10px, 1.2vmin, 14px);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .level-meter {
@@ -2798,10 +2850,23 @@ html.studio-mode #root {
   font-size: 14px;
   border-radius: 12px;
   justify-content: center;
+  background: linear-gradient(180deg, rgba(56, 44, 38, 0.88) 0%, rgba(36, 28, 24, 0.94) 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  color: var(--parchment);
 }
 
 .checkpoint-cell.unlocked {
-  border-color: rgba(115, 210, 145, 0.5);
+  border-color: rgba(214, 194, 158, 0.36);
+}
+
+.checkpoint-cell.selected {
+  border: 2.5px solid #ffd54f;
+  color: #ffea9c;
+  font-weight: 900;
+  box-shadow:
+    0 0 0 2px rgba(255, 213, 79, 0.32),
+    0 0 16px rgba(255, 213, 79, 0.5),
+    inset 0 0 10px rgba(255, 213, 79, 0.14);
 }
 
 .wave-picker-actions {
@@ -4380,6 +4445,19 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   .modal-card {
     max-height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     border-radius: 16px;
+  }
+  .modal-footer.perk-confirm-footer {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .modal-footer.perk-confirm-footer .muted-text {
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  .modal-footer.perk-confirm-footer .btn {
+    flex-shrink: 0;
+    min-height: 44px;
+    padding: 9px 14px;
   }
   .mini-deck-slots {
     grid-template-columns: repeat(4, minmax(0, 1fr));
