@@ -459,15 +459,35 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
       dragRef.current = null;
       onCancelCardDrag();
     };
+    const onBlurOrHide = () => {
+      if (dragRef.current !== null) {
+        dragRef.current = null;
+        onCancelCardDrag();
+      }
+    };
+    const onVisChange = () => {
+      if (document.hidden) onBlurOrHide();
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onBlurOrHide);
+    document.addEventListener('visibilitychange', onVisChange);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onBlurOrHide);
+      document.removeEventListener('visibilitychange', onVisChange);
     };
   }, [onBeginCardDrag, onUpdateCardDrag, onEndCardDrag, onCancelCardDrag, onSelectHandCard]);
+
+  useEffect(() => {
+    if (hud.phase !== 'wave' && dragRef.current !== null) {
+      dragRef.current = null;
+      onCancelCardDrag();
+    }
+  }, [hud.phase, onCancelCardDrag]);
 
   const pickedPerks = useMemo(
     () =>
@@ -1077,7 +1097,9 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       ))}
                   </div>
                   <div className="muted-text" style={{ fontSize: 12 }}>
-                    Checkpoint unlocked! Keep pushing or safely bank all loot in your Castle.
+                    {hud.bossChest.checkpointNewlyUnlocked
+                      ? `Checkpoint W${hud.bossChest.waveNumber} unlocked! Keep pushing or safely bank all loot in your Castle.`
+                      : 'Boss War Chest claimed! Keep pushing or safely bank all loot in your Castle.'}
                   </div>
                 </div>
               )}

@@ -27,6 +27,8 @@ import {
   computeKingdomScore,
   ExpeditionId,
   FactionId,
+  getRequiredDeckSize,
+  MAX_DECK_SIZE,
   MonarchGender,
   ResourceKey,
   Resources,
@@ -241,6 +243,7 @@ interface CastleHUDProps {
   onUnlockCard: (cardId: CardId) => void;
   onUpgradeCard: (cardId: CardId) => void;
   onToggleDeckCard: (cardId: CardId) => void;
+  onAutoFillDeck: () => void;
   onStartExpedition: (
     id: ExpeditionId,
     startWave: number,
@@ -429,6 +432,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   onUnlockCard,
   onUpgradeCard,
   onToggleDeckCard,
+  onAutoFillDeck,
   onStartExpedition,
   onDismissLockedFaction,
   onConsumeOpenCardsReq,
@@ -450,7 +454,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
     { kind: 'kit'; id: RoyalKitId } | { kind: 'blessing'; id: string } | null
   >(null);
   const [showWaveStarsInfo, setShowWaveStarsInfo] = useState(false);
+  const [showIncompleteDeckPrompt, setShowIncompleteDeckPrompt] = useState(false);
   const [showAllLevels, setShowAllLevels] = useState(false);
+  const requiredDeckSize = getRequiredDeckSize(save.unlockedCards.length);
+  const missingDeckCards = Math.max(0, requiredDeckSize - save.equippedDeck.length);
+  const isDeckIncomplete = missingDeckCards > 0;
   const worldsScrollRef = useRef<HTMLDivElement | null>(null);
   const [selectedStartWaves, setSelectedStartWaves] = useState<Record<ExpeditionId, number>>({
     elven_greatwood: 1,
@@ -825,7 +833,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
 
         <div className="castle-actions-dock pointer-auto">
           <button
-            className="btn"
+            className={`btn ${isDeckIncomplete ? 'is-deck-incomplete' : ''}`}
             onClick={() => {
               soundEngine.playUiTap('modal_open');
               onDismissLockedFaction?.();
@@ -847,8 +855,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           <button
             className="btn btn-primary"
             onClick={() => {
-              soundEngine.playUiTap('modal_open');
               onDismissLockedFaction?.();
+              if (isDeckIncomplete) {
+                soundEngine.playDeny();
+                setShowIncompleteDeckPrompt(true);
+                return;
+              }
+              soundEngine.playUiTap('modal_open');
               setSelectedWorldId(null);
               setModal('expeditions');
             }}
@@ -1299,9 +1312,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                   <h2 className="title-serif">Cards & Deckbuilder</h2>
                   <div className="deck-header-meta">
                     <span>
-                      Deck: <strong>{save.equippedDeck.length}/8</strong>
-                      {save.equippedDeck.length < 4 ? ' (min 4)' : ''}
+                      Deck: <strong>{save.equippedDeck.length}/{MAX_DECK_SIZE}</strong>
                     </span>
+                    {isDeckIncomplete && (
+                      <span className="deck-incomplete-pill">
+                        Add {missingDeckCards} more to battle
+                      </span>
+                    )}
                     <span className="deck-cmd-pill">
                       <CommanderPortrait commanderId={save.equippedCommander} size={18} />
                       <span>{activeCmd.name}</span>
@@ -1342,22 +1359,14 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       );
                     }
                     const cDef = CARD_DEFS[cid];
-                    const canUnequip = save.equippedDeck.length > 4;
                     return (
                       <button
                         key={cid}
                         type="button"
                         className="mini-deck-slot filled"
                         style={{ '--slot-accent': cDef.accentColor } as React.CSSProperties}
-                        disabled={!canUnequip}
-                        title={
-                          canUnequip
-                            ? `Tap to unequip ${cDef.name}`
-                            : `${cDef.name} (minimum 4 cards required)`
-                        }
-                        aria-label={
-                          canUnequip ? `Unequip ${cDef.name}` : `${cDef.name} in deck`
-                        }
+                        title={`Tap to unequip ${cDef.name}`}
+                        aria-label={`Unequip ${cDef.name}`}
                         onClick={() => onToggleDeckCard(cid)}
                       >
                         <span className="mini-deck-mana">{cDef.manaCost}</span>
@@ -1373,6 +1382,15 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                   <span className="mini-deck-avg-pill">
                     <GameIcon id="mana" size={13} /> Avg Mana: <strong>{avgMana.toFixed(1)}</strong>
                   </span>
+                  {isDeckIncomplete && (
+                    <button
+                      type="button"
+                      className="btn btn-green deck-autofill-btn"
+                      onClick={onAutoFillDeck}
+                    >
+                      Auto-Fill ({requiredDeckSize}/{requiredDeckSize})
+                    </button>
+                  )}
                   <div className="mini-deck-synergies">
                     {activeSynergies.length === 0 ? (
                       <span className="muted-text" style={{ fontSize: 11.5 }}>
@@ -1976,10 +1994,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               <button
                                 type="button"
                                 className={`btn shop-card-equip-btn ${inDeck ? 'btn-primary' : ''}`}
-                                disabled={
-                                  (inDeck && save.equippedDeck.length <= 4) ||
-                                  (!inDeck && save.equippedDeck.length >= 8)
-                                }
+                                disabled={!inDeck && save.equippedDeck.length >= MAX_DECK_SIZE}
                                 onClick={() => onToggleDeckCard(cardId)}
                               >
                                 {inDeck ? '✓ In Deck' : '+ Equip'}
@@ -2152,10 +2167,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                       <button
                                         type="button"
                                         className={`btn stats-action-btn ${inDeck ? 'btn-primary' : ''}`}
-                                        disabled={
-                                          (inDeck && save.equippedDeck.length <= 4) ||
-                                          (!inDeck && save.equippedDeck.length >= 8)
-                                        }
+                                        disabled={!inDeck && save.equippedDeck.length >= MAX_DECK_SIZE}
                                         onClick={() => onToggleDeckCard(cardId)}
                                       >
                                         {inDeck ? 'In Deck' : 'Equip'}
@@ -2340,10 +2352,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                 <button
                                   type="button"
                                   className={`btn shop-card-equip-btn ${inDeck ? 'btn-primary' : ''}`}
-                                  disabled={
-                                    (inDeck && save.equippedDeck.length <= 4) ||
-                                    (!inDeck && save.equippedDeck.length >= 8)
-                                  }
+                                  disabled={!inDeck && save.equippedDeck.length >= MAX_DECK_SIZE}
                                   onClick={() => onToggleDeckCard(cardId)}
                                 >
                                   {inDeck ? '✓ In Deck' : '+ Equip'}
@@ -2722,6 +2731,12 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         type="button"
                         className="btn btn-primary"
                         onClick={() => {
+                          if (isDeckIncomplete) {
+                            soundEngine.playDeny();
+                            closeWorlds();
+                            setShowIncompleteDeckPrompt(true);
+                            return;
+                          }
                           closeWorlds();
                           onStartExpedition(
                             selectedWorldId,
@@ -2737,6 +2752,12 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       type="button"
                       className="btn btn-green"
                       onClick={() => {
+                        if (isDeckIncomplete) {
+                          soundEngine.playDeny();
+                          closeWorlds();
+                          setShowIncompleteDeckPrompt(true);
+                          return;
+                        }
                         closeWorlds();
                         onStartExpedition(selectedWorldId, chosenWave, null);
                       }}
@@ -2808,6 +2829,84 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           </div>
         );
       })()}
+
+      {/* Incomplete Deck Gate Prompt (7A) */}
+      {showIncompleteDeckPrompt && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            soundEngine.playUiTap('modal_close');
+            setShowIncompleteDeckPrompt(false);
+          }}
+        >
+          <div
+            className="modal-card incomplete-deck-modal"
+            style={{ maxWidth: 420 }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="modal-header">
+              <h2 className="title-serif" style={{ fontSize: 20 }}>
+                Deck Incomplete ({save.equippedDeck.length}/{requiredDeckSize})
+              </h2>
+              <button
+                type="button"
+                className="btn btn-icon btn-close"
+                aria-label="Close Incomplete Deck prompt"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  setShowIncompleteDeckPrompt(false);
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="modal-scroll-body">
+              <p className="muted-text" style={{ fontSize: 13.5, lineHeight: 1.5, margin: 0 }}>
+                Add <strong>{missingDeckCards}</strong> more unlocked{' '}
+                {missingDeckCards === 1 ? 'card' : 'cards'} to fill your deck before entering
+                battle. You can pick them manually in the Deckbuilder or auto-fill now.
+              </p>
+            </div>
+            <div className="modal-footer incomplete-deck-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_open');
+                  setShowIncompleteDeckPrompt(false);
+                  setModal('cards');
+                }}
+              >
+                Open Deckbuilder
+              </button>
+              <button
+                type="button"
+                className="btn btn-green"
+                onClick={() => {
+                  onAutoFillDeck();
+                  setShowIncompleteDeckPrompt(false);
+                  setSelectedWorldId(null);
+                  setModal('expeditions');
+                }}
+              >
+                Auto-Fill ({requiredDeckSize}/{requiredDeckSize})
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  setShowIncompleteDeckPrompt(false);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

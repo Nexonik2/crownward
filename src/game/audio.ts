@@ -271,12 +271,53 @@ class SoundEngine {
   private userMuted = false;
   private musicMuted = false;
   private paused = false;
+  private backgrounded = false;
 
   private musicMode: ResolvedMusicMode = 'castle';
   private musicTimer: number | null = null;
   private musicStep = 0;
   private disposed = false;
   private pendingTimers = new Set<number>();
+
+  private readonly onVisibilityChangeBound = () => {
+    if (typeof document !== 'undefined') {
+      this.setBackgrounded(Boolean(document.hidden));
+    }
+  };
+  private readonly onPageHideBound = () => {
+    this.setBackgrounded(true);
+  };
+  private readonly onPageShowBound = () => {
+    if (typeof document !== 'undefined') {
+      this.setBackgrounded(Boolean(document.hidden));
+    } else {
+      this.setBackgrounded(false);
+    }
+  };
+  private readonly onWindowBlurBound = () => {
+    this.setBackgrounded(true);
+  };
+  private readonly onWindowFocusBound = () => {
+    if (typeof document === 'undefined' || !document.hidden) {
+      this.setBackgrounded(false);
+    }
+  };
+
+  constructor() {
+    if (
+      typeof window !== 'undefined' &&
+      typeof document !== 'undefined' &&
+      typeof window.addEventListener === 'function' &&
+      typeof document.addEventListener === 'function'
+    ) {
+      this.backgrounded = Boolean(document.hidden);
+      document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
+      window.addEventListener('pagehide', this.onPageHideBound);
+      window.addEventListener('pageshow', this.onPageShowBound);
+      window.addEventListener('blur', this.onWindowBlurBound);
+      window.addEventListener('focus', this.onWindowFocusBound);
+    }
+  }
 
   // Optional decoded sample cache (key -> AudioBuffer or 'missing')
   private musicBuffers = new Map<ResolvedMusicMode, AudioBuffer | 'missing'>();
@@ -332,19 +373,61 @@ class SoundEngine {
   }
 
   private get canPlay(): boolean {
-    return !this.disposed && this.ytEnabled && !this.userMuted && !this.paused;
+    return !this.disposed && this.ytEnabled && !this.userMuted && !this.paused && !this.backgrounded;
   }
 
-  public dispose(): void {
-    this.disposed = true;
-    this.stopSynthMusicLoop();
-    this.stopSampleMusic();
+  private clearPendingTimers(): void {
     if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
       for (const id of this.pendingTimers) {
         window.clearTimeout(id);
       }
     }
     this.pendingTimers.clear();
+  }
+
+  public isBackgrounded(): boolean {
+    return this.backgrounded;
+  }
+
+  public setBackgrounded(bg: boolean): void {
+    if (this.backgrounded === bg && !bg) return;
+    this.backgrounded = bg;
+    if (bg) {
+      this.stopSynthMusicLoop();
+      this.stopSampleMusic();
+      this.clearPendingTimers();
+      this.syncContextState();
+    } else {
+      this.syncContextState();
+      if (
+        this.canPlay &&
+        !this.musicMuted &&
+        this.ctx &&
+        this.musicTimer === null &&
+        this.activeMusicSrc === null
+      ) {
+        this.startMusicForMode(this.musicMode);
+      }
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.stopSynthMusicLoop();
+    this.stopSampleMusic();
+    this.clearPendingTimers();
+    if (
+      typeof window !== 'undefined' &&
+      typeof document !== 'undefined' &&
+      typeof window.removeEventListener === 'function' &&
+      typeof document.removeEventListener === 'function'
+    ) {
+      document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
+      window.removeEventListener('pagehide', this.onPageHideBound);
+      window.removeEventListener('pageshow', this.onPageShowBound);
+      window.removeEventListener('blur', this.onWindowBlurBound);
+      window.removeEventListener('focus', this.onWindowFocusBound);
+    }
     if (this.ctx) {
       try {
         void this.ctx.close().catch(() => {});
@@ -474,7 +557,22 @@ class SoundEngine {
 
   public setPaused(paused: boolean): void {
     this.paused = paused;
+    if (paused) {
+      this.stopSynthMusicLoop();
+      this.stopSampleMusic();
+      this.clearPendingTimers();
+    }
     this.syncContextState();
+    if (
+      !paused &&
+      this.canPlay &&
+      !this.musicMuted &&
+      this.ctx &&
+      this.musicTimer === null &&
+      this.activeMusicSrc === null
+    ) {
+      this.startMusicForMode(this.musicMode);
+    }
   }
 
   public getMusicMode(): ResolvedMusicMode {

@@ -190,6 +190,7 @@ export interface OwnedPerkEntry {
 export interface BossChestBanner {
   waveNumber: number;
   resources: Resources;
+  checkpointNewlyUnlocked: boolean;
 }
 
 export interface HandCardSnapshot {
@@ -596,14 +597,14 @@ const DEPLOY_MIN_Y_SPELL = 205;
 export const DEPLOY_MAX_Y = 1246;
 export const KEEP_FOOTPRINT = { minX: 336, maxX: 504, minY: 1056, maxY: 1192 } as const;
 
-export function getBattleKeepDrawBox(): {
+export function getBattleKeepDrawBox(scale = 1): {
   drawX: number;
   drawY: number;
   drawW: number;
   drawH: number;
 } {
-  const drawW = 204;
-  const drawH = 204;
+  const drawW = 204 * scale;
+  const drawH = 204 * scale;
   return {
     drawX: KEEP_X - drawW / 2,
     drawY: KEEP_Y + 68 - drawH,
@@ -612,9 +613,9 @@ export function getBattleKeepDrawBox(): {
   };
 }
 
-export function getCommanderAnchorPos(keepLevel: number): { x: number; footY: number } {
+export function getCommanderAnchorPos(keepLevel: number, scale = 1): { x: number; footY: number } {
   const clamped = Math.max(1, Math.min(5, Math.floor(keepLevel))) as 1 | 2 | 3 | 4 | 5;
-  const { drawX, drawY, drawW, drawH } = getBattleKeepDrawBox();
+  const { drawX, drawY, drawW, drawH } = getBattleKeepDrawBox(scale);
   const anchor = BATTLE_KEEP_PLATFORM_ANCHORS[clamped];
   return {
     x: drawX + drawW * anchor.normX,
@@ -622,13 +623,17 @@ export function getCommanderAnchorPos(keepLevel: number): { x: number; footY: nu
   };
 }
 
+export function computeMobileStructureVisualScale(viewportW: number): number {
+  return viewportW < 560 ? 1.24 : 1.0;
+}
+
 export function computeMobileUnitVisualScale(
   viewportW: number,
   baseDrawSize: number
 ): number {
   if (viewportW >= 560) return 1.0;
-  if (baseDrawSize >= 78) return 1.22;
-  if (baseDrawSize >= 64) return 1.35;
+  if (baseDrawSize >= 78) return 1.42;
+  if (baseDrawSize >= 64) return 1.38;
   return 1.45;
 }
 
@@ -1307,27 +1312,31 @@ export class ExpeditionEngine {
   public endCardDrag(clientX: number, clientY: number): void {
     const idx = this.draggingHandIndex;
     this.draggingHandIndex = null;
+    this.selectedHandIndex = null;
+    this.pointerInsideCanvas = false;
     if (idx === null || this.phase !== 'wave') {
       this.pushHudSnapshot();
       return;
     }
     const w = this.screenToWorld(clientX, clientY);
     const deployed = this.tryDeployCardAt(idx, w.x, w.y);
-    if (deployed) {
-      this.selectedHandIndex = null;
-    } else if (w.y <= DEPLOY_MAX_Y + 40) {
-      soundEngine.playDeny();
-    } else {
-      soundEngine.playCardCancel();
+    if (!deployed) {
+      if (w.y <= DEPLOY_MAX_Y + 40) {
+        soundEngine.playDeny();
+      } else {
+        soundEngine.playCardCancel();
+      }
     }
     this.pushHudSnapshot();
   }
 
   public cancelCardDrag(): void {
-    if (this.draggingHandIndex !== null) {
+    if (this.draggingHandIndex !== null || this.selectedHandIndex !== null) {
       soundEngine.playCardCancel();
     }
     this.draggingHandIndex = null;
+    this.selectedHandIndex = null;
+    this.pointerInsideCanvas = false;
     this.pushHudSnapshot();
   }
 
@@ -1346,9 +1355,13 @@ export class ExpeditionEngine {
     const w = this.screenToWorld(e.clientX, e.clientY);
     if (this.tryDeployCardAt(this.selectedHandIndex, w.x, w.y)) {
       this.selectedHandIndex = null;
+      this.pointerInsideCanvas = false;
       this.pushHudSnapshot();
     } else {
-      soundEngine.playDeny();
+      this.selectedHandIndex = null;
+      this.pointerInsideCanvas = false;
+      soundEngine.playCardCancel();
+      this.pushHudSnapshot();
     }
   }
 
@@ -1971,7 +1984,8 @@ export class ExpeditionEngine {
   }
 
   private getCommanderWorldPos(): { x: number; footY: number } {
-    return getCommanderAnchorPos(this.save.castleLevels.keep);
+    const keepScale = this.viewportW < 560 ? 1.18 : 1.0;
+    return getCommanderAnchorPos(this.save.castleLevels.keep, keepScale);
   }
 
   public triggerSkill1(): void {
@@ -2633,9 +2647,11 @@ export class ExpeditionEngine {
     // Masons' Guild Lv 2+ Flanking Keep Turrets
     const masonsLv = this.save.castleLevels.masons;
     if (masonsLv >= 2) {
+      const s = computeMobileStructureVisualScale(this.viewportW);
+      const launchY = 1094 - Math.round(92 * s * 0.68);
       const turretPos: [number, number][] = [
-        [240, 1065],
-        [600, 1065],
+        [this.getLaneX(0, 1065), 1065],
+        [this.getLaneX(1, 1065), 1065],
       ];
       const dmgMult =
         masonsLv >= 5 ? 1.9 : masonsLv === 4 ? 1.55 : masonsLv === 3 ? 1.25 : 1.0;
@@ -2658,9 +2674,9 @@ export class ExpeditionEngine {
           this.projectiles.push({
             team: 'player',
             x: tx,
-            y: ty - 34,
+            y: launchY,
             startX: tx,
-            startY: ty - 34,
+            startY: launchY,
             targetX: best.x,
             targetY: best.y,
             targetUnitId: best.id,
@@ -4221,7 +4237,8 @@ export class ExpeditionEngine {
     if (cleared > this.bestWaveSoFar) {
       this.bestWaveSoFar = cleared;
     }
-    if (cleared % 10 === 0 && cleared <= 90 && prevBest < cleared) {
+    const checkpointNewlyUnlocked = cleared % 10 === 0 && cleared <= 90 && prevBest < cleared;
+    if (checkpointNewlyUnlocked) {
       this.checkpointsUnlocked.add(cleared);
     }
 
@@ -4273,7 +4290,7 @@ export class ExpeditionEngine {
         stone: Math.round(this.currentWave.bossChestReward.stone * this.getTreasuryMultiplier()),
         gems: Math.round(this.currentWave.bossChestReward.gems * this.getTreasuryMultiplier()),
       };
-      this.bossChest = { waveNumber: cleared, resources: chestLoot };
+      this.bossChest = { waveNumber: cleared, resources: chestLoot, checkpointNewlyUnlocked };
       this.harvested.coins += chestLoot.coins;
       this.harvested.wood += chestLoot.wood;
       this.harvested.stone += chestLoot.stone;
@@ -5166,10 +5183,12 @@ export class ExpeditionEngine {
       ctx.ellipse(b.x, b.y + 18, b.radius * 1.1, b.radius * 0.45, 0, 0, Math.PI * 2);
       ctx.fill();
 
+      const bScale = this.viewportW < 560 ? 1.22 : 1.0;
+      const bDrawSize = b.drawSize * bScale;
       const img = spriteRegistry.get(b.spriteKey) ?? spriteRegistry.get(b.fallbackSpriteKey);
       if (img && img.width > 0) {
         if (b.hitFlash > 0) ctx.filter = 'brightness(1.6)';
-        ctx.drawImage(img, b.x - b.drawSize / 2, b.y - b.drawSize * 0.78, b.drawSize, b.drawSize);
+        ctx.drawImage(img, b.x - bDrawSize / 2, b.y - bDrawSize * 0.78, bDrawSize, bDrawSize);
         ctx.filter = 'none';
       } else {
         ctx.fillStyle = '#5a6378';
@@ -5177,12 +5196,12 @@ export class ExpeditionEngine {
         ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
         ctx.fill();
       }
-      this.drawHpBar(ctx, b.x, b.y - b.drawSize * 0.78 - 6, 48, Math.max(0, b.hp / b.maxHp), '#4aa8ff');
+      this.drawHpBar(ctx, b.x, b.y - bDrawSize * 0.78 - 6, 48, Math.max(0, b.hp / b.maxHp), '#4aa8ff');
       const lifePct = Math.max(0, 1 - b.elapsed / Math.max(1, b.duration));
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
-      ctx.fillRect(b.x - 24, b.y - b.drawSize * 0.78, 48, 3);
+      ctx.fillRect(b.x - 24, b.y - bDrawSize * 0.78, 48, 3);
       ctx.fillStyle = '#ffe082';
-      ctx.fillRect(b.x - 24, b.y - b.drawSize * 0.78, 48 * lifePct, 3);
+      ctx.fillRect(b.x - 24, b.y - bDrawSize * 0.78, 48 * lifePct, 3);
       ctx.restore();
     }
   }
@@ -5515,8 +5534,10 @@ export class ExpeditionEngine {
         ctx.ellipse(px, py + 12, def.radius * 1.15, def.radius * 0.5, 0, 0, Math.PI * 2);
         ctx.fill();
         if (bImg && bImg.width > 0) {
+          const bScale = this.viewportW < 560 ? 1.22 : 1.0;
+          const bDrawSize = def.drawSize * bScale;
           ctx.globalAlpha = valid ? 0.78 : 0.48;
-          ctx.drawImage(bImg, px - def.drawSize / 2, py - def.drawSize * 0.78, def.drawSize, def.drawSize);
+          ctx.drawImage(bImg, px - bDrawSize / 2, py - bDrawSize * 0.78, bDrawSize, bDrawSize);
           ctx.globalAlpha = 1;
         }
 
@@ -6181,7 +6202,7 @@ export class ExpeditionEngine {
       ctx.ellipse(t.x, t.y + 16, t.radius * 1.05, t.radius * 0.44, 0, 0, Math.PI * 2);
       ctx.stroke();
 
-      const sz = 98;
+      const sz = this.viewportW < 560 ? Math.round(98 * 1.2) : 98;
       const img = spriteRegistry.get(t.spriteKey);
       if (img && img.width > 0) {
         if (t.hitFlash > 0) ctx.filter = 'brightness(1.65)';
@@ -6208,12 +6229,13 @@ export class ExpeditionEngine {
             : t.style === 'boulder'
             ? `rgba(215, 204, 200, ${(0.8 * a).toFixed(3)})`
             : `rgba(255, 120, 100, ${(0.8 * a).toFixed(3)})`;
-        const grad = ctx.createRadialGradient(t.x, t.y - 34, 2, t.x, t.y - 34, 26);
+        const muzzleY = t.y - Math.round(sz * 0.35);
+        const grad = ctx.createRadialGradient(t.x, muzzleY, 2, t.x, muzzleY, 26);
         grad.addColorStop(0, glowColor);
         grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(t.x, t.y - 34, 26, 0, Math.PI * 2);
+        ctx.arc(t.x, muzzleY, 26, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -6228,7 +6250,8 @@ export class ExpeditionEngine {
     const battleImg = spriteRegistry.get(battleKeepKey);
     const keepImg =
       battleImg && battleImg.width > 0 ? battleImg : spriteRegistry.get(fallbackKeepKey);
-    const box = getBattleKeepDrawBox();
+    const keepScale = this.viewportW < 560 ? 1.18 : 1.0;
+    const box = getBattleKeepDrawBox(keepScale);
 
     ctx.fillStyle = 'rgba(0,0,0,0.32)';
     ctx.beginPath();
@@ -6266,16 +6289,41 @@ export class ExpeditionEngine {
 
     // Flanking Outpost Turrets (Masons Lv 2+)
     if (this.save.castleLevels.masons >= 2) {
-      const turretKey =
+      const s = computeMobileStructureVisualScale(this.viewportW);
+      const tw = Math.round(88 * s);
+      const th = Math.round(92 * s);
+      const primaryKey =
         this.save.castleLevels.masons >= 4 ? 'tower_archer_lv3' : 'tower_archer_lv2';
-      const tImg = spriteRegistry.get(turretKey);
-      for (const tx of LANE_X) {
+      const fallbackKey =
+        primaryKey === 'tower_archer_lv3' ? 'tower_archer_lv2' : 'tower_archer_lv3';
+      const tImg = spriteRegistry.get(primaryKey) ?? spriteRegistry.get(fallbackKey);
+      const baseY = 1094;
+      for (const lane of [0, 1] as const) {
+        const tx = this.getLaneX(lane, 1065);
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(tx, baseY, 34 * s, 13 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
         if (tImg && tImg.width > 0) {
-          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          ctx.drawImage(tImg, tx - tw / 2, baseY - th + 8, tw, th);
+        } else {
+          ctx.save();
+          ctx.fillStyle = '#8e96a4';
+          ctx.strokeStyle = '#22150f';
+          ctx.lineWidth = 3;
           ctx.beginPath();
-          ctx.ellipse(tx, 1094, 34, 13, 0, 0, Math.PI * 2);
+          ctx.roundRect(tx - tw * 0.28, baseY - th * 0.56, tw * 0.56, th * 0.56, 6);
           ctx.fill();
-          ctx.drawImage(tImg, tx - 44, 1010, 88, 92);
+          ctx.stroke();
+          ctx.fillStyle = '#3b6db0';
+          ctx.beginPath();
+          ctx.moveTo(tx - tw * 0.38, baseY - th * 0.52);
+          ctx.lineTo(tx, baseY - th * 0.92);
+          ctx.lineTo(tx + tw * 0.38, baseY - th * 0.52);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
         }
       }
     }
@@ -6312,12 +6360,12 @@ export class ExpeditionEngine {
       kitId: this.save.equippedKit,
       x: cmdX,
       footY: cmdFootY,
-      drawSize: 66,
+      drawSize: this.viewportW < 560 ? Math.round(66 * 1.32) : 66,
       facingLeft: this.monarchFacingLeft,
       anim: { phase: 0, isMoving: false },
       elapsed: this.elapsed,
       attackProgress: this.monarchAttackAnim,
-      shadowScale: 1.25,
+      shadowScale: this.viewportW < 560 ? 1.45 : 1.25,
     });
   }
 
@@ -6418,7 +6466,11 @@ export class ExpeditionEngine {
       }
 
       if (u.state === 'attack') {
-        const atkSheet = primaryAtk ?? spriteRegistry.get(u.fallbackAttackKey);
+        const safeFbAtk =
+          u.fallbackAttackKey !== 'unit_guard_attack' || u.unitKind === 'guard'
+            ? spriteRegistry.get(u.fallbackAttackKey)
+            : undefined;
+        const atkSheet = primaryAtk ?? safeFbAtk;
         if (atkSheet && atkSheet.width > 0) {
           drawAnimatedAttackSprite(
             ctx,
@@ -6435,6 +6487,31 @@ export class ExpeditionEngine {
               teamOutline: u.team,
             }
           );
+        } else {
+          const walkFallback = primaryWalk ?? spriteRegistry.get(u.fallbackWalkKey);
+          const cfg = u.isBoss
+            ? BOSS_WALK_ANIM
+            : u.team === 'player'
+            ? SOLDIER_WALK_ANIM
+            : ENEMY_WALK_ANIM;
+          if (walkFallback && walkFallback.width > 0) {
+            drawAnimatedWalkSprite(
+              ctx,
+              walkFallback,
+              u.x,
+              footY,
+              drawSize,
+              u.facingLeft,
+              u.anim,
+              cfg,
+              {
+                filter,
+                shadowScale: u.isBoss ? 1.65 : 1,
+                spriteKey: primaryWalk ? u.walkSpriteKey : u.fallbackWalkKey,
+                teamOutline: u.team,
+              }
+            );
+          }
         }
       } else {
         const walkSheet = primaryWalk ?? spriteRegistry.get(u.fallbackWalkKey);

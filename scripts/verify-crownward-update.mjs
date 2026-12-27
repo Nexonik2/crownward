@@ -1592,10 +1592,10 @@ async function main() {
         'src/styles.css must define .modal-scroll-body with flex: 1; min-height: 0; overflow-y: auto'
       );
       softAssert(
-        (castleHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 3 &&
+        (castleHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 4 &&
           (expHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 2 &&
           (appSrc.match(/className="modal-scroll-body"/g) ?? []).length === 1,
-        'All modals (3 in CastleHUD, 2 in ExpeditionHUD, 1 Pause in App.tsx) must wrap scrollable content in .modal-scroll-body'
+        'All modals (4 in CastleHUD, 2 in ExpeditionHUD, 1 Pause in App.tsx) must wrap scrollable content in .modal-scroll-body'
       );
       softAssert(
         /\.building-tiers-list::-webkit-scrollbar-track,\s*\.decrees-list::-webkit-scrollbar-track,\s*\.modal-scroll-body::-webkit-scrollbar-track,\s*\.armory-info-popup::-webkit-scrollbar-track\s*\{[^}]*margin-block:\s*12px\s*;/.test(cssSrc),

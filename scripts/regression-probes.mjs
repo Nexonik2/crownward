@@ -208,7 +208,12 @@ async function main() {
       const castleSceneMod = await vite.ssrLoadModule('/src/game/castleScene.ts');
       const spritesMod = await vite.ssrLoadModule('/src/game/sprites.ts');
 
-      const { createDefaultSave, parseAndMigrateSave } = saveMod;
+      const {
+        createDefaultSave,
+        parseAndMigrateSave,
+        getRequiredDeckSize,
+        MAX_DECK_SIZE,
+      } = saveMod;
       const {
         CARD_DEFS,
         CASTLE_BUILDINGS,
@@ -237,6 +242,7 @@ async function main() {
         isInsideKeepFootprint,
         computeUnitSpawnPositions,
         computeMobileUnitVisualScale,
+        computeMobileStructureVisualScale,
         getCommanderAnchorPos,
         getCardSummonArchetype,
         getUnitAttackSound,
@@ -2185,9 +2191,11 @@ async function main() {
               computeMobileUnitVisualScale(560, 56) === 1.0 &&
               computeMobileUnitVisualScale(390, 44) === 1.45 &&
               computeMobileUnitVisualScale(390, 56) === 1.45 &&
-              computeMobileUnitVisualScale(390, 66) === 1.35 &&
-              computeMobileUnitVisualScale(390, 88) === 1.22,
-            `computeMobileUnitVisualScale mismatch across desktop/mobile tiers`
+              computeMobileUnitVisualScale(390, 66) === 1.38 &&
+              computeMobileUnitVisualScale(390, 88) === 1.42 &&
+              computeMobileStructureVisualScale(1280) === 1.0 &&
+              computeMobileStructureVisualScale(390) === 1.24,
+            `computeMobileUnitVisualScale / computeMobileStructureVisualScale mismatch across desktop/mobile tiers`
           );
           for (const worldId of WORLD_ORDER) {
             const bhw = EXPEDITIONS[worldId].layout?.bridgeHalfWidths ?? [];
@@ -3213,6 +3221,165 @@ async function main() {
             !/background\s*:/.test(selectedRule[1]) &&
             /border\s*:/.test(selectedRule[1]),
           '.checkpoint-cell.selected must inherit background and differentiate via border only'
+        );
+      });
+
+      // =======================================================================
+      // Probe R21: Mobile Playtest Fixes II (Preload Concurrency, Safe Fallbacks,
+      //            Checkpoint Toast Guard, Background Audio, Drag Cancel, Deck Gate)
+      // =======================================================================
+      await runProbe('Probe R21: Mobile Playtest Fixes II', async () => {
+        // 1. Bounded sprite preload & safe Orc fallbackAttackKeys
+        const spritesSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/sprites.ts'), 'utf8');
+        check(
+          /PRELOAD_CONCURRENCY\s*=\s*12/.test(spritesSrc) &&
+            /RETRY_DELAYS_MS/.test(spritesSrc) &&
+            /lazyAttempts/.test(spritesSrc),
+          'sprites.ts must enforce bounded concurrency, retry backoff, and lazy reload in get()'
+        );
+        for (const orcId of ['goblin_swarm', 'crossbow', 'orc_brute', 'sapper_duo', 'warlord']) {
+          const def = CARD_DEFS[orcId];
+          check(
+            Boolean(def && def.fallbackAttackKey && def.fallbackAttackKey !== 'unit_guard_attack'),
+            `CARD_DEFS.${orcId} must define a self-consistent fallbackAttackKey (not unit_guard_attack), got ${def?.fallbackAttackKey}`
+          );
+          check(
+            Boolean(def && def.fallbackWalkKey && def.fallbackWalkKey !== 'unit_guard_walk'),
+            `CARD_DEFS.${orcId} must define a self-consistent fallbackWalkKey (not unit_guard_walk), got ${def?.fallbackWalkKey}`
+          );
+        }
+
+        // 2. Wave 10 BossChestBanner.checkpointNewlyUnlocked guard (first clear vs re-clear)
+        const saveFirstW10 = createDefaultSave();
+        saveFirstW10.expeditionBestWave.elven_greatwood = 0;
+        const { engine: engW10First } = createHeadlessEngine(
+          ExpeditionEngine,
+          saveFirstW10,
+          'elven_greatwood',
+          10
+        );
+        try {
+          engW10First.phase = 'wave';
+          engW10First.onWaveCleared(false);
+          check(
+            engW10First.bossChest?.checkpointNewlyUnlocked === true,
+            `First Wave 10 clear (prevBest=0) must set checkpointNewlyUnlocked=true, got ${JSON.stringify(engW10First.bossChest)}`
+          );
+        } finally {
+          engW10First.destroy();
+        }
+        const saveRepeatW10 = createDefaultSave();
+        saveRepeatW10.expeditionBestWave.elven_greatwood = 10;
+        const { engine: engW10Repeat } = createHeadlessEngine(
+          ExpeditionEngine,
+          saveRepeatW10,
+          'elven_greatwood',
+          10
+        );
+        try {
+          engW10Repeat.phase = 'wave';
+          engW10Repeat.onWaveCleared(false);
+          check(
+            engW10Repeat.bossChest?.checkpointNewlyUnlocked === false,
+            `Re-clearing Wave 10 (prevBest=10) must set checkpointNewlyUnlocked=false, got ${JSON.stringify(engW10Repeat.bossChest)}`
+          );
+        } finally {
+          engW10Repeat.destroy();
+        }
+
+        // 3. Background audio silencing state
+        check(
+          typeof soundEngine.setBackgrounded === 'function' &&
+            typeof soundEngine.isBackgrounded === 'function',
+          'soundEngine must expose setBackgrounded() and isBackgrounded()'
+        );
+        soundEngine.setBackgrounded(true);
+        check(soundEngine.isBackgrounded() === true, 'setBackgrounded(true) must set backgrounded state');
+        soundEngine.setBackgrounded(false);
+        check(soundEngine.isBackgrounded() === false, 'setBackgrounded(false) must clear backgrounded state');
+
+        // 4. Robust drag/tap cancellation (no stuck slowMoActive)
+        let latestDragHud = null;
+        const saveDrag = createDefaultSave();
+        const engDrag = new ExpeditionEngine(
+          createMockCanvas(390, 664),
+          'elven_greatwood',
+          1,
+          saveDrag,
+          {
+            onHudUpdate: (h) => { latestDragHud = h; },
+            onWaveCheckpoint: () => {},
+            onRunComplete: () => {},
+          }
+        );
+        try {
+          engDrag.mana = 10;
+          engDrag.hand = ['guard', 'crossbow', 'goblin_swarm', 'arrow_rain'];
+          // Invalid arena drop (above deploy line)
+          engDrag.beginCardDrag(0, 195, 120);
+          engDrag.endCardDrag(195, 120);
+          check(
+            engDrag.draggingHandIndex === null &&
+              engDrag.selectedHandIndex === null &&
+              latestDragHud?.slowMoActive === false,
+            'endCardDrag outside valid zone must clear drag/selection and exit slow-mo'
+          );
+          // Hand dock drop (below arena)
+          engDrag.beginCardDrag(0, 195, 620);
+          engDrag.endCardDrag(195, 640);
+          check(
+            engDrag.draggingHandIndex === null &&
+              engDrag.selectedHandIndex === null &&
+              latestDragHud?.slowMoActive === false,
+            'endCardDrag back over hand dock must clear drag/selection and exit slow-mo'
+          );
+          // pointercancel
+          engDrag.beginCardDrag(0, 195, 450);
+          engDrag.cancelCardDrag();
+          check(
+            engDrag.draggingHandIndex === null &&
+              engDrag.selectedHandIndex === null &&
+              latestDragHud?.slowMoActive === false,
+            'cancelCardDrag must clear drag/selection and exit slow-mo'
+          );
+          // Invalid canvas tap while card selected
+          engDrag.selectHandCard(0);
+          engDrag.handleCanvasPointerDown({ clientX: 195, clientY: 120, isPrimary: true });
+          check(
+            engDrag.selectedHandIndex === null && latestDragHud?.slowMoActive === false,
+            'Invalid canvas tap with selected card must cancel selection and exit slow-mo'
+          );
+        } finally {
+          engDrag.destroy();
+        }
+
+        // 5. Full-deck requirement & saveSchema 0..8 migration
+        check(
+          MAX_DECK_SIZE === 8 &&
+            getRequiredDeckSize(0) === 0 &&
+            getRequiredDeckSize(6) === 6 &&
+            getRequiredDeckSize(8) === 8 &&
+            getRequiredDeckSize(35) === 8,
+          'getRequiredDeckSize must equal Math.min(8, unlockedCount)'
+        );
+        const partialSave = createDefaultSave();
+        partialSave.equippedDeck = ['guard', 'crossbow'];
+        const parsedPartial = parseAndMigrateSave(JSON.stringify(partialSave));
+        check(
+          parsedPartial.equippedDeck.length === 2,
+          `parseAndMigrateSave must preserve user-edited 2-card deck, got ${parsedPartial.equippedDeck.length}`
+        );
+        const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+        check(
+          appSrc.includes('getRequiredDeckSize(save.unlockedCards.length)') &&
+            appSrc.includes('handleAutoFillDeck'),
+          'App.tsx must guard battle entry with getRequiredDeckSize and wire handleAutoFillDeck'
+        );
+        const castleHudSrc2 = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+        check(
+          castleHudSrc2.includes('showIncompleteDeckPrompt') &&
+            castleHudSrc2.includes('Open Deckbuilder'),
+          'CastleHUD.tsx must render incomplete-deck prompt with Open Deckbuilder CTA'
         );
       });
     } finally {

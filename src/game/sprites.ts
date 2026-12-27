@@ -213,42 +213,90 @@ export const SPRITE_KEYS = [
 
 export type SpriteKey = (typeof SPRITE_KEYS)[number];
 
+const SPRITE_KEY_SET = new Set<string>(SPRITE_KEYS);
+const PRELOAD_CONCURRENCY = 12;
+const RETRY_DELAYS_MS = [250, 700] as const;
+
 class SpriteRegistry {
   private images = new Map<string, HTMLImageElement>();
   private loadPromise: Promise<void> | null = null;
+  private inFlight = new Map<string, Promise<void>>();
+  private lazyAttempts = new Map<string, number>();
+
+  private loadKey(key: string, maxRetries = 2): Promise<void> {
+    if (this.images.has(key)) return Promise.resolve();
+    const existing = this.inFlight.get(key);
+    if (existing) return existing;
+    if (typeof Image === 'undefined') return Promise.resolve();
+
+    const task = (async () => {
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        const ok = await new Promise<boolean>((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            if (img.naturalWidth > 0) {
+              this.images.set(key, img);
+              resolve(true);
+            } else {
+              resolve(false);
+            }
+          };
+          img.onerror = () => resolve(false);
+          img.src = attempt === 0 ? `./sprites/${key}.webp` : `./sprites/${key}.webp?r=${attempt}`;
+        });
+        if (ok) break;
+        if (attempt < maxRetries) {
+          const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+          await new Promise<void>((r) => setTimeout(r, delay));
+        }
+      }
+    })().finally(() => {
+      this.inFlight.delete(key);
+    });
+
+    this.inFlight.set(key, task);
+    return task;
+  }
 
   public preloadAll(onProgress?: (ratio: number) => void): Promise<void> {
     if (this.loadPromise) return this.loadPromise;
 
     let done = 0;
+    let nextIdx = 0;
     const total = SPRITE_KEYS.length;
+    const workerCount = Math.min(PRELOAD_CONCURRENCY, total);
+
+    const runWorker = async () => {
+      while (nextIdx < total) {
+        const key = SPRITE_KEYS[nextIdx++];
+        await this.loadKey(key, 2);
+        done++;
+        onProgress?.(done / total);
+      }
+    };
 
     this.loadPromise = Promise.all(
-      SPRITE_KEYS.map(
-        (key) =>
-          new Promise<void>((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-              this.images.set(key, img);
-              done++;
-              onProgress?.(done / total);
-              resolve();
-            };
-            img.onerror = () => {
-              done++;
-              onProgress?.(done / total);
-              resolve();
-            };
-            img.src = `./sprites/${key}.webp`;
-          })
-      )
+      Array.from({ length: workerCount }, () => runWorker())
     ).then(() => {});
 
     return this.loadPromise;
   }
 
   public get(key: string): HTMLImageElement | undefined {
-    return this.images.get(key);
+    const cached = this.images.get(key);
+    if (cached) return cached;
+    if (
+      typeof Image !== 'undefined' &&
+      SPRITE_KEY_SET.has(key) &&
+      !this.inFlight.has(key)
+    ) {
+      const tries = this.lazyAttempts.get(key) ?? 0;
+      if (tries < 2) {
+        this.lazyAttempts.set(key, tries + 1);
+        void this.loadKey(key, 1);
+      }
+    }
+    return undefined;
   }
 }
 

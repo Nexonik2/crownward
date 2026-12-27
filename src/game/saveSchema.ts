@@ -132,6 +132,12 @@ export const ALL_CARD_IDS: CardId[] = [
   'wiz_manawell',
 ];
 
+export const MAX_DECK_SIZE = 8;
+
+export function getRequiredDeckSize(unlockedCardCount: number): number {
+  return Math.min(MAX_DECK_SIZE, Math.max(0, unlockedCardCount));
+}
+
 export const STARTER_CARDS: CardId[] = [
   'guard',
   'goblin_swarm',
@@ -454,7 +460,7 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
       cardLevels[id] = clampInt(rawCardLevels[id], 1, 5, 1);
     }
 
-    // Migrate equipped deck (valid subset of unlockedCards, 4..8 cards)
+    // Migrate equipped deck (valid subset of unlockedCards, 0..8 cards; auto-seed only if missing)
     let equippedDeck: CardId[] = [];
     if (Array.isArray(parsed.equippedDeck)) {
       const seen = new Set<CardId>();
@@ -464,14 +470,13 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
           equippedDeck.push(id);
         }
       }
-    }
-    if (equippedDeck.length < 4) {
+    } else {
       for (const id of unlockedCards) {
         if (!equippedDeck.includes(id)) equippedDeck.push(id);
         if (equippedDeck.length >= 6) break;
       }
     }
-    equippedDeck = equippedDeck.slice(0, 8);
+    equippedDeck = equippedDeck.slice(0, MAX_DECK_SIZE);
 
     const expeditionBestWave: Record<ExpeditionId, number> = {
       elven_greatwood: Math.max(

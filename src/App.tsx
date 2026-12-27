@@ -18,7 +18,9 @@ import {
   createDefaultSave,
   ExpeditionId,
   FactionId,
+  getRequiredDeckSize,
   getStarsForWave,
+  MAX_DECK_SIZE,
   MonarchGender,
   RoyalKitId,
   SaveDataV1,
@@ -102,6 +104,9 @@ const GameApp: React.FC = () => {
   const [save, setSave] = useState<SaveDataV1>(() => createDefaultSave());
   const [ytAudioEnabled, setYtAudioEnabled] = useState(true);
   const [systemPaused, setSystemPaused] = useState(false);
+  const [tabHidden, setTabHidden] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.hidden) : false
+  );
   const [userPaused, setUserPaused] = useState(false);
   const [showDevPanel, setShowDevPanel] = useState(false);
 
@@ -256,10 +261,25 @@ const GameApp: React.FC = () => {
   }, [selectedBuilding]);
 
   useEffect(() => {
-    castleEngineRef.current?.setPaused(systemPaused);
-    expEngineRef.current?.setSystemPaused(systemPaused);
-    soundEngine.setPaused(systemPaused || userPaused);
-  }, [systemPaused, userPaused]);
+    const onVis = () => setTabHidden(Boolean(document.hidden));
+    const onHide = () => setTabHidden(true);
+    const onShow = () => setTabHidden(Boolean(document.hidden));
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, []);
+
+  useEffect(() => {
+    const effectiveSystemPaused = systemPaused || tabHidden;
+    castleEngineRef.current?.setPaused(effectiveSystemPaused);
+    expEngineRef.current?.setSystemPaused(effectiveSystemPaused);
+    soundEngine.setPaused(effectiveSystemPaused || userPaused);
+  }, [systemPaused, tabHidden, userPaused]);
 
   // Manage Expedition Canvas Engine
   useEffect(() => {
@@ -583,13 +603,9 @@ const GameApp: React.FC = () => {
     }
     const currentlyHas = save.equippedDeck.includes(cardId);
     if (currentlyHas) {
-      if (save.equippedDeck.length <= 4) {
-        soundEngine.playDeny();
-        return;
-      }
       soundEngine.playUiTap('deck_remove');
     } else {
-      if (save.equippedDeck.length >= 8) {
+      if (save.equippedDeck.length >= MAX_DECK_SIZE) {
         soundEngine.playDeny();
         return;
       }
@@ -598,17 +614,43 @@ const GameApp: React.FC = () => {
     persistSave((prev) => {
       const has = prev.equippedDeck.includes(cardId);
       if (has) {
-        if (prev.equippedDeck.length <= 4) return prev;
         return {
           ...prev,
           equippedDeck: prev.equippedDeck.filter((id) => id !== cardId),
         };
       }
-      if (prev.equippedDeck.length >= 8) return prev;
+      if (prev.equippedDeck.length >= MAX_DECK_SIZE) return prev;
       return {
         ...prev,
         equippedDeck: [...prev.equippedDeck, cardId],
       };
+    });
+  };
+
+  const handleAutoFillDeck = () => {
+    soundEngine.playUiTap('deck_add');
+    persistSave((prev) => {
+      const required = getRequiredDeckSize(prev.unlockedCards.length);
+      if (prev.equippedDeck.length >= required) return prev;
+      const nextDeck = [...prev.equippedDeck];
+      const existingFactions = new Set(nextDeck.map((id) => CARD_DEFS[id].faction));
+      const candidates = ALL_CARD_IDS.filter(
+        (id) => prev.unlockedCards.includes(id) && !nextDeck.includes(id)
+      );
+      candidates.sort((a, b) => {
+        const aSyn = existingFactions.has(CARD_DEFS[a].faction) ? 1 : 0;
+        const bSyn = existingFactions.has(CARD_DEFS[b].faction) ? 1 : 0;
+        if (bSyn !== aSyn) return bSyn - aSyn;
+        const aLv = prev.cardLevels[a] ?? 1;
+        const bLv = prev.cardLevels[b] ?? 1;
+        if (bLv !== aLv) return bLv - aLv;
+        return ALL_CARD_IDS.indexOf(a) - ALL_CARD_IDS.indexOf(b);
+      });
+      for (const cid of candidates) {
+        if (nextDeck.length >= required) break;
+        nextDeck.push(cid);
+      }
+      return { ...prev, equippedDeck: nextDeck };
     });
   };
 
@@ -625,6 +667,10 @@ const GameApp: React.FC = () => {
     startWave: number,
     resumeCheckpoint: SavedRunCheckpoint | null = null
   ) => {
+    if (save.equippedDeck.length < getRequiredDeckSize(save.unlockedCards.length)) {
+      soundEngine.playDeny();
+      return;
+    }
     soundEngine.playWaveStart();
     setSelectedLockedFaction(null);
     setOpenCardsFactionReq(null);
@@ -684,6 +730,7 @@ const GameApp: React.FC = () => {
             onUnlockCard={handleUnlockCard}
             onUpgradeCard={handleUpgradeCard}
             onToggleDeckCard={handleToggleDeckCard}
+            onAutoFillDeck={handleAutoFillDeck}
             onStartExpedition={handleStartExpedition}
             onDismissLockedFaction={handleDismissLockedFaction}
             onConsumeOpenCardsReq={handleConsumeOpenCardsReq}
