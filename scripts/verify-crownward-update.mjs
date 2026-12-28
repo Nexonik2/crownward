@@ -1661,8 +1661,8 @@ async function main() {
       softAssert(
         (castleHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 4 &&
           (expHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 2 &&
-          (appSrc.match(/className="modal-scroll-body"/g) ?? []).length === 2,
-        'All modals (4 in CastleHUD, 2 in ExpeditionHUD, 2 in App.tsx [Unlock + Pause]) must wrap scrollable content in .modal-scroll-body'
+          (appSrc.match(/className="modal-scroll-body"/g) ?? []).length === 3,
+        'All modals (4 in CastleHUD, 2 in ExpeditionHUD, 3 in App.tsx [Unlock + Pause + Reset Confirm]) must wrap scrollable content in .modal-scroll-body'
       );
       softAssert(
         /\.building-tiers-list::-webkit-scrollbar-track,\s*\.decrees-list::-webkit-scrollbar-track,\s*\.modal-scroll-body::-webkit-scrollbar-track,\s*\.armory-info-popup::-webkit-scrollbar-track\s*\{[^}]*margin-block:\s*12px\s*;/.test(cssSrc),

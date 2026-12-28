@@ -38,6 +38,7 @@ import {
   RoyalKitId,
   SaveDataV1,
   SavedRunCheckpoint,
+  STARTER_FACTIONS,
 } from './game/saveSchema';
 import {
   getBootCriticalKeys,
@@ -48,6 +49,7 @@ import {
 import { ytPlayables } from './platform/ytPlayables';
 import { CastleHUD } from './ui/CastleHUD';
 import { CardPortrait, CommanderPortrait, ExpeditionHUD } from './ui/ExpeditionHUD';
+import { HowToPlayModal } from './ui/HowToPlayModal';
 import { GameIcon, GameIconId } from './ui/GameIcon';
 
 interface RunUnlockAccum {
@@ -232,6 +234,8 @@ const GameApp: React.FC = () => {
     typeof document !== 'undefined' ? Boolean(document.hidden) : false
   );
   const [userPaused, setUserPaused] = useState(false);
+  const [showHowToPlay, setShowHowToPlay] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showDevPanel, setShowDevPanel] = useState(false);
 
   const [scene, setScene] = useState<'castle' | 'expedition'>('castle');
@@ -640,6 +644,7 @@ const GameApp: React.FC = () => {
               unlockedCommanders: Array.from(nextCmds),
               unlockedCards: Array.from(nextCards),
               activeRun: null,
+              tutorialCompleted: true,
               stats: {
                 runsCompleted: prev.stats.runsCompleted + 1,
                 totalWavesCleared: prev.stats.totalWavesCleared + result.wavesCleared,
@@ -731,6 +736,55 @@ const GameApp: React.FC = () => {
       prev.castleHintDismissed ? prev : { ...prev, castleHintDismissed: true }
     );
   }, [persistSave]);
+
+  const handleCompleteTutorial = useCallback(() => {
+    persistSave((prev) =>
+      prev.tutorialCompleted ? prev : { ...prev, tutorialCompleted: true }
+    );
+  }, [persistSave]);
+
+  const handleReplayTutorial = useCallback(() => {
+    soundEngine.playUiTap('tab');
+    setSelectedBuilding(null);
+    setSelectedLockedFaction(null);
+    persistSave((prev) => ({
+      ...prev,
+      tutorialCompleted: false,
+    }));
+  }, [persistSave]);
+
+  const handleOpenHowToPlay = useCallback(() => {
+    soundEngine.playUiTap('modal_open');
+    setShowHowToPlay(true);
+  }, []);
+
+  const handleResetProgress = useCallback(() => {
+    soundEngine.playUiTap('modal_close');
+    setShowResetConfirm(false);
+    setShowHowToPlay(false);
+    setUnlockModalData(null);
+    setSelectedBuilding(null);
+    setSelectedLockedFaction(null);
+    setOpenCardsFactionReq(null);
+    runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
+    prevUnlockedFactionsRef.current = new Set(STARTER_FACTIONS);
+    prevUnlockedWorldsRef.current = new Set(['elven_greatwood']);
+    persistSave((prev) => ({
+      ...createDefaultSave(),
+      userMusicMuted: prev.userMusicMuted,
+      userSfxMuted: prev.userSfxMuted,
+      userAudioMuted: prev.userAudioMuted,
+    }));
+  }, [persistSave]);
+
+  useEffect(() => {
+    if (!showResetConfirm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowResetConfirm(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showResetConfirm]);
 
   const handleOpenCardsModal = useCallback(() => {
     const cur = saveRef.current;
@@ -1110,6 +1164,9 @@ const GameApp: React.FC = () => {
             onToggleMusicMuted={handleToggleMusicMuted}
             onToggleSfxMuted={handleToggleSfxMuted}
             onDismissCastleHint={handleDismissCastleHint}
+            onCompleteTutorial={handleCompleteTutorial}
+            onOpenHowToPlay={handleOpenHowToPlay}
+            onRequestResetProgress={() => setShowResetConfirm(true)}
             onOpenCardsModal={handleOpenCardsModal}
             onOpenArmoryModal={handleOpenArmoryModal}
             onToggleGender={handleToggleGender}
@@ -1149,6 +1206,8 @@ const GameApp: React.FC = () => {
               onToggleFullscreen={handleToggleFullscreen}
               finalResult={expeditionResult}
               smartNextStep={smartNextStep}
+              tutorialActive={!save.tutorialCompleted}
+              onCompleteTutorial={handleCompleteTutorial}
               onToggleAudio={handleToggleAudio}
               onTogglePause={() => {
                 const next = !userPaused;
@@ -1165,7 +1224,10 @@ const GameApp: React.FC = () => {
               onEndCardDrag={(x, y) => expEngineRef.current?.endCardDrag(x, y)}
               onCancelCardDrag={() => expEngineRef.current?.cancelCardDrag()}
               onSkill1={() => expEngineRef.current?.triggerSkill1()}
-              onPickPerk={(id) => expEngineRef.current?.pickPerk(id)}
+              onPickPerk={(id) => {
+                expEngineRef.current?.pickPerk(id);
+                if (!saveRef.current.tutorialCompleted) handleCompleteTutorial();
+              }}
               onCashOut={() => expEngineRef.current?.cashOutAndReturn()}
               onReturnToCastle={handleReturnToCastle}
             />
@@ -1337,8 +1399,20 @@ const GameApp: React.FC = () => {
 
       {/* User or System Pause Overlay */}
       {(userPaused || systemPaused) && (
-        <div className="modal-backdrop">
-          <div className="modal-card" style={{ maxWidth: 360, textAlign: 'center' }}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!systemPaused) {
+              setUserPaused(false);
+              expEngineRef.current?.setUserPaused(false);
+            }
+          }}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: 360, textAlign: 'center' }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-scroll-body">
               <h2 className="title-serif" style={{ marginBottom: 8 }}>
                 {systemPaused ? 'Game Paused' : 'Expedition Paused'}
@@ -1400,6 +1474,14 @@ const GameApp: React.FC = () => {
                       <span>{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={handleOpenHowToPlay}
+                  >
+                    <GameIcon id="scroll" size={16} />
+                    <span>How to Play</span>
+                  </button>
                 </div>
               )}
             </div>
@@ -1421,6 +1503,89 @@ const GameApp: React.FC = () => {
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Shared How to Play Visual Quick Guide */}
+      {showHowToPlay && (
+        <HowToPlayModal
+          canReplayTutorial={scene === 'castle' && save.tutorialCompleted}
+          onReplayTutorial={handleReplayTutorial}
+          onClose={() => {
+            soundEngine.playUiTap('modal_close');
+            setShowHowToPlay(false);
+          }}
+        />
+      )}
+
+      {/* 2-Step Reset Progress Confirmation Modal */}
+      {showResetConfirm && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 64 }}
+          onClick={() => {
+            soundEngine.playUiTap('modal_close');
+            setShowResetConfirm(false);
+          }}
+        >
+          <div
+            className="modal-card reset-confirm-card"
+            style={{ maxWidth: 390 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Reset Progress"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2
+                className="title-serif"
+                style={{
+                  color: '#fca5a5',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <GameIcon id="warning" size={22} /> Reset Progress?
+              </h2>
+              <button
+                type="button"
+                className="btn btn-icon btn-close"
+                aria-label="Cancel reset progress"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  setShowResetConfirm(false);
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="modal-scroll-body">
+              <p className="muted-text" style={{ color: 'var(--parchment)', lineHeight: 1.45 }}>
+                This resets your Castle buildings, unlocked Cards, Worlds, resources, and restarts
+                the Quick Tutorial from scratch. Your audio mute settings are kept.
+              </p>
+            </div>
+            <div className="modal-footer howto-modal-footer">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  setShowResetConfirm(false);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={handleResetProgress}
+              >
+                Reset Save
+              </button>
+            </div>
           </div>
         </div>
       )}

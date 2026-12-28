@@ -3094,6 +3094,29 @@ export function getCardStatsAtLevel(cardId: CardId, level: number): ComputedCard
   };
 }
 
+export type ArenaMechanicId =
+  | 'sylvan_glade'
+  | 'solar_beam'
+  | 'marsh_mire'
+  | 'arcane_leyline';
+
+export interface ArenaMechanicDef {
+  id: ArenaMechanicId;
+  name: string;
+  desc: string;
+}
+
+export function formatCompactNumber(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  const trunc = Math.trunc(value);
+  const abs = Math.abs(trunc);
+  const sign = trunc < 0 && abs > 0 ? '-' : '';
+  if (abs < 10_000) return `${sign}${abs}`;
+  if (abs < 100_000) return `${sign}${(Math.floor(abs / 100) / 10).toFixed(1)}K`;
+  if (abs < 1_000_000) return `${sign}${Math.floor(abs / 1000)}K`;
+  return `${sign}${(Math.floor(abs / 100_000) / 10).toFixed(1)}M`;
+}
+
 export interface LaneSpawnCluster {
   lane: 0 | 1; // 0 = left lane, 1 = right lane
   enemyType: EnemyType;
@@ -3107,6 +3130,7 @@ export interface GeneratedLaneWave {
   title: string;
   isMiniboss: boolean;
   isBoss: boolean;
+  lockedLane: 0 | 1 | null;
   gateHp: number;
   hpScale: number;
   dmgScale: number;
@@ -3116,6 +3140,16 @@ export interface GeneratedLaneWave {
   clusters: LaneSpawnCluster[];
   waveReward: Resources;
   bossChestReward: Resources | null;
+}
+
+export function getLockedLaneForWave(
+  expId: ExpeditionId,
+  waveNumber: number
+): 0 | 1 | null {
+  const w = Math.max(1, Math.floor(waveNumber));
+  if (expId === 'elven_greatwood') return w <= 2 ? 1 : null;
+  if (expId === 'spartan_sun_gorge') return w === 1 ? 0 : null;
+  return null;
 }
 
 export function getCheckpointBaselineSummary(wave: number): {
@@ -3401,6 +3435,14 @@ export function generateLaneWave(
     }
   }
 
+  const lockedLane = getLockedLaneForWave(expId, w);
+  if (lockedLane !== null) {
+    const openLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
+    for (const c of clusters) {
+      c.lane = openLane;
+    }
+  }
+
   // Balanced 4-resource payout scaling cleanly by world & wave number
   const rewardScale = lootMult * (1 + (w - 1) * 0.055);
   const waveReward: Resources = {
@@ -3436,6 +3478,7 @@ export function generateLaneWave(
     title,
     isMiniboss,
     isBoss,
+    lockedLane,
     gateHp,
     hpScale,
     dmgScale,
@@ -3497,6 +3540,7 @@ export interface ExpeditionDef {
   enemyFactionId: FactionId;
   spriteKey: string;
   enemyGateSpriteKey?: string;
+  arenaMechanic: ArenaMechanicDef;
   layout: ArenaLayoutConfig;
   recommendedKeepLevel: number;
   objectivePos: { x: number; y: number };
@@ -3528,6 +3572,11 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     enemyFactionId: 'sylvan',
     spriteKey: 'icon_leaf',
     enemyGateSpriteKey: 'gate_sylvan',
+    arenaMechanic: {
+      id: 'sylvan_glade',
+      name: 'Sylvan Glade Breeze',
+      desc: 'Every 14s, an open lane blooms with a glowing emerald glade (7s) giving allies +18% Speed and 3% Max HP/s healing.',
+    },
     layout: {
       laneX: [210, 630],
       bridgeHalfWidths: [84, 84],
@@ -3641,6 +3690,11 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     enemyFactionId: 'solar',
     spriteKey: 'icon_sun',
     enemyGateSpriteKey: 'gate_solar',
+    arenaMechanic: {
+      id: 'solar_beam',
+      name: 'Solar Obelisk Beam',
+      desc: 'Every 16s, a Solar Flare telegraphs (2.2s) then strikes the busier lane — dealing 14% HP to enemies and granting allies +20% DMG for 3s.',
+    },
     layout: {
       laneX: [238, 596],
       bridgeHalfWidths: [84, 92],
@@ -3777,6 +3831,11 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     enemyFactionId: 'orcs',
     spriteKey: 'icon_axe',
     enemyGateSpriteKey: 'gate_orcs',
+    arenaMechanic: {
+      id: 'marsh_mire',
+      name: 'Marsh Mire & Volatile Kegs',
+      desc: 'Sticky mud patches flanking the crossroad slow ground troops (-22% Speed); smash the Volatile Keg on normal waves for 95px enemy AoE + knockback.',
+    },
     layout: {
       laneX: [232, 608],
       bridgeHalfWidths: [84, 84],
@@ -3914,6 +3973,11 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     enemyFactionId: 'pyre',
     spriteKey: 'icon_flame',
     enemyGateSpriteKey: 'gate_pyre',
+    arenaMechanic: {
+      id: 'arcane_leyline',
+      name: 'Arcane Leyline Overcharge',
+      desc: 'Every 18s, an Arcane Surge supercharges Left (Haste) or Right (Ward) runes for 6s (+35% Haste/Ward & +0.35/s Mana while occupied).',
+    },
     layout: {
       laneX: [230, 610],
       bridgeHalfWidths: [84, 84],

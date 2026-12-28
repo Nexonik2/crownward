@@ -268,6 +268,8 @@ interface ExpeditionHUDProps {
   onToggleFullscreen?: () => void;
   finalResult: ExpeditionResult | null;
   smartNextStep?: { title: string; subtitle: string; icon: GameIconId } | null;
+  tutorialActive?: boolean;
+  onCompleteTutorial?: () => void;
   onToggleAudio?: () => void;
   onTogglePause: () => void;
   onToggleSpeed: () => void;
@@ -286,6 +288,8 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   hud,
   finalResult,
   smartNextStep = null,
+  tutorialActive = false,
+  onCompleteTutorial,
   onTogglePause,
   onToggleSpeed,
   onSelectHandCard,
@@ -679,6 +683,11 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   <strong>{ws.biomeTraitName}:</strong> {ws.biomeTraitDesc}
                 </div>
               )}
+              {ws.arenaMechanicName && (
+                <div className="wave-intel-arena-mechanic">
+                  <strong>Arena · {ws.arenaMechanicName}:</strong> {ws.arenaMechanicDesc}
+                </div>
+              )}
               {ws.biomeEnemies && ws.biomeEnemies.length > 0 && (
                 <div className="wave-intel-roster" aria-label="Biome Enemy Roster">
                   {ws.biomeEnemies.map((enemy) => (
@@ -799,6 +808,17 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
           </div>
         )}
 
+        {/* Both Lanes Open Banner */}
+        {hud.phase === 'wave' && hud.lanesOpenedBanner && (
+          <div className="lanes-opened-banner" role="status">
+            <div className="lanes-opened-title">
+              <GameIcon id="swords" size={18} />
+              <span>{hud.lanesOpenedBanner.title}</span>
+            </div>
+            <div className="lanes-opened-sub">{hud.lanesOpenedBanner.subtitle}</div>
+          </div>
+        )}
+
         {hud.phase === 'wave' && hud.overtimeCountdown !== null && (
           <div className="overtime-countdown-pill">
             <GameIcon id="bolt" size={15} />
@@ -825,10 +845,46 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
       {/* Bottom Clash-Style Hand & Mana Tray */}
       {hud.phase === 'wave' && (
         <div className="battle-bottom-tray pointer-auto">
-          {hud.showDeployHint && (
-            <div className="deploy-hint-banner">
-              <GameIcon id="pointer" size={16} />
-              <span>Drag a card onto a lane — or tap card then tap lane</span>
+          {hud.showDeployHint &&
+            (tutorialActive ? (
+              <div className="deploy-hint-banner is-tutorial-step" role="status">
+                <span className="tutorial-step-badge">2/4 · DEPLOY</span>
+                <span className="tutorial-hint-text">
+                  Drag a glowing card onto the open Left Lane (or tap card → tap lane)
+                </span>
+                <button
+                  type="button"
+                  className="tutorial-skip-btn"
+                  onClick={() => {
+                    soundEngine.playUiTap('modal_close');
+                    onCompleteTutorial?.();
+                  }}
+                >
+                  Skip
+                </button>
+              </div>
+            ) : (
+              <div className="deploy-hint-banner">
+                <GameIcon id="pointer" size={16} />
+                <span>Drag a card onto a lane — or tap card then tap lane</span>
+              </div>
+            ))}
+          {tutorialActive && hud.showSkillHint && !hud.showDeployHint && (
+            <div className="deploy-hint-banner is-tutorial-step is-skill-step" role="status">
+              <span className="tutorial-step-badge">3/4 · FREE SKILL</span>
+              <span className="tutorial-hint-text">
+                Tap {hud.skill1ShortLabel} (0 Mana) — auto-aims at the biggest enemy pack!
+              </span>
+              <button
+                type="button"
+                className="tutorial-skip-btn"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  onCompleteTutorial?.();
+                }}
+              >
+                Skip
+              </button>
             </div>
           )}
           {/* Mana Bar Row */}
@@ -864,54 +920,65 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
           {/* 4-Card Cycling Hand + Commander Skill */}
           <div className="hand-and-skill-row">
             <div className="card-hand-row">
-              {hud.hand.map((item, idx) => {
-                const def = CARD_DEFS[item.cardId];
-                const isSelected = hud.selectedHandIndex === idx;
-                const isDragging = hud.draggingHandIndex === idx;
-                const badgeText =
-                  def.spawnCount > 1
-                    ? `×${def.spawnCount}`
-                    : def.kind === 'spell'
-                    ? 'SPELL'
-                    : def.kind === 'building'
-                    ? 'BLDG'
-                    : def.roleTag.split(' ')[0];
-                return (
-                  <button
-                    key={`${item.cardId}-${idx}`}
-                    type="button"
-                    className={`battle-card ${item.affordable ? 'affordable' : 'locked'} ${
-                      isSelected ? 'selected' : ''
-                    } ${isDragging ? 'dragging' : ''}`}
-                    style={{ '--card-accent': def.accentColor } as React.CSSProperties}
-                    onPointerDown={(e) => {
-                      if (e.isPrimary === false || dragRef.current !== null) return;
-                      if (!item.affordable) {
-                        soundEngine.playDeny();
-                        return;
-                      }
-                      e.preventDefault();
-                      dragRef.current = {
-                        idx,
-                        pointerId: e.pointerId,
-                        pointerType: e.pointerType,
-                        startX: e.clientX,
-                        startY: e.clientY,
-                        isDragging: false,
-                      };
-                    }}
-                  >
-                    <span className="battle-card-cost">{item.manaCost}</span>
-                    <span className={`battle-card-badge ${def.spawnCount > 1 ? 'is-count' : ''}`}>
-                      {badgeText}
-                    </span>
-                    <div className="battle-card-portrait-wrap">
-                      <CardPortrait cardId={item.cardId} size={72} fluid />
-                    </div>
-                    <span className="battle-card-name">{def.name}</span>
-                  </button>
-                );
-              })}
+              {(() => {
+                const firstAffordableIdx = hud.hand.findIndex((h) => h.affordable);
+                return hud.hand.map((item, idx) => {
+                  const def = CARD_DEFS[item.cardId];
+                  const isSelected = hud.selectedHandIndex === idx;
+                  const isDragging = hud.draggingHandIndex === idx;
+                  const isTutorialFocus =
+                    tutorialActive &&
+                    hud.showDeployHint &&
+                    hud.selectedHandIndex === null &&
+                    hud.draggingHandIndex === null &&
+                    idx === firstAffordableIdx;
+                  const badgeText =
+                    def.spawnCount > 1
+                      ? `×${def.spawnCount}`
+                      : def.kind === 'spell'
+                      ? 'SPELL'
+                      : def.kind === 'building'
+                      ? 'BLDG'
+                      : def.roleTag.split(' ')[0];
+                  return (
+                    <button
+                      key={`${item.cardId}-${idx}`}
+                      type="button"
+                      className={`battle-card ${item.affordable ? 'affordable' : 'locked'} ${
+                        isSelected ? 'selected' : ''
+                      } ${isDragging ? 'dragging' : ''} ${
+                        isTutorialFocus ? 'is-tutorial-focus' : ''
+                      }`}
+                      style={{ '--card-accent': def.accentColor } as React.CSSProperties}
+                      onPointerDown={(e) => {
+                        if (e.isPrimary === false || dragRef.current !== null) return;
+                        if (!item.affordable) {
+                          soundEngine.playDeny();
+                          return;
+                        }
+                        e.preventDefault();
+                        dragRef.current = {
+                          idx,
+                          pointerId: e.pointerId,
+                          pointerType: e.pointerType,
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          isDragging: false,
+                        };
+                      }}
+                    >
+                      <span className="battle-card-cost">{item.manaCost}</span>
+                      <span className={`battle-card-badge ${def.spawnCount > 1 ? 'is-count' : ''}`}>
+                        {badgeText}
+                      </span>
+                      <div className="battle-card-portrait-wrap">
+                        <CardPortrait cardId={item.cardId} size={72} fluid />
+                      </div>
+                      <span className="battle-card-name">{def.name}</span>
+                    </button>
+                  );
+                });
+              })()}
             </div>
 
             {(() => {
@@ -948,7 +1015,9 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   )}
                   <button
                     type="button"
-                    className={`btn commander-skill-btn ${onCooldown ? 'on-cooldown' : 'btn-primary is-ready'}`}
+                    className={`btn commander-skill-btn ${onCooldown ? 'on-cooldown' : 'btn-primary is-ready'} ${
+                      tutorialActive && hud.showSkillHint ? 'is-tutorial-focus' : ''
+                    }`}
                     aria-disabled={onCooldown}
                     aria-label={`${hud.commanderName}: ${hud.skill1Name} — Auto-aims, 0 Mana`}
                     style={{ '--cd-pct': `${cdPct.toFixed(1)}%` } as React.CSSProperties}
@@ -1095,6 +1164,25 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       ? `W${hud.bossChest.waveNumber} checkpoint unlocked · Push onward or Cash Out to bank.`
                       : 'Claimed to expedition satchel · Push onward or Cash Out to bank.'}
                   </div>
+                </div>
+              )}
+
+              {tutorialActive && !hud.isHeadstartDraft && (
+                <div className="tutorial-decree-tip" role="status">
+                  <span className="tutorial-step-badge">4/4 · DECREES</span>
+                  <span className="tutorial-hint-text">
+                    Pick 1 permanent upgrade for this run. Reach Wave 20 to unlock new Worlds &amp; Factions!
+                  </span>
+                  <button
+                    type="button"
+                    className="tutorial-skip-btn"
+                    onClick={() => {
+                      soundEngine.playUiTap('modal_close');
+                      onCompleteTutorial?.();
+                    }}
+                  >
+                    Skip
+                  </button>
                 </div>
               )}
 

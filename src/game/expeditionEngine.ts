@@ -6,6 +6,7 @@ import {
   drawCompositeFlashMask,
   drawKOUnitSprite,
   ENEMY_WALK_ANIM,
+  prewarmOutlinedSheet,
   SOLDIER_WALK_ANIM,
   SpriteTintOverlay,
   WalkAnimState,
@@ -270,6 +271,8 @@ export interface ExpeditionHudSnapshot {
   waveClearedBanner: { waveNumber: number; gateBreaker: boolean } | null;
   ambushUnlocked: boolean;
   gateImmune?: boolean;
+  lockedLane: 0 | 1 | null;
+  lanesOpenedBanner: { title: string; subtitle: string; remainingSec: number } | null;
   waveScaling: {
     hpScale: number;
     dmgScale: number;
@@ -281,6 +284,8 @@ export interface ExpeditionHudSnapshot {
     towerTrait: string;
     biomeTraitName: string;
     biomeTraitDesc: string;
+    arenaMechanicName: string;
+    arenaMechanicDesc: string;
     biomeEnemies: Array<{ role: EnemyType; name: string; walkSpriteKey: string }>;
   };
 }
@@ -377,11 +382,14 @@ interface BattleUnit {
   targetUnitId: number | null;
   targetBuilding: boolean;
   targetTowerId: number | null;
+  targetKeg?: boolean;
   slowTimer: number;
   slowFactor: number;
   stunTimer: number;
   hitFlash: number;
   spawnAnimTimer: number;
+  retargetCd: number;
+  solarDmgBuffTimer: number;
   anim: WalkAnimState;
   facingLeft: boolean;
   gateAttackAngle?: number;
@@ -425,6 +433,7 @@ interface Projectile {
   targetUnitId?: number;
   targetBuilding?: 'gate' | 'keep';
   targetTowerId?: number;
+  targetKeg?: boolean;
   targetPlayerBuildingId?: number;
   attackerId?: number;
   isPiercing?: boolean;
@@ -571,6 +580,18 @@ interface LaneCache {
   hp: number;
   maxHp: number;
   hitFlash: number;
+}
+
+interface VolatileKeg {
+  id: number;
+  lane: 0 | 1;
+  x: number;
+  y: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  exploded: boolean;
 }
 
 interface EnemyGuardTower {
@@ -767,7 +788,27 @@ export class ExpeditionEngine {
   private bannerZones: BannerZone[] = [];
   private buildings: DeployedBuilding[] = [];
   private caches: LaneCache[] = [];
+  private volatileKeg: VolatileKeg | null = null;
   private enemyTowers: EnemyGuardTower[] = [];
+  private lanesOpenedBanner: { title: string; subtitle: string; remainingSec: number } | null = null;
+
+  // World-specific arena mechanic state
+  private gladeTimer = 7.5;
+  private gladeActiveTimer = 0;
+  private gladeLane: 0 | 1 = 0;
+  private gladeCycleCount = 0;
+
+  private solarTimer = 11.0;
+  private solarTelegraphTimer = 0;
+  private solarStrikeTimer = 0;
+  private solarLane: 0 | 1 = 0;
+  private solarStruckUnitIds = new Set<number>();
+
+  private leylineTimer = 8.0;
+  private leylineSurgeTimer = 0;
+  private leylineLane: 0 | 1 = 0;
+  private leylineCycleCount = 0;
+  private leylinePlayerInside = false;
   private currentWavePlunder: Resources = { coins: 0, wood: 0, stone: 0, gems: 0 };
   private activeCommander: CommanderId = 'monarch';
   private gatesBrokenThisRun = 0;
@@ -803,6 +844,22 @@ export class ExpeditionEngine {
   private turretCds: [number, number] = [0.6, 0.9];
 
   private units: BattleUnit[] = [];
+  private playerUnits: BattleUnit[] = [];
+  private enemyUnits: BattleUnit[] = [];
+  private unitById = new Map<number, BattleUnit>();
+  private renderSortedUnits: BattleUnit[] = [];
+  private phalanxUpdateTimer = 0;
+  private readonly sepCols = 16;
+  private readonly sepRows = 22;
+  private sepBuckets: BattleUnit[][] = Array.from({ length: 16 * 22 }, () => []);
+  private sepActiveBuckets: number[] = [];
+  private terrainGradCache: {
+    key: string;
+    wingLeftGrad: CanvasGradient;
+    wingRightGrad: CanvasGradient;
+    leftEdgeFade: CanvasGradient;
+    rightEdgeFade: CanvasGradient;
+  } | null = null;
   private koUnits: KOUnit[] = [];
   private projectiles: Projectile[] = [];
   private particles: Particle[] = [];
@@ -880,6 +937,7 @@ export class ExpeditionEngine {
 
     this.initClouds();
     this.initDeck();
+    this.prewarmArenaSheets();
 
     if (resumeCheckpoint && resumeCheckpoint.expeditionId === expeditionId) {
       this.startWave = resumeCheckpoint.startWave;
@@ -919,7 +977,7 @@ export class ExpeditionEngine {
     this.canvas.addEventListener('pointermove', this.onPointerMoveBound);
     this.canvas.addEventListener('pointerleave', this.onPointerLeaveBound);
 
-    soundEngine.setMusicMode(COMMANDER_DEFS[this.activeCommander].factionId);
+    soundEngine.setMusicMode(this.def.enemyFactionId);
     this.lastTime = performance.now();
     this.pushHudSnapshot();
     this.loop(this.lastTime);
@@ -987,6 +1045,88 @@ export class ExpeditionEngine {
     return Math.min(this.maxMana, 5 + bonus + purseBonus);
   }
 
+  private prewarmArenaSheets(): void {
+    const deck =
+      this.save.equippedDeck.length >= 4
+        ? this.save.equippedDeck.filter((id) => Boolean(CARD_DEFS[id]))
+        : [...STARTER_CARDS];
+    for (const cid of deck) {
+      const def = CARD_DEFS[cid];
+      if (!def || def.kind !== 'unit') continue;
+      if (def.walkSpriteKey) prewarmOutlinedSheet(def.walkSpriteKey, 'player');
+      if (def.attackSpriteKey) prewarmOutlinedSheet(def.attackSpriteKey, 'player');
+      if (def.fallbackWalkKey) prewarmOutlinedSheet(def.fallbackWalkKey, 'player');
+      if (def.fallbackAttackKey) prewarmOutlinedSheet(def.fallbackAttackKey, 'player');
+    }
+    const profile = BIOME_ENEMY_PROFILES[this.expeditionId];
+    for (const role of ['goblin', 'archer', 'sapper', 'orc', 'boss'] as EnemyType[]) {
+      const slot = profile.units[role];
+      if (slot.walkSpriteKey) prewarmOutlinedSheet(slot.walkSpriteKey, 'enemy');
+      if (slot.attackSpriteKey) prewarmOutlinedSheet(slot.attackSpriteKey, 'enemy');
+    }
+  }
+
+  private rebuildUnitCaches(): void {
+    this.playerUnits.length = 0;
+    this.enemyUnits.length = 0;
+    this.unitById.clear();
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      this.unitById.set(u.id, u);
+      if (u.hp > 0) {
+        if (u.team === 'player') this.playerUnits.push(u);
+        else this.enemyUnits.push(u);
+      }
+    }
+  }
+
+  private syncUnitCachesIfDirty(): void {
+    if (this.unitById.size !== this.units.length) {
+      this.rebuildUnitCaches();
+    }
+  }
+
+  private registerUnitInCaches(u: BattleUnit): void {
+    this.unitById.set(u.id, u);
+    if (u.hp > 0) {
+      if (u.team === 'player') this.playerUnits.push(u);
+      else this.enemyUnits.push(u);
+    }
+  }
+
+  private getUnitById(id: number | null | undefined): BattleUnit | undefined {
+    if (id === null || id === undefined) return undefined;
+    const cached = this.unitById.get(id);
+    if (cached) return cached;
+    for (let i = 0; i < this.units.length; i++) {
+      if (this.units[i].id === id) return this.units[i];
+    }
+    return undefined;
+  }
+
+  private resetArenaMechanics(): void {
+    const lockedLane = this.currentWave?.lockedLane ?? null;
+    const defaultLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
+    this.gladeTimer = 7.5;
+    this.gladeActiveTimer = 0;
+    this.gladeLane = defaultLane;
+    this.gladeCycleCount = 0;
+
+    this.solarTimer = 11.0;
+    this.solarTelegraphTimer = 0;
+    this.solarStrikeTimer = 0;
+    this.solarLane = defaultLane;
+    this.solarStruckUnitIds.clear();
+
+    this.leylineTimer = 8.0;
+    this.leylineSurgeTimer = 0;
+    this.leylineLane = defaultLane;
+    this.leylineCycleCount = 0;
+    this.leylinePlayerInside = false;
+
+    this.volatileKeg = null;
+  }
+
   private getManaRegenRate(): number {
     const springLv = this.getPerkLevel('mana_spring');
     const springMult = 1 + 0.07 * springLv;
@@ -999,7 +1139,8 @@ export class ExpeditionEngine {
       const surgeBonus = [0, 0.25, 0.4, 0.55, 0.7, 0.85][Math.min(5, surgeLv)];
       frenzyMult = Math.max(frenzyMult, 1 + surgeBonus);
     }
-    return 0.62 * springMult * commanderBonus * frenzyMult;
+    const leylineBonus = this.leylinePlayerInside ? 0.35 : 0;
+    return 0.62 * springMult * commanderBonus * frenzyMult + leylineBonus;
   }
 
   private getActiveSynergies(): ActiveSynergy[] {
@@ -1063,7 +1204,15 @@ export class ExpeditionEngine {
   private isEnemyGateImmune(): boolean {
     if (!this.currentWave?.isBoss) return false;
     const bossQueued = this.pendingSpawns.some((ps) => ps.enemyType === 'boss');
-    const bossAlive = this.units.some((u) => u.team === 'enemy' && u.isBoss && u.hp > 0);
+    this.syncUnitCachesIfDirty();
+    let bossAlive = false;
+    for (let i = 0; i < this.enemyUnits.length; i++) {
+      const u = this.enemyUnits[i];
+      if (u.isBoss && u.hp > 0) {
+        bossAlive = true;
+        break;
+      }
+    }
     return bossQueued || bossAlive;
   }
 
@@ -1076,6 +1225,11 @@ export class ExpeditionEngine {
     this.gateHitFlash = 0;
     this.gateImmuneAlertAt = -10;
     this.units = [];
+    this.playerUnits.length = 0;
+    this.enemyUnits.length = 0;
+    this.unitById.clear();
+    this.renderSortedUnits.length = 0;
+    this.phalanxUpdateTimer = 0;
     this.projectiles = [];
     this.koUnits = [];
     this.bannerZones = [];
@@ -1097,6 +1251,20 @@ export class ExpeditionEngine {
     this.caches = [];
     this.enemyTowers = [];
     this.currentWavePlunder = { coins: 0, wood: 0, stone: 0, gems: 0 };
+    this.resetArenaMechanics();
+
+    if (
+      (this.expeditionId === 'elven_greatwood' && this.waveNumber === 3) ||
+      (this.expeditionId === 'spartan_sun_gorge' && this.waveNumber === 2)
+    ) {
+      this.lanesOpenedBanner = {
+        title: 'BOTH LANES OPEN!',
+        subtitle: 'Enemies now advance down both lanes!',
+        remainingSec: 2.6,
+      };
+    } else {
+      this.lanesOpenedBanner = null;
+    }
 
     const towerDef = ENEMY_TOWER_DEFS[this.expeditionId];
     for (const lane of this.currentWave.towerLanes) {
@@ -1131,7 +1299,9 @@ export class ExpeditionEngine {
 
     // Spawn 1 neutral in-lane destructible cache every 3rd non-boss wave (starting Wave 2)
     if (!this.currentWave.isBoss && !this.currentWave.isMiniboss && waveNum % 3 === 2) {
-      const cacheLane: 0 | 1 = Math.floor(waveNum / 3) % 2 === 0 ? 0 : 1;
+      const locked = this.currentWave.lockedLane;
+      const cacheLane: 0 | 1 =
+        locked !== null ? (locked === 0 ? 1 : 0) : Math.floor(waveNum / 3) % 2 === 0 ? 0 : 1;
       const kinds: CacheKind[] = ['mana_crystal', 'supply_crate', 'war_drum'];
       const kind = kinds[Math.floor(waveNum / 3) % kinds.length];
       const maxHp = Math.round(135 + waveNum * 18);
@@ -1146,6 +1316,34 @@ export class ExpeditionEngine {
         maxHp,
         hitFlash: 0,
       });
+    }
+
+    // Orc War-Marsh: 1 neutral destructible Volatile Goblin Keg on non-boss waves
+    if (
+      this.expeditionId === 'orc_war_marsh' &&
+      !this.currentWave.isBoss &&
+      !this.currentWave.isMiniboss
+    ) {
+      const kegLane: 0 | 1 =
+        this.currentWave.lockedLane !== null
+          ? this.currentWave.lockedLane === 0
+            ? 1
+            : 0
+          : waveNum % 2 === 0
+          ? 0
+          : 1;
+      const kegHp = Math.round(120 + this.waveNumber * 14);
+      this.volatileKeg = {
+        id: this.nextEntityId++,
+        lane: kegLane,
+        x: this.getLaneX(kegLane, 560),
+        y: 560,
+        radius: 26,
+        hp: kegHp,
+        maxHp: kegHp,
+        hitFlash: 0,
+        exploded: false,
+      };
     }
 
     for (const c of this.currentWave.clusters) {
@@ -1234,6 +1432,7 @@ export class ExpeditionEngine {
       this.viewOffsetX = (this.viewportW - this.worldW * this.viewScale) * 0.5;
       this.viewOffsetY = topPad - 45 * this.viewScale;
     }
+    this.terrainGradCache = null;
   }
 
   private screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
@@ -1392,6 +1591,9 @@ export class ExpeditionEngine {
     const minY = this.getDeployMinY(cardId);
     if (y < minY || y > DEPLOY_MAX_Y + 40) return false;
     if (def.kind !== 'spell') {
+      const lockedLane = this.currentWave?.lockedLane ?? null;
+      if (lockedLane === 1 && x > KEEP_X + 4) return false;
+      if (lockedLane === 0 && x < KEEP_X - 4) return false;
       const pad = def.kind === 'building' ? 18 : 0;
       if (isInsideKeepFootprint(x, y, pad)) return false;
       const towerPad = def.kind === 'building' ? 18 : 12;
@@ -1411,7 +1613,12 @@ export class ExpeditionEngine {
     if (this.mana < cost) return false;
     if (!this.canDeployCardAt(cardId, rawX, rawY)) return false;
 
-    const x = Math.max(PLAY_MIN_X + 12, Math.min(PLAY_MAX_X - 12, rawX));
+    const lockedLane = this.currentWave?.lockedLane ?? null;
+    let x = Math.max(PLAY_MIN_X + 12, Math.min(PLAY_MAX_X - 12, rawX));
+    if (def.kind !== 'spell') {
+      if (lockedLane === 1) x = Math.min(412, x);
+      else if (lockedLane === 0) x = Math.max(428, x);
+    }
     const zoneMinY = this.getDeployMinY(cardId);
     const minY = zoneMinY + (def.kind === 'spell' ? 14 : 6);
     const y = Math.max(minY, Math.min(DEPLOY_MAX_Y, rawY));
@@ -1446,8 +1653,9 @@ export class ExpeditionEngine {
     const emberOverflowLv = this.getPerkLevel('wiz_ember_overflow');
     if (def.kind === 'spell' || def.faction === 'pyre') {
       const chargeGain = def.kind === 'spell' && emberOverflowLv > 0 ? 2 : 1;
-      for (const u of this.units) {
-        if (u.team === 'player' && u.faction === 'pyre' && u.hp > 0) {
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const u = this.playerUnits[i];
+        if (u.faction === 'pyre' && u.hp > 0) {
           u.arcaneCharges = Math.min(3, u.arcaneCharges + chargeGain);
         }
       }
@@ -1477,12 +1685,12 @@ export class ExpeditionEngine {
       }
       this.castSpellCard(cardId, x, y, stats);
     } else if (def.kind === 'building') {
-      const lane: 0 | 1 = x < 420 ? 0 : 1;
+      const lane: 0 | 1 = lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : x < 420 ? 0 : 1;
       this.spawnPlayerBuilding(cardId, lane, x, deployY, stats);
       soundEngine.playBuildingSummon(def.faction);
       this.spawnRing(x, deployY, 72, def.accentColor, 4);
     } else {
-      const lane: 0 | 1 = x < 420 ? 0 : 1;
+      const lane: 0 | 1 = lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : x < 420 ? 0 : 1;
       this.spawnPlayerCardUnits(cardId, lane, x, y, stats);
       soundEngine.playUnitSummon(def.faction, getCardSummonArchetype(cardId));
       this.spawnRing(x, y, 56, def.accentColor, 3.5);
@@ -1556,10 +1764,14 @@ export class ExpeditionEngine {
       this.spawnRing(x, y, radius, '#ff9f43', 5);
       this.spawnStarburst(x, y, radius * 0.75, '#ffe694', 10);
       const gobStats = getCardStatsAtLevel('goblin_swarm', this.save.cardLevels.goblin_swarm ?? 1);
+      const lockedLane = this.currentWave?.lockedLane ?? null;
+      const gobLane: 0 | 1 = lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : x < 420 ? 0 : 1;
+      const gobX =
+        lockedLane === 1 ? Math.min(412, x) : lockedLane === 0 ? Math.max(428, x) : x;
       this.spawnPlayerCardUnits(
         'goblin_swarm',
-        x < 420 ? 0 : 1,
-        x,
+        gobLane,
+        gobX,
         Math.min(DEPLOY_MAX_Y, y + 12),
         {
           ...gobStats,
@@ -1603,8 +1815,10 @@ export class ExpeditionEngine {
         ? 'explosive'
         : 'pierce';
 
-    for (const u of this.units) {
-      if (u.team !== 'enemy') continue;
+    this.syncUnitCachesIfDirty();
+    for (let i = 0; i < this.enemyUnits.length; i++) {
+      const u = this.enemyUnits[i];
+      if (u.hp <= 0) continue;
       if (Math.hypot(u.x - x, u.y - y) <= radius + u.radius) {
         this.damageUnit(u, damage, 0, cardId === 'barrel_roll' ? -160 : -60, undefined, false, spellDmgType);
         if (this.activeCommander === 'ignis' || cardId === 'wiz_fireball') {
@@ -1628,13 +1842,18 @@ export class ExpeditionEngine {
       }
     }
 
-    // Spells can also break in-lane destructible caches
+    // Spells can also break in-lane destructible caches and Volatile Goblin Kegs
     for (const c of this.caches) {
       if (c.hp <= 0) continue;
       if (Math.hypot(c.x - x, c.y - y) <= radius + c.radius) {
         c.hp -= damage;
         c.hitFlash = 0.14;
         soundEngine.playCombatHit(spellDmgType, 'wood', { heavy: damage >= 45 });
+      }
+    }
+    if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+      if (Math.hypot(this.volatileKeg.x - x, this.volatileKeg.y - y) <= radius + this.volatileKeg.radius) {
+        this.damageVolatileKeg(damage, spellDmgType);
       }
     }
 
@@ -1802,29 +2021,47 @@ export class ExpeditionEngine {
     const splashMult = grimgutHeavy ? 1.2 : 1;
     const kbMult = grimgutHeavy ? 1.2 : 1;
 
+    const lockedLane = this.currentWave?.lockedLane ?? null;
+    const effectiveLane: 0 | 1 =
+      lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : lane;
+    const clampedCx =
+      lockedLane === 1
+        ? Math.min(412, cx)
+        : lockedLane === 0
+        ? Math.max(428, cx)
+        : cx;
     const hasAmbush = allowAnyZone || this.isAmbushActive();
+    const minSpawnY = (hasAmbush ? DEPLOY_MIN_Y_AMBUSH : DEPLOY_MIN_Y_NORMAL) + 12;
     const positions = computeUnitSpawnPositions(
-      cx,
+      clampedCx,
       cy,
       stats.spawnCount,
-      (hasAmbush ? DEPLOY_MIN_Y_AMBUSH : DEPLOY_MIN_Y_NORMAL) + 12,
+      minSpawnY,
       DEPLOY_MAX_Y,
       0
     );
     for (const pos of positions) {
-      const sx = pos.x;
-      const sy = pos.y;
+      let sx = pos.x;
+      let sy = pos.y;
+      if (lockedLane === 1) sx = Math.min(412, sx);
+      else if (lockedLane === 0) sx = Math.max(428, sx);
+      if (isInsideKeepFootprint(sx, sy, 0)) {
+        sy =
+          cy < 1124
+            ? Math.max(minSpawnY, KEEP_FOOTPRINT.minY - 4)
+            : Math.min(DEPLOY_MAX_Y, KEEP_FOOTPRINT.maxY + 4);
+      }
       const maxHp = Math.round(stats.hp * wcMult * hpPerk);
       const damage = Math.round(stats.damage * wcMult * dmgPerk);
       const maxShieldHp = Math.round(maxHp * shieldPct * medicBoost);
 
-      this.units.push({
+      const unit: BattleUnit = {
         id: this.nextEntityId++,
         team: 'player',
         unitKind: def.unitKind ?? 'guard',
         cardId,
         faction: def.faction,
-        lane,
+        lane: effectiveLane,
         x: sx,
         y: sy,
         kbVx: 0,
@@ -1903,9 +2140,13 @@ export class ExpeditionEngine {
         stunTimer: 0,
         hitFlash: 0,
         spawnAnimTimer: 0.26,
+        retargetCd: 0,
+        solarDmgBuffTimer: 0,
         anim: { phase: Math.random(), isMoving: true },
         facingLeft: false,
-      });
+      };
+      this.units.push(unit);
+      this.registerUnitInCaches(unit);
       this.spawnDustBurst(sx, sy + 6, 4, '#b8e0ff');
     }
   }
@@ -1952,7 +2193,7 @@ export class ExpeditionEngine {
         : 0;
     const knockbackForce = def.isBoss ? 140 : type === 'orc' && !isRanged ? 95 : 35;
 
-    this.units.push({
+    const enemyUnit: BattleUnit = {
       id: this.nextEntityId++,
       team: 'enemy',
       unitKind: type,
@@ -2021,9 +2262,13 @@ export class ExpeditionEngine {
       stunTimer: 0,
       hitFlash: 0,
       spawnAnimTimer: 0.26,
+      retargetCd: 0,
+      solarDmgBuffTimer: 0,
       anim: { phase: Math.random(), isMoving: true },
       facingLeft: lane === 1,
-    });
+    };
+    this.units.push(enemyUnit);
+    this.registerUnitInCaches(enemyUnit);
   }
 
   private getCommanderWorldPos(): { x: number; footY: number } {
@@ -2033,6 +2278,7 @@ export class ExpeditionEngine {
 
   public triggerSkill1(): void {
     if (this.phase !== 'wave' || this.skill1Cd > 0) return;
+    this.syncUnitCachesIfDirty();
     const kit = ROYAL_KITS[this.save.equippedKit];
     const surgeLv = this.getPerkLevel('spell_surge');
     const forgeLv = this.save.castleLevels.forge;
@@ -2045,26 +2291,40 @@ export class ExpeditionEngine {
     // Find densest enemy cluster, or fall back to living Guard Tower, or front
     let tx = cmdPos.x;
     let ty = 640;
-    const enemies = this.units.filter((u) => u.team === 'enemy');
-    const livingTowers = this.enemyTowers.filter((t) => t.hp > 0);
+    const enemies = this.enemyUnits;
+    let firstLivingTower: EnemyGuardTower | null = null;
+    for (let i = 0; i < this.enemyTowers.length; i++) {
+      if (this.enemyTowers[i].hp > 0) {
+        firstLivingTower = this.enemyTowers[i];
+        break;
+      }
+    }
     if (enemies.length > 0) {
-      let best = enemies[0];
+      let best: BattleUnit | null = null;
       let bestCount = -1;
-      for (const e of enemies) {
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (e.hp <= 0) continue;
         let count = 0;
-        for (const o of enemies) {
-          if (Math.hypot(o.x - e.x, o.y - e.y) <= 135) count++;
+        for (let j = 0; j < enemies.length; j++) {
+          const o = enemies[j];
+          if (o.hp <= 0) continue;
+          const dx = o.x - e.x;
+          const dy = o.y - e.y;
+          if (dx * dx + dy * dy <= 18225) count++;
         }
-        if (count > bestCount || (count === bestCount && e.y > best.y)) {
+        if (count > bestCount || (count === bestCount && (!best || e.y > best.y))) {
           bestCount = count;
           best = e;
         }
       }
-      tx = best.x;
-      ty = best.y;
-    } else if (livingTowers.length > 0) {
-      tx = livingTowers[0].x;
-      ty = livingTowers[0].y;
+      if (best) {
+        tx = best.x;
+        ty = best.y;
+      }
+    } else if (firstLivingTower) {
+      tx = firstLivingTower.x;
+      ty = firstLivingTower.y;
     }
 
     this.skill1Cd = this.skill1MaxCd;
@@ -2088,8 +2348,9 @@ export class ExpeditionEngine {
       soundEngine.playRally();
       this.triggerShake(0.18, 4.5);
       this.spawnRing(cmdPos.x, cmdPos.footY - 34, 260, '#9be066', 6);
-      for (const u of this.units) {
-        if (u.team === 'player') {
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const u = this.playerUnits[i];
+        if (u.hp > 0) {
           u.hasteTimer = Math.max(u.hasteTimer, 5.0);
           this.spawnDustBurst(u.x, u.y - 12, 4, '#ffd54f');
         }
@@ -2109,15 +2370,22 @@ export class ExpeditionEngine {
         this.spawnDropVfx('keg', kx, ky);
         this.spawnRing(kx, ky, kegR, '#ff9f43', 5);
         this.spawnStarburst(kx, ky, kegR * 0.78, '#fff0a8', 9);
-        for (const e of enemies) {
-          if (Math.hypot(e.x - kx, e.y - ky) <= kegR + e.radius) {
+        for (let j = 0; j < enemies.length; j++) {
+          const e = enemies[j];
+          if (e.hp > 0 && Math.hypot(e.x - kx, e.y - ky) <= kegR + e.radius) {
             this.damageUnit(e, Math.round(dmg * 0.85), (e.x - kx) * 1.1, -135);
             e.stunTimer = Math.max(e.stunTimer, 0.9);
           }
         }
-        for (const t of livingTowers) {
-          if (Math.hypot(t.x - kx, t.y - ky) <= kegR + t.radius) {
+        for (let j = 0; j < this.enemyTowers.length; j++) {
+          const t = this.enemyTowers[j];
+          if (t.hp > 0 && Math.hypot(t.x - kx, t.y - ky) <= kegR + t.radius) {
             this.damageEnemyTower(t, Math.round(dmg * 0.85 * 0.85));
+          }
+        }
+        if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+          if (Math.hypot(this.volatileKeg.x - kx, this.volatileKeg.y - ky) <= kegR + this.volatileKeg.radius) {
+            this.damageVolatileKeg(Math.round(dmg * 0.85), 'explosive');
           }
         }
       }
@@ -2131,15 +2399,22 @@ export class ExpeditionEngine {
       soundEngine.playArrow();
       this.spawnRing(tx, ty, r, '#4fd18a', 6);
       this.spawnStarburst(tx, ty, r * 0.72, '#c8ffd4', 10);
-      for (const e of enemies) {
-        if (Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp > 0 && Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
           this.damageUnit(e, dmg, 0, -40);
           e.markStacks = Math.min(3, e.markStacks + 2);
         }
       }
-      for (const t of livingTowers) {
-        if (Math.hypot(t.x - tx, t.y - ty) <= r + t.radius) {
+      for (let j = 0; j < this.enemyTowers.length; j++) {
+        const t = this.enemyTowers[j];
+        if (t.hp > 0 && Math.hypot(t.x - tx, t.y - ty) <= r + t.radius) {
           this.damageEnemyTower(t, Math.round(dmg * 0.85));
+        }
+      }
+      if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+        if (Math.hypot(this.volatileKeg.x - tx, this.volatileKeg.y - ty) <= r + this.volatileKeg.radius) {
+          this.damageVolatileKeg(dmg, 'pierce');
         }
       }
       this.spawnFloatingText(tx, ty - 42, 'STARFALL VOLLEY!', '#76f0a5');
@@ -2151,8 +2426,9 @@ export class ExpeditionEngine {
       const r = 155 * radiusMult;
       soundEngine.playRally();
       this.spawnRing(tx, ty, r, '#76c442', 6);
-      for (const u of this.units) {
-        if (u.team === 'player' && u.hp > 0) {
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const u = this.playerUnits[i];
+        if (u.hp > 0) {
           u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.25);
           u.shieldHp = Math.max(u.shieldHp, Math.round(u.maxHp * 0.18));
         }
@@ -2167,8 +2443,9 @@ export class ExpeditionEngine {
       soundEngine.playRally();
       this.triggerShake(0.16, 4.5);
       this.spawnRing(cmdPos.x, 780, 260, '#f5b942', 6);
-      for (const u of this.units) {
-        if (u.team === 'player') {
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const u = this.playerUnits[i];
+        if (u.hp > 0) {
           u.hasteTimer = Math.max(u.hasteTimer, 3.5);
           u.shieldHp = Math.max(u.shieldHp, Math.round(u.maxHp * 0.15));
         }
@@ -2179,27 +2456,43 @@ export class ExpeditionEngine {
     }
 
     if (this.activeCommander === 'solon') {
-      const laneX =
-        enemies.length > 0 || livingTowers.length > 0
+      const lockedLane = this.currentWave?.lockedLane ?? null;
+      const targetLane: 0 | 1 =
+        lockedLane !== null
+          ? lockedLane === 0
+            ? 1
+            : 0
+          : enemies.length > 0 || firstLivingTower !== null
           ? tx < 420
-            ? LANE_X[0]
-            : LANE_X[1]
-          : LANE_X[0];
+            ? 0
+            : 1
+          : 0;
+      const laneX = this.getLaneX(targetLane, 560);
       soundEngine.playBombardImpact();
       this.triggerShake(0.24, 6);
       this.spawnRing(laneX, 560, 120, '#ffd54f', 6);
       this.spawnStarburst(laneX, 560, 110, '#fff7c2', 12);
-      for (const e of enemies) {
-        if (Math.abs(e.x - laneX) <= 88 + e.radius) {
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp > 0 && Math.abs(e.x - laneX) <= 88 + e.radius) {
           this.damageUnit(e, Math.round(dmg * 1.15), 0, -90);
           e.stunTimer = Math.max(e.stunTimer, 1.3);
           e.shatterTimer = Math.max(e.shatterTimer, 4.0);
         }
       }
-      for (const t of livingTowers) {
-        if (Math.abs(t.x - laneX) <= 88 + t.radius) {
+      for (let j = 0; j < this.enemyTowers.length; j++) {
+        const t = this.enemyTowers[j];
+        if (t.hp > 0 && Math.abs(t.x - laneX) <= 88 + t.radius) {
           this.damageEnemyTower(t, Math.round(dmg * 1.15 * 0.85));
         }
+      }
+      if (
+        this.volatileKeg &&
+        !this.volatileKeg.exploded &&
+        this.volatileKeg.hp > 0 &&
+        Math.abs(this.volatileKeg.x - laneX) <= 88 + this.volatileKeg.radius
+      ) {
+        this.damageVolatileKeg(Math.round(dmg * 1.15), 'fire');
       }
       this.spawnFloatingText(laneX, 420, 'SOLAR BEAM!', '#ffd54f');
       this.pushHudSnapshot();
@@ -2226,16 +2519,23 @@ export class ExpeditionEngine {
           kind: 'ember',
           dps: Math.round(dmg * 0.22),
         });
-        for (const e of enemies) {
-          if (Math.hypot(e.x - mx, e.y - my) <= r + e.radius) {
+        for (let j = 0; j < enemies.length; j++) {
+          const e = enemies[j];
+          if (e.hp > 0 && Math.hypot(e.x - mx, e.y - my) <= r + e.radius) {
             this.damageUnit(e, Math.round(dmg * 0.9), 0, -110);
             e.burnTimer = Math.max(e.burnTimer, 3.0);
             e.burnDps = Math.max(e.burnDps, 20);
           }
         }
-        for (const t of livingTowers) {
-          if (Math.hypot(t.x - mx, t.y - my) <= r + t.radius) {
+        for (let j = 0; j < this.enemyTowers.length; j++) {
+          const t = this.enemyTowers[j];
+          if (t.hp > 0 && Math.hypot(t.x - mx, t.y - my) <= r + t.radius) {
             this.damageEnemyTower(t, Math.round(dmg * 0.9 * 0.85));
+          }
+        }
+        if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+          if (Math.hypot(this.volatileKeg.x - mx, this.volatileKeg.y - my) <= r + this.volatileKeg.radius) {
+            this.damageVolatileKeg(Math.round(dmg * 0.9), 'fire');
           }
         }
       }
@@ -2248,8 +2548,9 @@ export class ExpeditionEngine {
       this.timeWarpTimer = 3.0;
       soundEngine.playFrost();
       this.spawnRing(cmdPos.x, 640, 380, '#ffb74d', 7);
-      for (const e of enemies) {
-        e.stunTimer = Math.max(e.stunTimer, 3.0);
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp > 0) e.stunTimer = Math.max(e.stunTimer, 3.0);
       }
       this.spawnFloatingText(cmdPos.x, 580, 'TIME WARP! 2× MANA', '#ffd54f');
       this.pushHudSnapshot();
@@ -2283,15 +2584,22 @@ export class ExpeditionEngine {
       }
       this.spawnRing(tx, ty, r, '#ff9860', 6);
       this.spawnStarburst(tx, ty, r * 0.72, '#fff0b3', 10);
-      for (const e of enemies) {
-        if (Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp > 0 && Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
           this.damageUnit(e, dmg, (e.x - tx) * 1.1, -175);
           e.stunTimer = Math.max(e.stunTimer, 1.5);
         }
       }
-      for (const t of livingTowers) {
-        if (Math.hypot(t.x - tx, t.y - ty) <= r + t.radius) {
+      for (let j = 0; j < this.enemyTowers.length; j++) {
+        const t = this.enemyTowers[j];
+        if (t.hp > 0 && Math.hypot(t.x - tx, t.y - ty) <= r + t.radius) {
           this.damageEnemyTower(t, Math.round(dmg * 0.85));
+        }
+      }
+      if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+        if (Math.hypot(this.volatileKeg.x - tx, this.volatileKeg.y - ty) <= r + this.volatileKeg.radius) {
+          this.damageVolatileKeg(dmg, 'pierce');
         }
       }
       this.spawnFloatingText(tx, ty - 40, 'SIEGE VOLLEY!', '#ffd54f');
@@ -2299,16 +2607,23 @@ export class ExpeditionEngine {
       const r = 155 * radiusMult;
       soundEngine.playArrow();
       this.spawnRing(tx, ty, r, '#5ee08e', 5);
-      for (const e of enemies) {
-        if (Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp > 0 && Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
           this.damageUnit(e, dmg, 0, -45);
           e.slowTimer = Math.max(e.slowTimer, 3.8);
           e.slowFactor = Math.max(e.slowFactor, 0.48);
         }
       }
-      for (const t of livingTowers) {
-        if (Math.hypot(t.x - tx, t.y - ty) <= r + t.radius) {
+      for (let j = 0; j < this.enemyTowers.length; j++) {
+        const t = this.enemyTowers[j];
+        if (t.hp > 0 && Math.hypot(t.x - tx, t.y - ty) <= r + t.radius) {
           this.damageEnemyTower(t, Math.round(dmg * 0.85));
+        }
+      }
+      if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+        if (Math.hypot(this.volatileKeg.x - tx, this.volatileKeg.y - ty) <= r + this.volatileKeg.radius) {
+          this.damageVolatileKeg(dmg, 'pierce');
         }
       }
       this.spawnFloatingText(tx, ty - 40, 'ARROW RAIN!', '#7ff5a6');
@@ -2318,17 +2633,24 @@ export class ExpeditionEngine {
       this.spawnRing(tx, ty, r, '#6be2ff', 6);
       this.spawnStarburst(tx, ty, r * 0.78, '#d4f8ff', 10);
       this.spawnFrostBurst(tx, ty, r);
-      for (const e of enemies) {
-        if (Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp > 0 && Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
           this.damageUnit(e, dmg, 0, -50);
           e.stunTimer = Math.max(e.stunTimer, 2.5);
           e.slowTimer = Math.max(e.slowTimer, 4.0);
           e.slowFactor = Math.max(e.slowFactor, 0.55);
         }
       }
-      for (const t of livingTowers) {
-        if (Math.hypot(t.x - tx, t.y - ty) <= r + t.radius) {
+      for (let j = 0; j < this.enemyTowers.length; j++) {
+        const t = this.enemyTowers[j];
+        if (t.hp > 0 && Math.hypot(t.x - tx, t.y - ty) <= r + t.radius) {
           this.damageEnemyTower(t, Math.round(dmg * 0.85));
+        }
+      }
+      if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+        if (Math.hypot(this.volatileKeg.x - tx, this.volatileKeg.y - ty) <= r + this.volatileKeg.radius) {
+          this.damageVolatileKeg(dmg, 'frost');
         }
       }
       this.spawnFloatingText(tx, ty - 40, 'FROST NOVA!', '#8ce9ff');
@@ -2488,7 +2810,192 @@ export class ExpeditionEngine {
     this.rafId = requestAnimationFrame((t) => this.loop(t));
   }
 
+  private damageVolatileKeg(amount: number, damageType: DamageSoundType = 'slash'): void {
+    const keg = this.volatileKeg;
+    if (!keg || keg.exploded || keg.hp <= 0 || amount <= 0) return;
+    keg.hp -= amount;
+    keg.hitFlash = 0.14;
+    soundEngine.playCombatHit(damageType, 'wood', { heavy: amount >= 45 });
+    if (keg.hp <= 0) {
+      this.detonateVolatileKeg();
+    }
+  }
+
+  private detonateVolatileKeg(): void {
+    const keg = this.volatileKeg;
+    if (!keg || keg.exploded) return;
+    keg.exploded = true;
+    keg.hp = 0;
+    const blastRadius = 95;
+    const blastDmg = Math.round(95 + this.waveNumber * 18);
+    soundEngine.playBombardImpact();
+    this.triggerShake(0.22, 6);
+    this.spawnRing(keg.x, keg.y, blastRadius, '#ff9f43', 5.5);
+    this.spawnStarburst(keg.x, keg.y, blastRadius * 0.82, '#ffe694', 11);
+    this.spawnDustBurst(keg.x, keg.y, 14, '#ffcc80');
+    this.spawnFloatingText(keg.x, keg.y - 42, 'KEG BOOM!', '#ff9f43');
+
+    this.syncUnitCachesIfDirty();
+    for (let i = 0; i < this.enemyUnits.length; i++) {
+      const e = this.enemyUnits[i];
+      if (e.hp <= 0) continue;
+      if (Math.hypot(e.x - keg.x, e.y - keg.y) <= blastRadius + e.radius) {
+        this.damageUnit(e, blastDmg, 0, -160, undefined, false, 'explosive');
+      }
+    }
+  }
+
+  private updateArenaMechanics(dt: number): void {
+    const mechId = this.def.arenaMechanic.id;
+    const lockedLane = this.currentWave?.lockedLane ?? null;
+    const openLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
+
+    if (mechId === 'sylvan_glade') {
+      if (this.gladeActiveTimer > 0) {
+        this.gladeActiveTimer = Math.max(0, this.gladeActiveTimer - dt);
+        const gx = this.getLaneX(this.gladeLane, 760);
+        const gy = 760;
+        const rSq = 86 * 86;
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const u = this.playerUnits[i];
+          if (u.hp <= 0) continue;
+          const dx = u.x - gx;
+          const dy = u.y - gy;
+          if (dx * dx + dy * dy <= rSq) {
+            u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.03 * dt);
+          }
+        }
+      } else {
+        this.gladeTimer -= dt;
+        if (this.gladeTimer <= 0) {
+          this.gladeTimer = 14.0;
+          this.gladeActiveTimer = 7.0;
+          this.gladeLane =
+            lockedLane !== null ? openLane : this.gladeCycleCount % 2 === 0 ? 0 : 1;
+          this.gladeCycleCount++;
+          const gx = this.getLaneX(this.gladeLane, 760);
+          this.spawnRing(gx, 760, 92, '#4fd18a', 4);
+          this.spawnFloatingText(gx, 712, 'GLADE BREEZE!', '#76f0a5');
+        }
+      }
+    } else if (mechId === 'solar_beam') {
+      if (this.solarStrikeTimer > 0) {
+        this.solarStrikeTimer = Math.max(0, this.solarStrikeTimer - dt);
+        const sx = this.getLaneX(this.solarLane, 520);
+        const sy = 520;
+        const r = 105;
+        for (let i = 0; i < this.enemyUnits.length; i++) {
+          const e = this.enemyUnits[i];
+          if (e.hp <= 0 || this.solarStruckUnitIds.has(e.id)) continue;
+          if (Math.hypot(e.x - sx, e.y - sy) <= r + e.radius) {
+            this.solarStruckUnitIds.add(e.id);
+            this.damageUnit(
+              e,
+              Math.max(8, Math.round(e.maxHp * 0.14)),
+              0,
+              -45,
+              undefined,
+              false,
+              'fire'
+            );
+          }
+        }
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const u = this.playerUnits[i];
+          if (u.hp <= 0) continue;
+          if (Math.hypot(u.x - sx, u.y - sy) <= r + u.radius + 20) {
+            u.solarDmgBuffTimer = Math.max(u.solarDmgBuffTimer, 3.0);
+          }
+        }
+      } else if (this.solarTelegraphTimer > 0) {
+        this.solarTelegraphTimer = Math.max(0, this.solarTelegraphTimer - dt);
+        if (this.solarTelegraphTimer <= 0) {
+          this.solarStrikeTimer = 1.2;
+          this.solarStruckUnitIds.clear();
+          const sx = this.getLaneX(this.solarLane, 520);
+          soundEngine.playBombardImpact();
+          this.triggerShake(0.18, 4.5);
+          this.spawnRing(sx, 520, 115, '#ffd54f', 6);
+          this.spawnStarburst(sx, 520, 105, '#fff7c2', 12);
+          this.spawnFloatingText(sx, 456, 'SOLAR FLARE!', '#ffd54f');
+        }
+      } else {
+        this.solarTimer -= dt;
+        if (this.solarTimer <= 0) {
+          this.solarTimer = 16.0;
+          this.solarTelegraphTimer = 2.2;
+          if (lockedLane !== null) {
+            this.solarLane = openLane;
+          } else {
+            let leftCount = 0;
+            let rightCount = 0;
+            for (let i = 0; i < this.enemyUnits.length; i++) {
+              const e = this.enemyUnits[i];
+              if (e.hp <= 0) continue;
+              if (e.lane === 0) leftCount++;
+              else rightCount++;
+            }
+            if (leftCount === rightCount) {
+              for (let i = 0; i < this.playerUnits.length; i++) {
+                const u = this.playerUnits[i];
+                if (u.hp <= 0) continue;
+                if (u.lane === 0) leftCount++;
+                else rightCount++;
+              }
+            }
+            this.solarLane = rightCount > leftCount ? 1 : 0;
+          }
+        }
+      }
+    } else if (mechId === 'marsh_mire') {
+      if (this.volatileKeg) {
+        if (this.volatileKeg.hitFlash > 0) {
+          this.volatileKeg.hitFlash = Math.max(0, this.volatileKeg.hitFlash - dt);
+        }
+        if (this.volatileKeg.hp <= 0 && !this.volatileKeg.exploded) {
+          this.detonateVolatileKeg();
+        }
+      }
+    } else if (mechId === 'arcane_leyline') {
+      this.leylinePlayerInside = false;
+      if (this.leylineSurgeTimer > 0) {
+        this.leylineSurgeTimer = Math.max(0, this.leylineSurgeTimer - dt);
+        const lx = this.getLaneX(this.leylineLane, 740);
+        const rSq = 74 * 74;
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const u = this.playerUnits[i];
+          if (u.hp <= 0) continue;
+          const dx = u.x - lx;
+          const dy = u.y - 740;
+          if (dx * dx + dy * dy <= rSq) {
+            this.leylinePlayerInside = true;
+            break;
+          }
+        }
+      } else {
+        this.leylineTimer -= dt;
+        if (this.leylineTimer <= 0) {
+          this.leylineTimer = 18.0;
+          this.leylineSurgeTimer = 6.0;
+          this.leylineLane =
+            lockedLane !== null ? openLane : this.leylineCycleCount % 2 === 0 ? 0 : 1;
+          this.leylineCycleCount++;
+          const lx = this.getLaneX(this.leylineLane, 740);
+          const color = this.leylineLane === 0 ? '#7eeeff' : '#ffe082';
+          this.spawnRing(lx, 740, 84, color, 4);
+          this.spawnFloatingText(
+            lx,
+            686,
+            this.leylineLane === 0 ? 'HASTE SURGE!' : 'WARD SURGE!',
+            color
+          );
+        }
+      }
+    }
+  }
+
   private updateSimulation(dt: number): void {
+    this.rebuildUnitCaches();
     this.waveElapsed += dt;
     if (!this.currentWave.isBoss && this.waveElapsed >= 29 && this.waveElapsed < 32) {
       const tick = Math.ceil(32 - this.waveElapsed);
@@ -2506,6 +3013,12 @@ export class ExpeditionEngine {
         this.waveBanner = null;
       }
     }
+    if (this.lanesOpenedBanner) {
+      this.lanesOpenedBanner.remainingSec -= dt;
+      if (this.lanesOpenedBanner.remainingSec <= 0) {
+        this.lanesOpenedBanner = null;
+      }
+    }
     if (this.skill1Cd > 0) this.skill1Cd = Math.max(0, this.skill1Cd - dt);
     if (this.frenzySurgeTimer > 0) this.frenzySurgeTimer = Math.max(0, this.frenzySurgeTimer - dt);
     if (this.hornHasteTimer > 0) this.hornHasteTimer = Math.max(0, this.hornHasteTimer - dt);
@@ -2518,18 +3031,24 @@ export class ExpeditionEngine {
       this.oakheartSpawnTimer -= dt;
       if (this.oakheartSpawnTimer <= 0) {
         this.oakheartSpawnTimer = 12.0;
-        const leftCount = this.units.filter((u) => u.team === 'enemy' && u.lane === 0).length;
-        const rightCount = this.units.filter((u) => u.team === 'enemy' && u.lane === 1).length;
-        const lane: 0 | 1 = rightCount > leftCount ? 1 : 0;
+        let l = 0;
+        let r = 0;
+        for (const e of this.enemyUnits) {
+          if (e.lane === 0) l++;
+          else r++;
+        }
+        const locked = this.currentWave?.lockedLane ?? null;
+        const lane: 0 | 1 = locked !== null ? (locked === 0 ? 1 : 0) : r > l ? 1 : 0;
+        const spawnX = this.getLaneX(lane, 930);
         const stats = getCardStatsAtLevel('guard', this.save.cardLevels.guard ?? 1);
-        this.spawnPlayerCardUnits('guard', lane, LANE_X[lane], 930, {
+        this.spawnPlayerCardUnits('guard', lane, spawnX, 930, {
           ...stats,
           spawnCount: 1,
           hp: Math.round(stats.hp * 1.45),
           damage: Math.round(stats.damage * 1.15),
         });
         soundEngine.playSpawnerTick('sylvan');
-        this.spawnFloatingText(LANE_X[lane], 880, 'SAPLING!', '#76c442');
+        this.spawnFloatingText(spawnX, 880, 'SAPLING!', '#76c442');
       }
     }
 
@@ -2542,8 +3061,9 @@ export class ExpeditionEngine {
         if (bz.kind === 'ember') {
           bz.pulseTimer = 0.65;
           this.spawnRing(bz.x, bz.y, bz.radius, '#ff8a42', 2.5);
-          for (const u of this.units) {
-            if (u.team !== 'enemy' || u.hp <= 0) continue;
+          for (let j = 0; j < this.enemyUnits.length; j++) {
+            const u = this.enemyUnits[j];
+            if (u.hp <= 0) continue;
             if (Math.hypot(u.x - bz.x, u.y - bz.y) <= bz.radius + u.radius) {
               this.damageUnit(u, bz.dps ?? 18, 0, 0, undefined, false, 'fire');
               u.burnTimer = Math.max(u.burnTimer, 2.0);
@@ -2553,8 +3073,9 @@ export class ExpeditionEngine {
         } else {
           bz.pulseTimer = 1.0;
           this.spawnRing(bz.x, bz.y, bz.radius, '#ffe082', 3);
-          for (const u of this.units) {
-            if (u.team !== 'player' || u.hp <= 0) continue;
+          for (let j = 0; j < this.playerUnits.length; j++) {
+            const u = this.playerUnits[j];
+            if (u.hp <= 0) continue;
             if (Math.hypot(u.x - bz.x, u.y - bz.y) <= bz.radius) {
               u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.08);
               if (u.maxShieldHp > 0) {
@@ -2566,6 +3087,8 @@ export class ExpeditionEngine {
       }
       if (bz.life <= 0) this.bannerZones.splice(i, 1);
     }
+
+    this.updateArenaMechanics(dt);
 
     // Mana regeneration
     this.mana = Math.min(this.maxMana, this.mana + this.getManaRegenRate() * dt);
@@ -2628,7 +3151,13 @@ export class ExpeditionEngine {
     }
 
     // Wave Clear Check: Gate Broken OR All Enemies Defeated
-    const enemiesAlive = this.units.some((u) => u.team === 'enemy' && u.hp > 0);
+    let enemiesAlive = false;
+    for (let i = 0; i < this.enemyUnits.length; i++) {
+      if (this.enemyUnits[i].hp > 0) {
+        enemiesAlive = true;
+        break;
+      }
+    }
     if (this.gateHp <= 0) {
       this.onWaveCleared(true);
     } else if (this.pendingSpawns.length === 0 && !enemiesAlive) {
@@ -2637,7 +3166,8 @@ export class ExpeditionEngine {
   }
 
   private updateCommanderAndTurrets(dt: number): void {
-    const enemies = this.units.filter((u) => u.team === 'enemy' && u.hp > 0);
+    this.syncUnitCachesIfDirty();
+    const enemies = this.enemyUnits;
     const forgeLv = this.save.castleLevels.forge;
     const forgeDmgMult =
       forgeLv >= 5 ? 1.55 : forgeLv === 4 ? 1.38 : forgeLv === 3 ? 1.24 : forgeLv === 2 ? 1.12 : 1;
@@ -2648,15 +3178,20 @@ export class ExpeditionEngine {
     if (this.monarchAtkCd > 0) this.monarchAtkCd -= dt;
     if (this.monarchAtkCd <= 0 && enemies.length > 0) {
       let closest: BattleUnit | null = null;
-      let bestDist = 360;
-      for (const e of enemies) {
-        const d = Math.hypot(e.x - cmdPos.x, e.y - cmdPos.footY);
-        if (d <= bestDist) {
-          bestDist = d;
+      let bestDistSq = 360 * 360;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (e.hp <= 0) continue;
+        const dx = e.x - cmdPos.x;
+        const dy = e.y - cmdPos.footY;
+        const dSq = dx * dx + dy * dy;
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq;
           closest = e;
         }
       }
       if (closest) {
+        const bestDist = Math.sqrt(bestDistSq);
         const blessingRateMult = this.save.equippedBlessings.includes('windstride_crest') ? 1.15 : 1;
         this.monarchAtkCd = Math.max(0.28, kit.attackCooldown / (forgeRateMult * blessingRateMult));
         this.monarchAttackAnim = 1;
@@ -2704,15 +3239,20 @@ export class ExpeditionEngine {
         if (this.turretCds[i] > 0) continue;
         const [tx, ty] = turretPos[i];
         let best: BattleUnit | null = null;
-        let bestDist = 275;
-        for (const e of enemies) {
-          const d = Math.hypot(e.x - tx, e.y - ty);
-          if (d <= bestDist) {
-            bestDist = d;
+        let bestDistSq = 275 * 275;
+        for (let j = 0; j < enemies.length; j++) {
+          const e = enemies[j];
+          if (e.hp <= 0) continue;
+          const dx = e.x - tx;
+          const dy = e.y - ty;
+          const dSq = dx * dx + dy * dy;
+          if (dSq <= bestDistSq) {
+            bestDistSq = dSq;
             best = e;
           }
         }
         if (best) {
+          const bestDist = Math.sqrt(bestDistSq);
           this.turretCds[i] = 0.85;
           this.projectiles.push({
             team: 'player',
@@ -2753,10 +3293,16 @@ export class ExpeditionEngine {
       let bestBuilding: DeployedBuilding | null = null;
       let bestScore = Infinity;
 
-      for (const u of this.units) {
-        if (u.team !== 'player' || u.hp <= 0) continue;
-        const dist = Math.hypot(u.x - t.x, u.y - t.y);
-        if (dist > t.range + u.radius) continue;
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const u = this.playerUnits[i];
+        if (u.hp <= 0) continue;
+        const maxR = t.range + u.radius;
+        const dx = u.x - t.x;
+        const dy = u.y - t.y;
+        if (Math.abs(dx) > maxR || Math.abs(dy) > maxR) continue;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > maxR * maxR) continue;
+        const dist = Math.sqrt(dSq);
         const score = dist + (u.lane === t.lane ? 0 : 1000);
         if (score < bestScore) {
           bestScore = score;
@@ -2833,18 +3379,47 @@ export class ExpeditionEngine {
     const cwTier = this.getSynergyTier('crownward');
     const orcTier = this.getSynergyTier('orcs');
     const rampagePerStack = orcTier >= 6 ? 0.3 : orcTier >= 4 ? 0.2 : orcTier >= 2 ? 0.12 : 0;
+    const lockedLane = this.currentWave?.lockedLane ?? null;
+    const openLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
+    const leylineHasteActive =
+      this.expeditionId === 'wizard_ember_spire' &&
+      this.leylineSurgeTimer > 0 &&
+      this.leylineLane === 0;
+    const leylineHasteX = leylineHasteActive ? this.getLaneX(0, 740) : 0;
 
-    // Recompute Spartan Shield Wall spatial links
-    for (const u of this.units) {
-      u.phalanxLinked = false;
-    }
-    for (const u of this.units) {
-      if (u.team !== 'player' || u.faction !== 'solar' || u.hp <= 0) continue;
-      for (const o of this.units) {
-        if (o.team !== 'player' || o.id === u.id || o.hp <= 0) continue;
-        if (Math.hypot(o.x - u.x, o.y - u.y) <= 95) {
-          u.phalanxLinked = true;
-          break;
+    // Throttled Spartan Shield Wall spatial links (every 0.15s, short-circuits when < 2 Spartans or no allies)
+    this.phalanxUpdateTimer -= dt;
+    if (this.phalanxUpdateTimer <= 0) {
+      this.phalanxUpdateTimer = 0.15;
+      let spartanCount = 0;
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const u = this.playerUnits[i];
+        if (u.hp > 0 && u.faction === 'solar') spartanCount++;
+        else u.phalanxLinked = false;
+      }
+      if (spartanCount === 0 || this.playerUnits.length < 2) {
+        if (spartanCount > 0) {
+          for (let i = 0; i < this.playerUnits.length; i++) {
+            this.playerUnits[i].phalanxLinked = false;
+          }
+        }
+      } else {
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const u = this.playerUnits[i];
+          if (u.hp <= 0 || u.faction !== 'solar') continue;
+          let linked = false;
+          for (let j = 0; j < this.playerUnits.length; j++) {
+            if (i === j) continue;
+            const o = this.playerUnits[j];
+            if (o.hp <= 0) continue;
+            const dx = o.x - u.x;
+            const dy = o.y - u.y;
+            if (dx * dx + dy * dy <= 9025) {
+              linked = true;
+              break;
+            }
+          }
+          u.phalanxLinked = linked;
         }
       }
     }
@@ -2854,12 +3429,19 @@ export class ExpeditionEngine {
       if (u.hp <= 0) {
         this.onUnitDefeated(u);
         this.units.splice(i, 1);
+        this.unitById.delete(u.id);
         continue;
+      }
+
+      if (lockedLane !== null) {
+        u.lane = openLane;
       }
 
       if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
       if (u.spawnAnimTimer > 0) u.spawnAnimTimer = Math.max(0, u.spawnAnimTimer - dt);
       if (u.attackCd > 0) u.attackCd -= dt;
+      if (u.retargetCd > 0) u.retargetCd = Math.max(0, u.retargetCd - dt);
+      if (u.solarDmgBuffTimer > 0) u.solarDmgBuffTimer = Math.max(0, u.solarDmgBuffTimer - dt);
       if (u.shatterTimer > 0) u.shatterTimer = Math.max(0, u.shatterTimer - dt);
       if (u.burnTimer > 0) {
         u.burnTimer -= dt;
@@ -2867,6 +3449,7 @@ export class ExpeditionEngine {
         if (u.hp <= 0) {
           this.onUnitDefeated(u);
           this.units.splice(i, 1);
+          this.unitById.delete(u.id);
           continue;
         }
       }
@@ -2909,9 +3492,19 @@ export class ExpeditionEngine {
         continue;
       }
 
+      let leylineHasteMult = 1;
+      if (leylineHasteActive && u.team === 'player') {
+        const ldx = u.x - leylineHasteX;
+        const ldy = u.y - 740;
+        if (ldx * ldx + ldy * ldy <= 74 * 74) {
+          leylineHasteMult = 1.35;
+        }
+      }
+
       const unitSpeedBuff =
         u.team === 'player'
           ? frenzySpeedBonus *
+            leylineHasteMult *
             (u.hasteTimer > 0 || this.hornHasteTimer > 0 ? 1.3 : 1) *
             (1 + u.rampageStacks * rampagePerStack)
           : 1;
@@ -2928,6 +3521,7 @@ export class ExpeditionEngine {
           u.state = 'walk';
           u.attackElapsed = 0;
           u.attackHitDealt = false;
+          u.targetKeg = false;
           u.attackCd = Math.max(
             0.08,
             (u.attackCooldown - u.attackDuration * 0.65) / (u.team === 'player' ? unitSpeedBuff : 1)
@@ -2940,12 +3534,17 @@ export class ExpeditionEngine {
       if (u.isHealer && u.team === 'player') {
         let injured: BattleUnit | null = null;
         let worstPct = 0.99;
-        for (const ally of this.units) {
-          if (ally.team !== 'player' || ally.id === u.id || ally.hp <= 0) continue;
+        for (let j = 0; j < this.playerUnits.length; j++) {
+          const ally = this.playerUnits[j];
+          if (ally.id === u.id || ally.hp <= 0) continue;
           const pct = ally.hp / Math.max(1, ally.maxHp);
-          if (pct < worstPct && Math.hypot(ally.x - u.x, ally.y - u.y) <= u.attackRange) {
-            worstPct = pct;
-            injured = ally;
+          if (pct < worstPct) {
+            const dx = ally.x - u.x;
+            const dy = ally.y - u.y;
+            if (Math.abs(dx) <= u.attackRange && Math.abs(dy) <= u.attackRange && dx * dx + dy * dy <= u.attackRange * u.attackRange) {
+              worstPct = pct;
+              injured = ally;
+            }
           }
         }
         if (injured) {
@@ -2958,6 +3557,7 @@ export class ExpeditionEngine {
             u.targetUnitId = injured.id;
             u.targetBuilding = false;
             u.targetTowerId = null;
+            u.targetKeg = false;
           }
           continue;
         }
@@ -3010,6 +3610,21 @@ export class ExpeditionEngine {
         }
       }
 
+      // Player in-lane Volatile Goblin Keg targeting
+      let targetKeg: VolatileKeg | null = null;
+      if (
+        u.team === 'player' &&
+        this.volatileKeg &&
+        !this.volatileKeg.exploded &&
+        this.volatileKeg.hp > 0 &&
+        this.volatileKeg.lane === u.lane
+      ) {
+        const d = Math.hypot(this.volatileKeg.x - u.x, this.volatileKeg.y - u.y);
+        if (d <= u.attackRange + this.volatileKeg.radius + 14) {
+          targetKeg = this.volatileKeg;
+        }
+      }
+
       let targetEnemy: BattleUnit | null = null;
       if (!u.targetGateOnly) {
         targetEnemy = this.findBestTargetUnit(u);
@@ -3034,9 +3649,25 @@ export class ExpeditionEngine {
           u.targetUnitId = null;
           u.targetBuilding = false;
           u.targetTowerId = null;
+          u.targetKeg = false;
           targetCache.hp -= u.damage;
           targetCache.hitFlash = 0.14;
           soundEngine.playCombatHit(getUnitAttackSound(u).damage, 'wood', { heavy: u.isBoss });
+        }
+        continue;
+      }
+
+      if (targetKeg && !targetEnemy) {
+        u.facingLeft = targetKeg.x < u.x;
+        u.anim.isMoving = false;
+        if (u.attackCd <= 0) {
+          u.state = 'attack';
+          u.attackElapsed = 0;
+          u.attackHitDealt = false;
+          u.targetUnitId = null;
+          u.targetBuilding = false;
+          u.targetTowerId = null;
+          u.targetKeg = true;
         }
         continue;
       }
@@ -3053,6 +3684,7 @@ export class ExpeditionEngine {
             u.targetUnitId = null;
             u.targetBuilding = false;
             u.targetTowerId = null;
+            u.targetKeg = false;
             targetDeployed.hp -= u.damage;
             targetDeployed.hitFlash = 0.14;
             soundEngine.playCombatHit(getUnitAttackSound(u).damage, 'wood', {
@@ -3086,6 +3718,7 @@ export class ExpeditionEngine {
             u.targetUnitId = targetEnemy.id;
             u.targetBuilding = false;
             u.targetTowerId = null;
+            u.targetKeg = false;
           }
           continue;
         }
@@ -3109,6 +3742,7 @@ export class ExpeditionEngine {
           u.targetUnitId = null;
           u.targetBuilding = false;
           u.targetTowerId = laneTower.id;
+          u.targetKeg = false;
         }
       } else if (canHitBuilding) {
         u.facingLeft = goalX < u.x;
@@ -3120,6 +3754,7 @@ export class ExpeditionEngine {
           u.targetUnitId = null;
           u.targetBuilding = true;
           u.targetTowerId = null;
+          u.targetKeg = false;
         }
       } else {
         const moveTarget = this.getBridgeSteeredTarget(
@@ -3136,12 +3771,34 @@ export class ExpeditionEngine {
   }
 
   private findBestTargetUnit(u: BattleUnit): BattleUnit | null {
+    if (u.retargetCd > 0 && u.targetUnitId !== null) {
+      const cached = this.getUnitById(u.targetUnitId);
+      if (cached && cached.team !== u.team && cached.hp > 0) {
+        const maxR = u.sightRange + cached.radius;
+        const dx = cached.x - u.x;
+        const dy = cached.y - u.y;
+        if (Math.abs(dx) <= maxR && Math.abs(dy) <= maxR && dx * dx + dy * dy <= maxR * maxR) {
+          return cached;
+        }
+      }
+    }
+
+    u.retargetCd = 0.12 + Math.random() * 0.04;
+    this.syncUnitCachesIfDirty();
+    const candidates = u.team === 'player' ? this.enemyUnits : this.playerUnits;
     let best: BattleUnit | null = null;
     let bestScore = Infinity;
-    for (const other of this.units) {
-      if (other.team === u.team || other.hp <= 0) continue;
-      const d = Math.hypot(other.x - u.x, other.y - u.y);
-      if (d > u.sightRange + other.radius) continue;
+    for (let i = 0; i < candidates.length; i++) {
+      const other = candidates[i];
+      if (other.hp <= 0) continue;
+      const maxR = u.sightRange + other.radius;
+      const dx = other.x - u.x;
+      if (dx > maxR || dx < -maxR) continue;
+      const dy = other.y - u.y;
+      if (dy > maxR || dy < -maxR) continue;
+      const dSq = dx * dx + dy * dy;
+      if (dSq > maxR * maxR) continue;
+      const d = Math.sqrt(dSq);
       // Prefer targets in same lane / same side of river slightly
       const lanePenalty = other.lane === u.lane ? 0 : 48;
       const score = d + lanePenalty;
@@ -3265,14 +3922,17 @@ export class ExpeditionEngine {
     lane: 0 | 1,
     ignoresRiver = false
   ): { x: number; y: number } {
+    const lockedLane = this.currentWave?.lockedLane ?? null;
+    const effectiveLane: 0 | 1 =
+      lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : lane;
     let targetX = tx;
     let targetY = ty;
     if (!ignoresRiver) {
       const uAbove = y < RIVER_CENTER_Y;
       const tAbove = ty < RIVER_CENTER_Y;
       if (uAbove !== tAbove) {
-        const bridgeX = this.getLaneX(lane, RIVER_CENTER_Y);
-        const halfW = this.getBridgeHalfW(lane);
+        const bridgeX = this.getLaneX(effectiveLane, RIVER_CENTER_Y);
+        const halfW = this.getBridgeHalfW(effectiveLane);
         if (Math.abs(x - bridgeX) > halfW * 0.55) {
           targetX = bridgeX;
           targetY = uAbove ? RIVER_TOP - 8 : RIVER_BOTTOM + 8;
@@ -3280,9 +3940,20 @@ export class ExpeditionEngine {
           targetX = bridgeX;
           targetY = tAbove ? RIVER_TOP - 16 : RIVER_BOTTOM + 16;
         }
+      } else if (lockedLane !== null) {
+        const closedBridgeX = this.getLaneX(lockedLane, RIVER_CENTER_Y);
+        const closedHalfW = this.getBridgeHalfW(lockedLane);
+        if (
+          Math.abs(x - closedBridgeX) <= closedHalfW + 24 &&
+          y > RIVER_TOP - 40 &&
+          y < RIVER_BOTTOM + 40
+        ) {
+          targetX = this.getLaneX(effectiveLane, y);
+          targetY = y < RIVER_CENTER_Y ? RIVER_TOP - 18 : RIVER_BOTTOM + 18;
+        }
       }
     }
-    return this.steerAroundKeep(x, y, targetX, targetY, lane);
+    return this.steerAroundKeep(x, y, targetX, targetY, effectiveLane);
   }
 
   private moveUnitToward(
@@ -3301,6 +3972,43 @@ export class ExpeditionEngine {
     }
     const slowMult = 1 - u.slowFactor;
     const laneHaste = this.getLaneBuff(u.lane) === 'haste' ? 1.2 : 1.0;
+    let mechanicSpeedMult = 1.0;
+    if (
+      this.expeditionId === 'elven_greatwood' &&
+      this.gladeActiveTimer > 0 &&
+      u.team === 'player'
+    ) {
+      const gx = this.getLaneX(this.gladeLane, 760);
+      const gdx = u.x - gx;
+      const gdy = u.y - 760;
+      if (gdx * gdx + gdy * gdy <= 86 * 86) {
+        mechanicSpeedMult = 1.18;
+      }
+    } else if (this.expeditionId === 'orc_war_marsh' && !u.ignoresRiver) {
+      const m0x = this.getLaneX(0, 670);
+      const m1x = this.getLaneX(1, 670);
+      const mdy = u.y - 670;
+      if (mdy * mdy <= 68 * 68) {
+        const d0x = u.x - m0x;
+        const d1x = u.x - m1x;
+        if (d0x * d0x + mdy * mdy <= 68 * 68 || d1x * d1x + mdy * mdy <= 68 * 68) {
+          mechanicSpeedMult = 0.78;
+        }
+      }
+    } else if (
+      this.expeditionId === 'wizard_ember_spire' &&
+      this.leylineSurgeTimer > 0 &&
+      this.leylineLane === 0 &&
+      u.team === 'player'
+    ) {
+      const lx = this.getLaneX(0, 740);
+      const ldx = u.x - lx;
+      const ldy = u.y - 740;
+      if (ldx * ldx + ldy * ldy <= 74 * 74) {
+        mechanicSpeedMult = 1.35;
+      }
+    }
+
     const rampagePerStack =
       u.team === 'player'
         ? this.getSynergyTier('orcs') >= 6
@@ -3315,9 +4023,10 @@ export class ExpeditionEngine {
       u.team === 'player'
         ? frenzySpeedBonus *
           laneHaste *
+          mechanicSpeedMult *
           (u.hasteTimer > 0 || this.hornHasteTimer > 0 ? 1.3 : 1) *
           (1 + u.rampageStacks * rampagePerStack)
-        : laneHaste;
+        : laneHaste * mechanicSpeedMult;
     const step = Math.min(dist, u.speed * slowMult * teamSpeed * dt);
     u.x += (dx / dist) * step;
     u.y += (dy / dist) * step;
@@ -3327,11 +4036,14 @@ export class ExpeditionEngine {
   }
 
   private executeUnitAttack(u: BattleUnit): void {
+    this.syncUnitCachesIfDirty();
     const sfx = getUnitAttackSound(u);
-    // Healer orb cast (Royal Cleric)
+    const solarDmgMult = u.team === 'player' && u.solarDmgBuffTimer > 0 ? 1.2 : 1;
+    const oppUnits = u.team === 'player' ? this.enemyUnits : this.playerUnits;
+    // Healer orb cast (Royal Cleric) — only fire heal orbs at living friendly allies
     if (u.isHealer && u.team === 'player') {
-      const ally = u.targetUnitId ? this.units.find((o) => o.id === u.targetUnitId && o.hp > 0) : null;
-      if (ally) {
+      const ally = u.targetUnitId ? this.getUnitById(u.targetUnitId) : undefined;
+      if (ally && ally.team === u.team && ally.hp > 0) {
         soundEngine.playUnitAttack('heal_orb', true);
         const dist = Math.hypot(ally.x - u.x, ally.y - u.y);
         this.projectiles.push({
@@ -3355,8 +4067,16 @@ export class ExpeditionEngine {
           slowDuration: 0,
           splashRadius: 0,
         });
+        return;
       }
-      return;
+      const hasHostileTarget =
+        (ally && ally.team !== u.team && ally.hp > 0) ||
+        u.targetTowerId !== null ||
+        u.targetBuilding ||
+        Boolean(u.targetKeg);
+      if (!hasHostileTarget) {
+        return;
+      }
     }
 
     // Sapper suicidal detonation!
@@ -3369,27 +4089,39 @@ export class ExpeditionEngine {
           return;
         }
       }
+      let sapperKeg = false;
+      if (u.targetKeg) {
+        if (!this.volatileKeg || this.volatileKeg.exploded || this.volatileKeg.hp <= 0) {
+          u.targetKeg = false;
+          return;
+        }
+        sapperKeg = true;
+      }
       soundEngine.playBombardImpact();
       this.spawnRing(u.x, u.y, u.splashRadius, '#ff9f43', 5);
       this.spawnStarburst(u.x, u.y, u.splashRadius * 0.85, '#ffe694', 10);
       this.triggerShake(0.14, 4.5);
 
+      const sapperDmg = Math.round(u.damage * solarDmgMult);
       if (sapperTower) {
-        this.damageEnemyTower(sapperTower, Math.round(u.damage * u.gateDmgMult), 'explosive');
+        this.damageEnemyTower(sapperTower, Math.round(sapperDmg * u.gateDmgMult), 'explosive');
+      } else if (sapperKeg) {
+        this.damageVolatileKeg(Math.round(sapperDmg * u.gateDmgMult), 'explosive');
       } else if (u.targetBuilding) {
         if (u.team === 'player') {
-          this.damageGate(Math.round(u.damage * u.gateDmgMult), 'explosive');
+          this.damageGate(Math.round(sapperDmg * u.gateDmgMult), 'explosive');
         } else {
-          this.damageKeep(u.damage, 'explosive');
+          this.damageKeep(sapperDmg, 'explosive');
         }
       }
-      for (const other of this.units) {
-        if (other.team === u.team || other.hp <= 0) continue;
+      for (let i = 0; i < oppUnits.length; i++) {
+        const other = oppUnits[i];
+        if (other.hp <= 0) continue;
         if (Math.hypot(other.x - u.x, other.y - u.y) <= u.splashRadius + other.radius) {
           const dx = other.x - u.x;
           const dy = other.y - u.y;
           const d = Math.max(1, Math.hypot(dx, dy));
-          this.damageUnit(other, u.damage, (dx / d) * u.knockbackForce, (dy / d) * u.knockbackForce, u, false, 'explosive');
+          this.damageUnit(other, sapperDmg, (dx / d) * u.knockbackForce, (dy / d) * u.knockbackForce, u, false, 'explosive');
         }
       }
 
@@ -3417,10 +4149,23 @@ export class ExpeditionEngine {
           return;
         }
       }
-      soundEngine.playUnitAttack(sfx.attack, u.team === 'player');
-      const target = u.targetUnitId ? this.units.find((o) => o.id === u.targetUnitId) : null;
+      let rangedKeg: VolatileKeg | null = null;
+      if (u.targetKeg) {
+        rangedKeg =
+          this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0
+            ? this.volatileKeg
+            : null;
+        if (!rangedKeg) {
+          u.targetKeg = false;
+          return;
+        }
+      }
+      soundEngine.playUnitAttack(u.isHealer ? 'arcane' : sfx.attack, u.team === 'player');
+      const target = u.targetUnitId ? this.getUnitById(u.targetUnitId) : undefined;
       const tx = rangedTower
         ? rangedTower.x
+        : rangedKeg
+        ? rangedKeg.x
         : target
         ? target.x
         : u.team === 'player'
@@ -3428,6 +4173,8 @@ export class ExpeditionEngine {
         : KEEP_X;
       const ty = rangedTower
         ? rangedTower.y
+        : rangedKeg
+        ? rangedKeg.y - 12
         : target
         ? target.y
         : u.team === 'player'
@@ -3439,6 +4186,8 @@ export class ExpeditionEngine {
 
       const projStyle: ProjectileStyle = u.biomeProjectileStyle
         ? u.biomeProjectileStyle
+        : u.isHealer
+        ? 'arcane_bolt'
         : u.isPiercing
         ? 'piercing_bolt'
         : (u.team === 'player' && u.faction === 'pyre') || empoweredWizard
@@ -3449,7 +4198,7 @@ export class ExpeditionEngine {
         ? 'arrow'
         : 'enemy_bolt';
 
-      const baseShotDmg = empoweredWizard ? Math.round(u.damage * 1.8) : u.damage;
+      const baseShotDmg = Math.round(u.damage * (empoweredWizard ? 1.8 : 1) * solarDmgMult);
       const shotDmg = rangedTower ? Math.round(baseShotDmg * u.gateDmgMult) : baseShotDmg;
       const projDmgType: DamageSoundType =
         empoweredWizard || projStyle === 'ember_bolt' ? 'fire' : sfx.damage;
@@ -3467,19 +4216,24 @@ export class ExpeditionEngine {
           startY: u.y - 20,
           targetX: tx + offsetX,
           targetY: ty,
-          targetUnitId: rangedTower ? undefined : target?.id,
-          targetBuilding: rangedTower
-            ? undefined
-            : u.targetBuilding
-            ? u.team === 'player'
-              ? 'gate'
-              : 'keep'
-            : undefined,
+          targetUnitId: rangedTower || rangedKeg ? undefined : target?.id,
+          targetBuilding:
+            rangedTower || rangedKeg
+              ? undefined
+              : u.targetBuilding
+              ? u.team === 'player'
+                ? 'gate'
+                : 'keep'
+              : undefined,
           targetTowerId: rangedTower?.id,
+          targetKeg: rangedKeg ? true : undefined,
           attackerId: u.id,
           isPiercing: u.isPiercing,
           kind:
-            projStyle === 'ember_bolt' || (u.team === 'player' && u.faction === 'pyre') || empoweredWizard
+            projStyle === 'ember_bolt' ||
+            projStyle === 'arcane_bolt' ||
+            (u.team === 'player' && u.faction === 'pyre') ||
+            empoweredWizard
               ? 'arcane'
               : u.team === 'player'
               ? 'arrow'
@@ -3538,7 +4292,7 @@ export class ExpeditionEngine {
       if (tower) {
         const isChargeHit = u.chargeReady;
         if (isChargeHit) u.chargeReady = false;
-        const dmg = Math.round(u.damage * (isChargeHit ? 1.8 : 1) * u.gateDmgMult);
+        const dmg = Math.round(u.damage * (isChargeHit ? 1.8 : 1) * solarDmgMult * u.gateDmgMult);
         this.damageEnemyTower(tower, dmg, sfx.damage);
         this.spawnStarburst(tower.x, tower.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
       } else {
@@ -3547,9 +4301,23 @@ export class ExpeditionEngine {
       return;
     }
 
+    if (u.targetKeg) {
+      const keg = this.volatileKeg;
+      if (keg && !keg.exploded && keg.hp > 0) {
+        const isChargeHit = u.chargeReady;
+        if (isChargeHit) u.chargeReady = false;
+        const dmg = Math.round(u.damage * (isChargeHit ? 1.8 : 1) * solarDmgMult);
+        this.damageVolatileKeg(dmg, sfx.damage);
+        this.spawnStarburst(keg.x, keg.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
+      } else {
+        u.targetKeg = false;
+      }
+      return;
+    }
+
     if (u.targetBuilding) {
       if (u.team === 'player') {
-        this.damageGate(Math.round(u.damage * u.gateDmgMult), sfx.damage);
+        this.damageGate(Math.round(u.damage * solarDmgMult * u.gateDmgMult), sfx.damage);
         this.spawnStarburst(u.x, ENEMY_GATE_PORTAL_Y, u.isBoss ? 48 : 30, '#fff2ad', 7);
       } else {
         this.damageKeep(u.damage, sfx.damage);
@@ -3562,14 +4330,14 @@ export class ExpeditionEngine {
       return;
     }
 
-    const primary = u.targetUnitId ? this.units.find((o) => o.id === u.targetUnitId && o.hp > 0) : null;
-    if (primary) {
+    const primary = u.targetUnitId ? this.getUnitById(u.targetUnitId) : undefined;
+    if (primary && primary.hp > 0) {
       u.attackCounter++;
       const empoweredWizard = u.team === 'player' && u.faction === 'pyre' && u.arcaneCharges >= 3;
       if (empoweredWizard) u.arcaneCharges = 0;
       const isChargeHit = u.chargeReady;
       if (isChargeHit) u.chargeReady = false;
-      const dmgMult = (isChargeHit ? 1.8 : 1) * (empoweredWizard ? 1.8 : 1);
+      const dmgMult = (isChargeHit ? 1.8 : 1) * (empoweredWizard ? 1.8 : 1) * solarDmgMult;
       const kbMult = isChargeHit ? 1.6 : 1;
 
       const dx = primary.x - u.x;
@@ -3586,19 +4354,21 @@ export class ExpeditionEngine {
       // Spartan (6) Capstone: piercing spear thrust every 4th linked attack!
       if (u.team === 'player' && u.faction === 'solar' && u.phalanxLinked && this.getSynergyTier('solar') >= 6 && u.attackCounter % 4 === 0) {
         this.spawnRing(primary.x, primary.y - 18, 95, '#ffd54f', 4);
-        for (const other of this.units) {
-          if (other.team !== 'enemy' || other.id === primary.id || other.hp <= 0) continue;
+        for (let i = 0; i < this.enemyUnits.length; i++) {
+          const other = this.enemyUnits[i];
+          if (other.id === primary.id || other.hp <= 0) continue;
           if (other.y < u.y && Math.abs(other.x - u.x) <= 55 && Math.hypot(other.x - u.x, other.y - u.y) <= 135) {
-            this.damageUnit(other, Math.round(u.damage * 0.9), 0, -60, u, false, 'pierce');
+            this.damageUnit(other, Math.round(u.damage * 0.9 * solarDmgMult), 0, -60, u, false, 'pierce');
           }
         }
       }
 
       if (extraSplash > 0 || empoweredWizard) {
         const sRadius = empoweredWizard ? Math.max(extraSplash, 85) : extraSplash;
-        const sDmg = Math.round(u.damage * (empoweredWizard ? 0.9 : u.splashRadius > 0 ? 0.65 : splashPct));
-        for (const other of this.units) {
-          if (other.team === u.team || other.id === primary.id || other.hp <= 0) continue;
+        const sDmg = Math.round(u.damage * solarDmgMult * (empoweredWizard ? 0.9 : u.splashRadius > 0 ? 0.65 : splashPct));
+        for (let i = 0; i < oppUnits.length; i++) {
+          const other = oppUnits[i];
+          if (other.id === primary.id || other.hp <= 0) continue;
           if (Math.hypot(other.x - primary.x, other.y - primary.y) <= sRadius) {
             const ox = other.x - u.x;
             const oy = other.y - u.y;
@@ -3618,7 +4388,7 @@ export class ExpeditionEngine {
           maxLife: 3.0,
           pulseTimer: 0.4,
           kind: 'ember',
-          dps: Math.round(u.damage * 0.35),
+          dps: Math.round(u.damage * 0.35 * solarDmgMult),
         });
       }
     }
@@ -3663,8 +4433,9 @@ export class ExpeditionEngine {
         if (critBurstLv > 0) {
           this.spawnRing(target.x, target.y, 68, '#4fd18a', 3.5);
           const splash = Math.round(dmg * (0.35 + 0.15 * critBurstLv));
-          for (const near of this.units) {
-            if (near.team !== 'enemy' || near.id === target.id || near.hp <= 0) continue;
+          for (let i = 0; i < this.enemyUnits.length; i++) {
+            const near = this.enemyUnits[i];
+            if (near.id === target.id || near.hp <= 0) continue;
             if (Math.hypot(near.x - target.x, near.y - target.y) <= 68) {
               near.hp -= splash;
               near.hitFlash = 0.1;
@@ -3675,8 +4446,9 @@ export class ExpeditionEngine {
         const ricoLv = this.getPerkLevel('elf_ricochet_marks');
         if (ricoLv > 0) {
           let jumped = 0;
-          for (const near of this.units) {
-            if (near.team !== 'enemy' || near.id === target.id || near.hp <= 0) continue;
+          for (let i = 0; i < this.enemyUnits.length; i++) {
+            const near = this.enemyUnits[i];
+            if (near.id === target.id || near.hp <= 0) continue;
             if (Math.hypot(near.x - target.x, near.y - target.y) <= 135 && jumped < 1 + ricoLv) {
               near.markStacks = Math.min(3, near.markStacks + 1);
               jumped++;
@@ -3685,8 +4457,9 @@ export class ExpeditionEngine {
         }
         if (target.hp - dmg <= 0 && elfTier >= 6) {
           let bounced = 0;
-          for (const near of this.units) {
-            if (near.team !== 'enemy' || near.id === target.id || near.hp <= 0) continue;
+          for (let i = 0; i < this.enemyUnits.length; i++) {
+            const near = this.enemyUnits[i];
+            if (near.id === target.id || near.hp <= 0) continue;
             if (Math.hypot(near.x - target.x, near.y - target.y) <= 135 && bounced < 2) {
               near.markStacks = Math.min(3, near.markStacks + 2);
               near.hp -= Math.round(dmg * 0.45);
@@ -3714,8 +4487,9 @@ export class ExpeditionEngine {
     if (empoweredSpellfire && this.getPerkLevel('wiz_chain_sparks') > 0 && target.team === 'enemy') {
       const chainCap = 1 + this.getPerkLevel('wiz_chain_sparks');
       let chained = 0;
-      for (const near of this.units) {
-        if (near.team !== 'enemy' || near.id === target.id || near.hp <= 0) continue;
+      for (let i = 0; i < this.enemyUnits.length; i++) {
+        const near = this.enemyUnits[i];
+        if (near.id === target.id || near.hp <= 0) continue;
         if (Math.hypot(near.x - target.x, near.y - target.y) <= 130 && chained < chainCap) {
           near.hp -= Math.round(dmg * 0.45);
           near.hitFlash = 0.1;
@@ -3756,9 +4530,22 @@ export class ExpeditionEngine {
       target.shatterTimer = Math.max(target.shatterTimer, 4.0);
     }
 
-    // Target armor, Spartan Shield Wall, Ward lane buff & Leos Charge dmg reduction
+    // Target armor, Spartan Shield Wall, Ward lane buff, Arcane Leyline Ward & Leos Charge dmg reduction
     let effArmor = target.armorPct;
     if (this.getLaneBuff(target.lane) === 'ward') effArmor += 0.15;
+    if (
+      this.expeditionId === 'wizard_ember_spire' &&
+      this.leylineSurgeTimer > 0 &&
+      this.leylineLane === 1 &&
+      target.team === 'player'
+    ) {
+      const lx = this.getLaneX(1, 740);
+      const ldx = target.x - lx;
+      const ldy = target.y - 740;
+      if (ldx * ldx + ldy * ldy <= 74 * 74) {
+        effArmor += 0.35;
+      }
+    }
     if (target.team === 'player' && target.faction === 'solar' && target.phalanxLinked) {
       const sTier = this.getSynergyTier('solar');
       effArmor += sTier >= 6 ? 0.3 : sTier >= 4 ? 0.2 : sTier >= 2 ? 0.1 : 0;
@@ -3779,14 +4566,27 @@ export class ExpeditionEngine {
       this.activeCommander === 'leos' &&
       target.phalanxLinked
     ) {
-      const allies = this.units.filter(
-        (a) => a.team === 'player' && a.id !== target.id && a.hp > 0 && Math.hypot(a.x - target.x, a.y - target.y) <= 105
-      );
-      if (allies.length > 0) {
+      let allyCount = 0;
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const a = this.playerUnits[i];
+        if (a.id !== target.id && a.hp > 0) {
+          const dx = a.x - target.x;
+          const dy = a.y - target.y;
+          if (dx * dx + dy * dy <= 11025) allyCount++;
+        }
+      }
+      if (allyCount > 0) {
         const shared = dmg * 0.3;
         dmg -= shared;
-        const perAlly = shared / allies.length;
-        for (const a of allies) a.hp -= perAlly;
+        const perAlly = shared / allyCount;
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const a = this.playerUnits[i];
+          if (a.id !== target.id && a.hp > 0) {
+            const dx = a.x - target.x;
+            const dy = a.y - target.y;
+            if (dx * dx + dy * dy <= 11025) a.hp -= perAlly;
+          }
+        }
       }
       kbX *= 0.2;
       kbY *= 0.2;
@@ -3809,8 +4609,9 @@ export class ExpeditionEngine {
         const novaLv = this.getPerkLevel('human_aegis_nova');
         if (novaLv > 0) {
           const novaDmg = Math.round(target.maxHp * 0.18 * novaLv);
-          for (const foe of this.units) {
-            if (foe.team !== 'enemy' || foe.hp <= 0) continue;
+          for (let i = 0; i < this.enemyUnits.length; i++) {
+            const foe = this.enemyUnits[i];
+            if (foe.hp <= 0) continue;
             if (Math.hypot(foe.x - target.x, foe.y - target.y) <= 125) {
               foe.hp -= novaDmg;
               foe.kbVy -= 110;
@@ -3820,8 +4621,9 @@ export class ExpeditionEngine {
           this.spawnFloatingText(target.x, target.y - 54, 'AEGIS NOVA!', '#ffe082');
         }
         if (healWave || aureliaHaste) {
-          for (const ally of this.units) {
-            if (ally.team !== 'player' || ally.hp <= 0) continue;
+          for (let i = 0; i < this.playerUnits.length; i++) {
+            const ally = this.playerUnits[i];
+            if (ally.hp <= 0) continue;
             if (Math.hypot(ally.x - target.x, ally.y - target.y) <= 140) {
               if (healWave) ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.12);
               if (aureliaHaste) ally.hasteTimer = Math.max(ally.hasteTimer, 3.0);
@@ -3962,8 +4764,9 @@ export class ExpeditionEngine {
       // Orcs (2/4/6) Rampage on KO (capped at 3 stacks)
       if (u.faction === 'orcs' && this.getSynergyTier('orcs') >= 2) {
         const leechPct = 0.05 * this.getPerkLevel('orc_bloodlust_leech');
-        for (const ally of this.units) {
-          if (ally.team !== 'player' || ally.id === u.id || ally.hp <= 0) continue;
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const ally = this.playerUnits[i];
+          if (ally.id === u.id || ally.hp <= 0) continue;
           if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 165) {
             ally.rampageStacks = Math.min(3, ally.rampageStacks + 1);
             ally.rampageTimer = 3.5;
@@ -3977,8 +4780,9 @@ export class ExpeditionEngine {
         soundEngine.playFireball();
         this.spawnRing(u.x, u.y, 82, '#ff8a42', 4);
         const burst = Math.round(u.damage * 0.65);
-        for (const e of this.units) {
-          if (e.team !== 'enemy' || e.hp <= 0) continue;
+        for (let i = 0; i < this.enemyUnits.length; i++) {
+          const e = this.enemyUnits[i];
+          if (e.hp <= 0) continue;
           if (Math.hypot(e.x - u.x, e.y - u.y) <= 82) {
             e.hp -= burst;
             e.hitFlash = 0.12;
@@ -3991,8 +4795,9 @@ export class ExpeditionEngine {
         (u.unitKind === 'goblin' || u.unitKind === 'sapper')
       ) {
         this.spawnRing(u.x, u.y, 90, '#d7ccc8', 4);
-        for (const e of this.units) {
-          if (e.team === 'enemy' && e.hp > 0 && Math.hypot(e.x - u.x, e.y - u.y) <= 90 + e.radius) {
+        for (let i = 0; i < this.enemyUnits.length; i++) {
+          const e = this.enemyUnits[i];
+          if (e.hp > 0 && Math.hypot(e.x - u.x, e.y - u.y) <= 90 + e.radius) {
             e.stunTimer = Math.max(e.stunTimer, 1.4);
           }
         }
@@ -4002,34 +4807,112 @@ export class ExpeditionEngine {
 
   private resolveMassSeparation(dt: number): void {
     const n = this.units.length;
-    for (let i = 0; i < n; i++) {
-      const a = this.units[i];
-      for (let j = i + 1; j < n; j++) {
-        const b = this.units[j];
+    if (n > 1) {
+      for (let i = 0; i < this.sepActiveBuckets.length; i++) {
+        this.sepBuckets[this.sepActiveBuckets[i]].length = 0;
+      }
+      this.sepActiveBuckets.length = 0;
+
+      const cols = this.sepCols;
+      const rows = this.sepRows;
+      for (let i = 0; i < n; i++) {
+        const u = this.units[i];
+        const col = Math.max(0, Math.min(cols - 1, (u.x / 64) | 0));
+        const row = Math.max(0, Math.min(rows - 1, (u.y / 64) | 0));
+        const key = row * cols + col;
+        const bucket = this.sepBuckets[key];
+        if (bucket.length === 0) this.sepActiveBuckets.push(key);
+        bucket.push(u);
+      }
+
+      const dtFactor = Math.min(1, dt * 10);
+      const resolvePair = (a: BattleUnit, b: BattleUnit) => {
         const minDist = (a.radius + b.radius) * 0.92;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 0.001 && dist < minDist) {
+        const dSq = dx * dx + dy * dy;
+        if (dSq > 0.000001 && dSq < minDist * minDist) {
+          const dist = Math.sqrt(dSq);
           const overlap = minDist - dist;
           const totalMass = a.mass + b.mass;
-          const pushA = (b.mass / totalMass) * overlap * Math.min(1, dt * 10);
-          const pushB = (a.mass / totalMass) * overlap * Math.min(1, dt * 10);
-          const nx = dx / dist;
-          const ny = dy / dist;
+          const pushA = (b.mass / totalMass) * overlap * dtFactor;
+          const pushB = (a.mass / totalMass) * overlap * dtFactor;
+          const inv = 1 / dist;
+          const nx = dx * inv;
+          const ny = dy * inv;
           a.x -= nx * pushA;
           a.y -= ny * pushA;
           b.x += nx * pushB;
           b.y += ny * pushB;
         }
+      };
+
+      for (let bIdx = 0; bIdx < this.sepActiveBuckets.length; bIdx++) {
+        const key = this.sepActiveBuckets[bIdx];
+        const cell = this.sepBuckets[key];
+        const clen = cell.length;
+        for (let i = 0; i < clen; i++) {
+          const a = cell[i];
+          for (let j = i + 1; j < clen; j++) {
+            resolvePair(a, cell[j]);
+          }
+        }
+        const row = (key / cols) | 0;
+        const col = key - row * cols;
+        if (col + 1 < cols) {
+          const nb = this.sepBuckets[row * cols + (col + 1)];
+          for (let i = 0; i < clen; i++) {
+            for (let j = 0; j < nb.length; j++) resolvePair(cell[i], nb[j]);
+          }
+        }
+        if (row + 1 < rows) {
+          const nextRow = (row + 1) * cols;
+          if (col - 1 >= 0) {
+            const nb = this.sepBuckets[nextRow + (col - 1)];
+            for (let i = 0; i < clen; i++) {
+              for (let j = 0; j < nb.length; j++) resolvePair(cell[i], nb[j]);
+            }
+          }
+          {
+            const nb = this.sepBuckets[nextRow + col];
+            for (let i = 0; i < clen; i++) {
+              for (let j = 0; j < nb.length; j++) resolvePair(cell[i], nb[j]);
+            }
+          }
+          if (col + 1 < cols) {
+            const nb = this.sepBuckets[nextRow + (col + 1)];
+            for (let i = 0; i < clen; i++) {
+              for (let j = 0; j < nb.length; j++) resolvePair(cell[i], nb[j]);
+            }
+          }
+        }
       }
     }
 
+    const lockedLane = this.currentWave?.lockedLane ?? null;
+    const openLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
+    const closedBridgeX =
+      lockedLane !== null ? this.getLaneX(lockedLane, RIVER_CENTER_Y) : 0;
+    const closedHalfW =
+      lockedLane !== null ? this.getBridgeHalfW(lockedLane) : 0;
+
     // Clamp all units inside playable corridor, push outside Keep footprint, and keep non-gliding river crossers on bridges
-    for (const u of this.units) {
+    for (let i = 0; i < n; i++) {
+      const u = this.units[i];
+      if (!u.ignoresRiver && lockedLane !== null) {
+        if (
+          Math.abs(u.x - closedBridgeX) < closedHalfW + u.radius &&
+          u.y > RIVER_TOP - 10 &&
+          u.y < RIVER_BOTTOM + 10
+        ) {
+          u.y = u.y < RIVER_CENTER_Y ? RIVER_TOP - 10 : RIVER_BOTTOM + 10;
+          u.x += (openLane === 0 ? -1 : 1) * 72 * dt;
+        }
+      }
       if (!u.ignoresRiver && u.y > RIVER_TOP + 6 && u.y < RIVER_BOTTOM - 6) {
-        const bx = this.getLaneX(u.lane, RIVER_CENTER_Y);
-        const halfW = this.getBridgeHalfW(u.lane);
+        const lane = lockedLane !== null ? openLane : u.lane;
+        const bx = this.getLaneX(lane, RIVER_CENTER_Y);
+        const halfW = this.getBridgeHalfW(lane);
         u.x = Math.max(bx - halfW + 14, Math.min(bx + halfW - 14, u.x));
       } else {
         u.x = Math.max(PLAY_MIN_X, Math.min(PLAY_MAX_X, u.x));
@@ -4052,8 +4935,9 @@ export class ExpeditionEngine {
         const minDist = u.radius + t.radius;
         const dx = u.x - t.x;
         const dy = u.y - t.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist < minDist) {
+        const dSq = dx * dx + dy * dy;
+        if (dSq < minDist * minDist) {
+          const dist = Math.sqrt(dSq);
           const nx = dist > 0.001 ? dx / dist : 0;
           const ny = dist > 0.001 ? dy / dist : 1;
           const push = (minDist - dist) * Math.min(1, dt * 14);
@@ -4069,6 +4953,7 @@ export class ExpeditionEngine {
   }
 
   private updateProjectiles(dt: number): void {
+    this.syncUnitCachesIfDirty();
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       // Time Warp freezes enemy projectiles
@@ -4081,6 +4966,11 @@ export class ExpeditionEngine {
           p.targetX = tw.x;
           p.targetY = tw.y - 14;
         }
+      } else if (p.targetKeg) {
+        if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+          p.targetX = this.volatileKeg.x;
+          p.targetY = this.volatileKeg.y - 12;
+        }
       } else if (p.targetPlayerBuildingId) {
         const bd = this.buildings.find((b) => b.id === p.targetPlayerBuildingId && b.hp > 0);
         if (bd) {
@@ -4088,8 +4978,8 @@ export class ExpeditionEngine {
           p.targetY = bd.y - 16;
         }
       } else if (p.targetUnitId) {
-        const t = this.units.find((u) => u.id === p.targetUnitId && u.hp > 0);
-        if (t) {
+        const t = this.getUnitById(p.targetUnitId);
+        if (t && t.hp > 0) {
           p.targetX = t.x;
           p.targetY = t.y - 16;
         }
@@ -4101,10 +4991,11 @@ export class ExpeditionEngine {
         Math.sin(Math.min(1, p.progress) * Math.PI) * 28;
 
       if (p.progress >= 1) {
-        const attacker = p.attackerId ? this.units.find((u) => u.id === p.attackerId) : undefined;
+        const attacker = p.attackerId ? this.getUnitById(p.attackerId) : undefined;
+        const oppUnits = p.team === 'player' ? this.enemyUnits : this.playerUnits;
         if (p.isHeal && p.targetUnitId) {
-          const ally = this.units.find((u) => u.id === p.targetUnitId && u.hp > 0);
-          if (ally) {
+          const ally = this.getUnitById(p.targetUnitId);
+          if (ally && ally.team === p.team && ally.hp > 0) {
             const healAmt = Math.round(
               p.damage *
                 (1 + 0.22 * this.getPerkLevel('role_field_medic') + 0.25 * this.getPerkLevel('human_divine_mend'))
@@ -4134,6 +5025,10 @@ export class ExpeditionEngine {
             if (tw) {
               this.damageEnemyTower(tw, p.damage, dmgType);
             }
+          } else if (p.targetKeg) {
+            if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+              this.damageVolatileKeg(p.damage, dmgType);
+            }
           } else if (p.targetPlayerBuildingId) {
             const bd = this.buildings.find((b) => b.id === p.targetPlayerBuildingId && b.hp > 0);
             if (bd) {
@@ -4156,8 +5051,9 @@ export class ExpeditionEngine {
                   pStyle === 'boulder' ? '#d7ccc8' : pStyle === 'sunbolt' ? '#ffd54f' : '#ff9842',
                   10
                 );
-                for (const other of this.units) {
-                  if (other.team === p.team || other.hp <= 0) continue;
+                for (let j = 0; j < oppUnits.length; j++) {
+                  const other = oppUnits[j];
+                  if (other.hp <= 0) continue;
                   if (Math.hypot(other.x - bd.x, other.y - bd.y) <= p.splashRadius) {
                     this.damageUnit(other, Math.round(p.damage * 0.65), 0, 0, attacker, false, dmgType);
                   }
@@ -4178,8 +5074,8 @@ export class ExpeditionEngine {
           } else if (p.targetBuilding === 'keep') {
             this.damageKeep(p.damage, dmgType);
           } else if (p.targetUnitId) {
-            const t = this.units.find((u) => u.id === p.targetUnitId && u.hp > 0);
-            if (t) {
+            const t = this.getUnitById(p.targetUnitId);
+            if (t && t.hp > 0) {
               const empowered = p.splashRadius >= 85;
               this.damageUnit(t, p.damage, 0, p.knockbackY ?? 0, attacker, empowered, dmgType);
               if (p.burnDps && p.burnDps > 0 && p.burnDuration && p.burnDuration > 0) {
@@ -4203,10 +5099,16 @@ export class ExpeditionEngine {
                   pStyle === 'boulder' ? '#d7ccc8' : pStyle === 'sunbolt' ? '#ffd54f' : '#ff9842',
                   10
                 );
-                for (const other of this.units) {
-                  if (other.team === p.team || other.id === t.id || other.hp <= 0) continue;
+                for (let j = 0; j < oppUnits.length; j++) {
+                  const other = oppUnits[j];
+                  if (other.id === t.id || other.hp <= 0) continue;
                   if (Math.hypot(other.x - t.x, other.y - t.y) <= p.splashRadius) {
                     this.damageUnit(other, Math.round(p.damage * 0.65), 0, 0, attacker, empowered, dmgType);
+                  }
+                }
+                if (p.team === 'player' && this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
+                  if (Math.hypot(this.volatileKeg.x - t.x, this.volatileKeg.y - t.y) <= p.splashRadius + this.volatileKeg.radius) {
+                    this.damageVolatileKeg(Math.round(p.damage * 0.65), dmgType);
                   }
                 }
                 if (p.team === 'enemy') {
@@ -4235,8 +5137,9 @@ export class ExpeditionEngine {
                 const pierceCap = p.pierceMult !== undefined ? 1 : 2;
                 const pierceDmg = Math.round(p.damage * (p.pierceMult ?? 0.8));
                 let pierced = 0;
-                for (const other of this.units) {
-                  if (other.team === p.team || other.id === t.id || other.hp <= 0) continue;
+                for (let j = 0; j < oppUnits.length; j++) {
+                  const other = oppUnits[j];
+                  if (other.id === t.id || other.hp <= 0) continue;
                   if (
                     (other.y - t.y) * forwardDir > 0 &&
                     Math.abs(other.x - t.x) <= 45 &&
@@ -4286,7 +5189,13 @@ export class ExpeditionEngine {
     }
     this.enemyTowers = [];
     this.units = [];
+    this.playerUnits.length = 0;
+    this.enemyUnits.length = 0;
+    this.unitById.clear();
+    this.renderSortedUnits.length = 0;
     this.projectiles = [];
+    this.lanesOpenedBanner = null;
+    this.resetArenaMechanics();
 
     this.wavesClearedThisRun++;
     const cleared = this.waveNumber;
@@ -4426,8 +5335,9 @@ export class ExpeditionEngine {
           const shieldPct = b.level >= 3 ? 0.16 : 0.12;
           const mendLv = this.getPerkLevel('human_divine_mend');
           let healedAny = false;
-          for (const ally of this.units) {
-            if (ally.team !== 'player' || ally.hp <= 0) continue;
+          for (let j = 0; j < this.playerUnits.length; j++) {
+            const ally = this.playerUnits[j];
+            if (ally.hp <= 0) continue;
             if (Math.hypot(ally.x - b.x, ally.y - b.y) <= b.range) {
               ally.hp = Math.min(ally.maxHp, ally.hp + b.damage);
               ally.shieldHp = Math.min(
@@ -4452,8 +5362,9 @@ export class ExpeditionEngine {
         } else if (b.kind === 'sniper' || b.kind === 'splash') {
           let target: BattleUnit | null = null;
           let bestDist = b.range;
-          for (const foe of this.units) {
-            if (foe.team !== 'enemy' || foe.hp <= 0) continue;
+          for (let j = 0; j < this.enemyUnits.length; j++) {
+            const foe = this.enemyUnits[j];
+            if (foe.hp <= 0) continue;
             const d = Math.hypot(foe.x - b.x, foe.y - b.y);
             if (d <= bestDist + foe.radius) {
               bestDist = d;
@@ -4518,8 +5429,9 @@ export class ExpeditionEngine {
           this.spawnRing(b.x, b.y, b.range * 0.72, '#ff9842', 3);
           this.spawnFloatingText(b.x, b.y - 52, '+1 MANA', '#7eeeff');
           const chargeAmt = b.level >= 3 ? 2 : 1;
-          for (const ally of this.units) {
-            if (ally.team !== 'player' || ally.faction !== 'pyre' || ally.hp <= 0) continue;
+          for (let j = 0; j < this.playerUnits.length; j++) {
+            const ally = this.playerUnits[j];
+            if (ally.faction !== 'pyre' || ally.hp <= 0) continue;
             if (Math.hypot(ally.x - b.x, ally.y - b.y) <= b.range) {
               ally.arcaneCharges = Math.min(3, ally.arcaneCharges + chargeAmt);
             }
@@ -4918,6 +5830,7 @@ export class ExpeditionEngine {
 
     this.drawArenaTerrain(ctx);
     this.drawRiverAndBridges(ctx);
+    this.drawArenaMechanicsGround(ctx);
     this.drawDeploymentOverlay(ctx);
     this.drawBannerZones(ctx);
     this.drawProps(ctx);
@@ -4925,11 +5838,13 @@ export class ExpeditionEngine {
     this.drawEnemyTowers(ctx);
     this.drawKeepAndTurrets(ctx);
     this.drawCaches(ctx);
+    this.drawVolatileKeg(ctx);
     this.drawBuildings(ctx);
     this.drawUnits(ctx);
     this.drawKOUnits(ctx);
     this.drawMonarchCommander(ctx);
     this.drawProjectiles(ctx);
+    this.drawArenaMechanicsOverlay(ctx);
     this.drawVfx(ctx);
     this.drawLaneWarnings(ctx);
     this.drawClouds(ctx);
@@ -4999,33 +5914,60 @@ export class ExpeditionEngine {
         );
       }
 
-      // Soft side-wing vignette so the central 840px playable combat corridor stays crisply focused
-      const wingLeftGrad = ctx.createLinearGradient(0, 0, -260, 0);
-      wingLeftGrad.addColorStop(0, 'rgba(10, 12, 16, 0)');
-      wingLeftGrad.addColorStop(1, 'rgba(10, 12, 16, 0.24)');
-      ctx.fillStyle = wingLeftGrad;
-      ctx.fillRect(drawX, visTop - 10, -drawX, visBottom - visTop + 20);
-
-      const wingRightGrad = ctx.createLinearGradient(this.worldW, 0, this.worldW + 260, 0);
-      wingRightGrad.addColorStop(0, 'rgba(10, 12, 16, 0)');
-      wingRightGrad.addColorStop(1, 'rgba(10, 12, 16, 0.24)');
-      ctx.fillStyle = wingRightGrad;
-      ctx.fillRect(this.worldW, visTop - 10, drawX + drawW - this.worldW, visBottom - visTop + 20);
-
-      // Ultrawide outer edge fade into biome backdrop (for 21:9 / 32:9 monitors)
-      const backdrop = BIOME_BACKDROP[this.expeditionId] ?? '#120f17';
+      // Soft side-wing vignette & ultrawide outer-edge fade (cached & skipped on portrait viewports inside [0, worldW])
+      const visLeft = -this.viewOffsetX / Math.max(0.001, this.viewScale);
+      const visRight = (this.viewportW - this.viewOffsetX) / Math.max(0.001, this.viewScale);
       const fadeW = 120;
-      const leftEdgeFade = ctx.createLinearGradient(drawX, 0, drawX + fadeW, 0);
-      leftEdgeFade.addColorStop(0, backdrop);
-      leftEdgeFade.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = leftEdgeFade;
-      ctx.fillRect(drawX - 2, visTop - 10, fadeW + 4, visBottom - visTop + 20);
+      const needWingL = visLeft < 0 && drawX < 0;
+      const needWingR = visRight > this.worldW && drawX + drawW > this.worldW;
+      const needFadeL = visLeft < drawX + fadeW;
+      const needFadeR = visRight > drawX + drawW - fadeW;
+      if (needWingL || needWingR || needFadeL || needFadeR) {
+        const backdrop = BIOME_BACKDROP[this.expeditionId] ?? '#120f17';
+        const cacheKey = `${this.expeditionId}:${Math.round(drawX)}:${Math.round(drawW)}`;
+        if (!this.terrainGradCache || this.terrainGradCache.key !== cacheKey) {
+          const wingLeftGrad = ctx.createLinearGradient(0, 0, -260, 0);
+          wingLeftGrad.addColorStop(0, 'rgba(10, 12, 16, 0)');
+          wingLeftGrad.addColorStop(1, 'rgba(10, 12, 16, 0.24)');
 
-      const rightEdgeFade = ctx.createLinearGradient(drawX + drawW, 0, drawX + drawW - fadeW, 0);
-      rightEdgeFade.addColorStop(0, backdrop);
-      rightEdgeFade.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = rightEdgeFade;
-      ctx.fillRect(drawX + drawW - fadeW - 2, visTop - 10, fadeW + 4, visBottom - visTop + 20);
+          const wingRightGrad = ctx.createLinearGradient(this.worldW, 0, this.worldW + 260, 0);
+          wingRightGrad.addColorStop(0, 'rgba(10, 12, 16, 0)');
+          wingRightGrad.addColorStop(1, 'rgba(10, 12, 16, 0.24)');
+
+          const leftEdgeFade = ctx.createLinearGradient(drawX, 0, drawX + fadeW, 0);
+          leftEdgeFade.addColorStop(0, backdrop);
+          leftEdgeFade.addColorStop(1, 'rgba(0,0,0,0)');
+
+          const rightEdgeFade = ctx.createLinearGradient(drawX + drawW, 0, drawX + drawW - fadeW, 0);
+          rightEdgeFade.addColorStop(0, backdrop);
+          rightEdgeFade.addColorStop(1, 'rgba(0,0,0,0)');
+
+          this.terrainGradCache = {
+            key: cacheKey,
+            wingLeftGrad,
+            wingRightGrad,
+            leftEdgeFade,
+            rightEdgeFade,
+          };
+        }
+        const g = this.terrainGradCache;
+        if (needWingL) {
+          ctx.fillStyle = g.wingLeftGrad;
+          ctx.fillRect(drawX, visTop - 10, -drawX, visBottom - visTop + 20);
+        }
+        if (needWingR) {
+          ctx.fillStyle = g.wingRightGrad;
+          ctx.fillRect(this.worldW, visTop - 10, drawX + drawW - this.worldW, visBottom - visTop + 20);
+        }
+        if (needFadeL) {
+          ctx.fillStyle = g.leftEdgeFade;
+          ctx.fillRect(drawX - 2, visTop - 10, fadeW + 4, visBottom - visTop + 20);
+        }
+        if (needFadeR) {
+          ctx.fillStyle = g.rightEdgeFade;
+          ctx.fillRect(drawX + drawW - fadeW - 2, visTop - 10, fadeW + 4, visBottom - visTop + 20);
+        }
+      }
 
       // Keep Crystal Spire Haste/Ward ground pills readable over painted art
       for (const lane of [0, 1] as const) {
@@ -5167,6 +6109,7 @@ export class ExpeditionEngine {
         ctx.stroke();
       }
       ctx.restore();
+      this.drawLockedBridgeBarricade(ctx);
       return;
     }
 
@@ -5220,6 +6163,323 @@ export class ExpeditionEngine {
       ctx.fillStyle = '#cfd4de';
       ctx.fillRect(left - 6, RIVER_TOP - 14, 12, 10);
       ctx.fillRect(left + w - 6, RIVER_TOP - 14, 12, 10);
+    }
+    this.drawLockedBridgeBarricade(ctx);
+  }
+
+  private drawLockedBridgeBarricade(ctx: CanvasRenderingContext2D): void {
+    const lockedLane = this.currentWave?.lockedLane ?? null;
+    if (lockedLane === null) return;
+    const bx = this.getLaneX(lockedLane, RIVER_CENTER_Y);
+    const halfW = this.getBridgeHalfW(lockedLane);
+
+    ctx.save();
+    // Dim closed bridge span
+    ctx.fillStyle = 'rgba(18, 14, 12, 0.34)';
+    ctx.beginPath();
+    ctx.roundRect(bx - halfW, RIVER_TOP - 8, halfW * 2, RIVER_BOTTOM - RIVER_TOP + 16, 10);
+    ctx.fill();
+
+    if (this.expeditionId === 'elven_greatwood') {
+      // Fallen mossy timber & vines barricade
+      ctx.fillStyle = '#5b3f28';
+      ctx.strokeStyle = '#22150f';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(bx - halfW + 4, RIVER_CENTER_Y - 14, halfW * 2 - 8, 22, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#6f4e32';
+      ctx.beginPath();
+      ctx.roundRect(bx - halfW + 10, RIVER_CENTER_Y + 4, halfW * 2 - 20, 16, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      // Mossy tufts & vine coils
+      ctx.fillStyle = '#4f9c46';
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.ellipse(bx + i * 26, RIVER_CENTER_Y - 10 + (i % 2) * 8, 13, 7, 0.2 * i, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#2d6e2c';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(bx - halfW + 12, RIVER_CENTER_Y - 4);
+      ctx.quadraticCurveTo(bx - 22, RIVER_CENTER_Y + 12, bx, RIVER_CENTER_Y - 6);
+      ctx.quadraticCurveTo(bx + 26, RIVER_CENTER_Y + 14, bx + halfW - 12, RIVER_CENTER_Y - 2);
+      ctx.stroke();
+    } else {
+      // Bronze phalanx barrier (World 2 Spartan Sun-Gorge)
+      ctx.strokeStyle = '#22150f';
+      ctx.lineWidth = 2.8;
+      // Crossed bronze spear shafts
+      for (let i = -2; i <= 2; i++) {
+        const sx = bx + i * 24;
+        ctx.fillStyle = '#8b5a2b';
+        ctx.beginPath();
+        ctx.roundRect(sx - 3, RIVER_CENTER_Y - 28, 6, 48, 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffe082';
+        ctx.beginPath();
+        ctx.moveTo(sx, RIVER_CENTER_Y - 36);
+        ctx.lineTo(sx + 6, RIVER_CENTER_Y - 25);
+        ctx.lineTo(sx - 6, RIVER_CENTER_Y - 25);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Interlocking bronze shields
+      for (let i = -2; i <= 2; i++) {
+        const cx = bx + i * 28;
+        ctx.fillStyle = '#c8872c';
+        ctx.beginPath();
+        ctx.arc(cx, RIVER_CENTER_Y + 4, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffd54f';
+        ctx.beginPath();
+        ctx.arc(cx, RIVER_CENTER_Y + 4, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    const unlockLabel = this.expeditionId === 'elven_greatwood' ? 'UNLOCKS W3' : 'UNLOCKS W2';
+    ctx.fillStyle = 'rgba(20, 14, 12, 0.9)';
+    ctx.strokeStyle = '#ffd54f';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(bx - 52, RIVER_CENTER_Y + 20, 104, 22, 11);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffe8a3';
+    ctx.font = 'bold 11.5px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(unlockLabel, bx, RIVER_CENTER_Y + 31.5);
+    ctx.restore();
+  }
+
+  private drawArenaMechanicsGround(ctx: CanvasRenderingContext2D): void {
+    const mechId = this.def.arenaMechanic.id;
+    if (mechId === 'sylvan_glade') {
+      if (this.gladeActiveTimer > 0) {
+        const gx = this.getLaneX(this.gladeLane, 760);
+        const gy = 760;
+        const r = 86;
+        const alpha = Math.min(1, this.gladeActiveTimer / 0.6);
+        const pulse = 0.88 + Math.sin(this.elapsed * 4.5) * 0.12;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const grad = ctx.createRadialGradient(gx, gy, 8, gx, gy, r);
+        grad.addColorStop(0, `rgba(118, 240, 165, ${0.32 * pulse})`);
+        grad.addColorStop(0.65, `rgba(79, 209, 138, ${0.22 * pulse})`);
+        grad.addColorStop(1, 'rgba(79, 209, 138, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(gx, gy, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(118, 240, 165, 0.88)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([12, 8]);
+        ctx.lineDashOffset = -this.elapsed * 24;
+        ctx.beginPath();
+        ctx.arc(gx, gy, r * 0.96, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = 'rgba(14, 34, 22, 0.86)';
+        ctx.beginPath();
+        ctx.roundRect(gx - 68, gy - 14, 136, 22, 11);
+        ctx.fill();
+        ctx.fillStyle = '#a8ffd0';
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('GLADE +18% SPD · HEAL', gx, gy - 2.5);
+        ctx.restore();
+      }
+    } else if (mechId === 'solar_beam') {
+      const sx = this.getLaneX(this.solarLane, 520);
+      const sy = 520;
+      const r = 105;
+      if (this.solarTelegraphTimer > 0) {
+        const t = 1 - Math.max(0, Math.min(1, this.solarTelegraphTimer / 2.2));
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 213, 79, ${(0.14 + 0.14 * t).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 195, 64, 0.22)';
+        ctx.beginPath();
+        ctx.arc(sx, sy, r * t, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#ffd54f';
+        ctx.lineWidth = 3.5;
+        ctx.setLineDash([12, 8]);
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = 'rgba(34, 22, 8, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(sx - 66, sy - 13, 132, 22, 11);
+        ctx.fill();
+        ctx.fillStyle = '#ffe082';
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`SOLAR FLARE ${this.solarTelegraphTimer.toFixed(1)}s`, sx, sy - 1.5);
+        ctx.restore();
+      } else if (this.solarStrikeTimer > 0) {
+        const alpha = Math.min(1, this.solarStrikeTimer / 0.4);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const grad = ctx.createRadialGradient(sx, sy, 6, sx, sy, r);
+        grad.addColorStop(0, 'rgba(255, 249, 214, 0.65)');
+        grad.addColorStop(0.55, 'rgba(255, 213, 79, 0.35)');
+        grad.addColorStop(1, 'rgba(255, 167, 38, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (mechId === 'marsh_mire') {
+      ctx.save();
+      for (const lane of [0, 1] as const) {
+        const mx = this.getLaneX(lane, 670);
+        const my = 670;
+        const r = 68;
+        const grad = ctx.createRadialGradient(mx, my, 10, mx, my, r);
+        grad.addColorStop(0, 'rgba(54, 42, 28, 0.56)');
+        grad.addColorStop(0.7, 'rgba(66, 52, 34, 0.38)');
+        grad.addColorStop(1, 'rgba(66, 52, 34, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(mx, my, r, r * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(136, 112, 74, 0.52)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.ellipse(mx, my, r * 0.9, r * 0.65, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = 'rgba(24, 18, 12, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(mx - 44, my + 24, 88, 18, 9);
+        ctx.fill();
+        ctx.fillStyle = '#e0c99e';
+        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('MIRE -22% SPD', mx, my + 33.5);
+      }
+      ctx.restore();
+    } else if (mechId === 'arcane_leyline') {
+      ctx.save();
+      for (const lane of [0, 1] as const) {
+        const lx = this.getLaneX(lane, 740);
+        const ly = 740;
+        const r = 74;
+        const isSurged = this.leylineSurgeTimer > 0 && this.leylineLane === lane;
+        const isHaste = lane === 0;
+        const pulse = 0.75 + Math.sin(this.elapsed * (isSurged ? 6 : 2.6) + lane) * 0.25;
+        const baseAlpha = isSurged ? 0.34 : 0.14;
+        const strokeColor = isHaste
+          ? `rgba(126, 238, 255, ${(isSurged ? 0.95 : 0.45) * pulse})`
+          : `rgba(255, 224, 130, ${(isSurged ? 0.95 : 0.45) * pulse})`;
+
+        ctx.fillStyle = isHaste
+          ? `rgba(86, 194, 240, ${baseAlpha * pulse})`
+          : `rgba(255, 195, 64, ${baseAlpha * pulse})`;
+        ctx.beginPath();
+        ctx.arc(lx, ly, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = isSurged ? 3.5 : 2;
+        ctx.setLineDash(isSurged ? [14, 6] : [8, 8]);
+        ctx.lineDashOffset = (isHaste ? -1 : 1) * this.elapsed * (isSurged ? 32 : 12);
+        ctx.beginPath();
+        ctx.arc(lx, ly, r * 0.95, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = 'rgba(16, 20, 32, 0.84)';
+        ctx.beginPath();
+        ctx.roundRect(lx - 48, ly - 11, 96, 20, 10);
+        ctx.fill();
+        ctx.fillStyle = isHaste ? '#8ceeff' : '#ffe082';
+        ctx.font = 'bold 10.5px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          isSurged ? (isHaste ? 'HASTE +35%!' : 'WARD +35%!') : isHaste ? 'HASTE RUNE' : 'WARD RUNE',
+          lx,
+          ly - 0.5
+        );
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawVolatileKeg(ctx: CanvasRenderingContext2D): void {
+    const keg = this.volatileKeg;
+    if (!keg || keg.exploded || keg.hp <= 0) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.beginPath();
+    ctx.ellipse(keg.x, keg.y + 12, 26, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const img = spriteRegistry.get('prop_keg');
+    if (img && img.width > 0) {
+      ctx.drawImage(img, keg.x - 30, keg.y - 46, 60, 60);
+      if (keg.hitFlash > 0) {
+        drawCompositeFlashMask(ctx, img, keg.x - 30, keg.y - 46, 60, 60, '#ffffff', 0.6, 'lighter', 'prop_keg');
+      }
+    } else {
+      ctx.fillStyle = keg.hitFlash > 0 ? '#ffffff' : '#9e6634';
+      ctx.strokeStyle = '#22150f';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.roundRect(keg.x - 17, keg.y - 24, 34, 38, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ff9f43';
+      ctx.beginPath();
+      ctx.arc(keg.x, keg.y - 27, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    this.drawHpBar(ctx, keg.x, keg.y - 52, 46, Math.max(0, keg.hp / keg.maxHp), '#ff9f43');
+    ctx.restore();
+  }
+
+  private drawArenaMechanicsOverlay(ctx: CanvasRenderingContext2D): void {
+    if (this.def.arenaMechanic.id === 'solar_beam' && this.solarStrikeTimer > 0) {
+      const sx = this.getLaneX(this.solarLane, 520);
+      const sy = 520;
+      const alpha = Math.min(1, this.solarStrikeTimer / 0.35);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const beamGrad = ctx.createLinearGradient(sx - 68, 0, sx + 68, 0);
+      beamGrad.addColorStop(0, 'rgba(255, 213, 79, 0)');
+      beamGrad.addColorStop(0.5, 'rgba(255, 249, 214, 0.72)');
+      beamGrad.addColorStop(1, 'rgba(255, 213, 79, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(sx - 68, 0, 136, sy + 14);
+      ctx.restore();
     }
   }
 
@@ -5467,6 +6727,8 @@ export class ExpeditionEngine {
 
     const anyZone = def.kind === 'spell' || this.isAmbushActive();
     const minY = this.getDeployMinY(cardId);
+    const lockedLane = this.currentWave?.lockedLane ?? null;
+    const openLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
 
     ctx.save();
     ctx.fillStyle = anyZone ? 'rgba(92, 224, 165, 0.14)' : 'rgba(72, 165, 255, 0.16)';
@@ -5479,11 +6741,41 @@ export class ExpeditionEngine {
       const ky = KEEP_FOOTPRINT.minY - keepPad;
       const kw = KEEP_FOOTPRINT.maxX + keepPad - kx;
       const kh = KEEP_FOOTPRINT.maxY + keepPad - ky;
+      const zoneLeft = lockedLane === 0 ? 420 : PLAY_MIN_X;
+      const zoneRight = lockedLane === 1 ? 420 : PLAY_MAX_X;
       ctx.beginPath();
-      ctx.rect(PLAY_MIN_X, minY, PLAY_MAX_X - PLAY_MIN_X, DEPLOY_MAX_Y - minY);
+      ctx.rect(zoneLeft, minY, zoneRight - zoneLeft, DEPLOY_MAX_Y - minY);
       ctx.rect(kx, ky, kw, kh);
       ctx.fill('evenodd');
-      ctx.strokeRect(PLAY_MIN_X, minY, PLAY_MAX_X - PLAY_MIN_X, DEPLOY_MAX_Y - minY);
+      ctx.strokeRect(zoneLeft, minY, zoneRight - zoneLeft, DEPLOY_MAX_Y - minY);
+
+      if (lockedLane !== null) {
+        const lockX = lockedLane === 1 ? 420 : PLAY_MIN_X;
+        const lockW = lockedLane === 1 ? PLAY_MAX_X - 420 : 420 - PLAY_MIN_X;
+        ctx.save();
+        ctx.fillStyle = 'rgba(20, 14, 16, 0.42)';
+        ctx.fillRect(lockX, minY, lockW, DEPLOY_MAX_Y - minY);
+        ctx.strokeStyle = 'rgba(255, 107, 107, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 8]);
+        ctx.strokeRect(lockX, minY, lockW, DEPLOY_MAX_Y - minY);
+        ctx.setLineDash([]);
+        const lockCenterX = lockX + lockW * 0.5;
+        const lockCenterY = (minY + DEPLOY_MAX_Y) * 0.5;
+        ctx.fillStyle = 'rgba(32, 16, 18, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(lockCenterX - 62, lockCenterY - 14, 124, 28, 14);
+        ctx.fill();
+        ctx.strokeStyle = '#ff6b6b';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = '#ffd4d4';
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('LANE LOCKED', lockCenterX, lockCenterY + 0.5);
+        ctx.restore();
+      }
 
       ctx.setLineDash([8, 6]);
       ctx.fillStyle = 'rgba(255, 78, 78, 0.22)';
@@ -5511,8 +6803,8 @@ export class ExpeditionEngine {
         ctx.lineWidth = 3;
         ctx.setLineDash([10, 7]);
         ctx.beginPath();
-        ctx.moveTo(PLAY_MIN_X, DEPLOY_MIN_Y_AMBUSH);
-        ctx.lineTo(PLAY_MAX_X, DEPLOY_MIN_Y_AMBUSH);
+        ctx.moveTo(zoneLeft, DEPLOY_MIN_Y_AMBUSH);
+        ctx.lineTo(zoneRight, DEPLOY_MIN_Y_AMBUSH);
         ctx.stroke();
         ctx.setLineDash([]);
 
@@ -5542,9 +6834,12 @@ export class ExpeditionEngine {
 
     // Animated getLaneX chevrons while holding/selecting units or unit-spawning buildings
     if (isLaneCard) {
-      const targetLanes: ReadonlyArray<0 | 1> = this.pointerInsideCanvas
-        ? [this.hoverWorldX < 420 ? 0 : 1]
-        : [0, 1];
+      const targetLanes: ReadonlyArray<0 | 1> =
+        lockedLane !== null
+          ? [openLane]
+          : this.pointerInsideCanvas
+          ? [this.hoverWorldX < 420 ? 0 : 1]
+          : [0, 1];
       const offset = (this.elapsed * 44) % 72;
       ctx.save();
       ctx.strokeStyle = 'rgba(140, 225, 255, 0.55)';
@@ -5590,9 +6885,9 @@ export class ExpeditionEngine {
         ctx.stroke();
       } else if (def.kind === 'building') {
         if (def.buildingKind === 'spawner') {
-          const lane: 0 | 1 = px < 420 ? 0 : 1;
+          const lane: 0 | 1 = lockedLane !== null ? openLane : px < 420 ? 0 : 1;
           ctx.save();
-          ctx.strokeStyle = 'rgba(120, 200, 255, 0.14)';
+          ctx.strokeStyle = valid ? 'rgba(120, 200, 255, 0.14)' : 'rgba(255, 95, 95, 0.12)';
           ctx.lineWidth = 144;
           ctx.lineCap = 'butt';
           ctx.setLineDash([]);
@@ -5649,9 +6944,9 @@ export class ExpeditionEngine {
           ctx.restore();
         }
       } else {
-        const lane: 0 | 1 = px < 420 ? 0 : 1;
+        const lane: 0 | 1 = lockedLane !== null ? openLane : px < 420 ? 0 : 1;
         ctx.save();
-        ctx.strokeStyle = 'rgba(120, 200, 255, 0.14)';
+        ctx.strokeStyle = valid ? 'rgba(120, 200, 255, 0.14)' : 'rgba(255, 95, 95, 0.12)';
         ctx.lineWidth = 144;
         ctx.lineCap = 'butt';
         ctx.setLineDash([]);
@@ -6494,8 +7789,23 @@ export class ExpeditionEngine {
   }
 
   private drawUnits(ctx: CanvasRenderingContext2D): void {
-    const sorted = [...this.units].sort((a, b) => a.y - b.y);
-    for (const u of sorted) {
+    const len = this.units.length;
+    this.renderSortedUnits.length = len;
+    for (let i = 0; i < len; i++) {
+      this.renderSortedUnits[i] = this.units[i];
+    }
+    for (let i = 1; i < len; i++) {
+      const key = this.renderSortedUnits[i];
+      let j = i - 1;
+      while (j >= 0 && this.renderSortedUnits[j].y > key.y) {
+        this.renderSortedUnits[j + 1] = this.renderSortedUnits[j];
+        j--;
+      }
+      this.renderSortedUnits[j + 1] = key;
+    }
+    const sorted = this.renderSortedUnits;
+    for (let ui = 0; ui < len; ui++) {
+      const u = sorted[ui];
       const footY = u.y + u.radius * 0.65;
 
       // Rampage max-stack glow swell + adaptive mobile readability boost
@@ -6510,6 +7820,15 @@ export class ExpeditionEngine {
       ctx.beginPath();
       ctx.ellipse(u.x, footY, u.radius * 0.95, u.radius * 0.42, 0, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Solar Flare +20% DMG buff ground halo
+      if (u.team === 'player' && u.solarDmgBuffTimer > 0) {
+        ctx.strokeStyle = 'rgba(255, 213, 79, 0.85)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.ellipse(u.x, footY, u.radius * 1.15, u.radius * 0.52, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
 
       // Frost/Aegis shield ring if active (centered on torso above team ground ellipse)
       if (u.shieldHp > 0) {
@@ -6685,34 +8004,70 @@ export class ExpeditionEngine {
         }
       }
 
-      // Elves Hunter's Mark pips on enemies
+      // Elves Hunter's Mark pips on enemies (lightweight geometric diamonds)
       if (u.team === 'enemy' && u.markStacks > 0) {
+        const count = u.markStacks;
+        const spacing = 10;
+        const startX = u.x - (count - 1) * spacing * 0.5;
+        const cy = footY - drawSize - 12;
         ctx.fillStyle = '#4fd18a';
-        ctx.font = 'bold 12px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('◆'.repeat(u.markStacks), u.x, footY - drawSize - 10);
+        ctx.strokeStyle = '#1b2a1e';
+        ctx.lineWidth = 1.2;
+        for (let m = 0; m < count; m++) {
+          const mx = startX + m * spacing;
+          ctx.beginPath();
+          ctx.moveTo(mx, cy - 4.5);
+          ctx.lineTo(mx + 3.8, cy);
+          ctx.lineTo(mx, cy + 4.5);
+          ctx.lineTo(mx - 3.8, cy);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
       }
 
-      // Rampage stack pips
+      // Rampage stack pips (lightweight geometric triangles)
       if (u.rampageStacks > 0 && u.team === 'player') {
+        const count = u.rampageStacks;
+        const spacing = 10;
+        const startX = u.x - (count - 1) * spacing * 0.5;
+        const cy = footY - drawSize - 9;
         ctx.fillStyle = maxRampage ? '#ff9800' : '#a8f06a';
-        ctx.font = 'bold 11px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('▲'.repeat(u.rampageStacks), u.x, footY - drawSize - 6);
+        ctx.strokeStyle = '#22150f';
+        ctx.lineWidth = 1.2;
+        for (let r = 0; r < count; r++) {
+          const rx = startX + r * spacing;
+          ctx.beginPath();
+          ctx.moveTo(rx, cy - 4.5);
+          ctx.lineTo(rx + 4, cy + 3.5);
+          ctx.lineTo(rx - 4, cy + 3.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
       }
 
-      // Orbiting dizzy stars when stunned/frozen
+      // Orbiting dizzy stars when stunned/frozen (lightweight geometric 4-point stars)
       if (u.stunTimer > 0) {
+        ctx.fillStyle = '#fff59d';
+        ctx.strokeStyle = '#22150f';
+        ctx.lineWidth = 1.1;
         for (let s = 0; s < 3; s++) {
           const ang = this.elapsed * 5 + (s * Math.PI * 2) / 3;
-          ctx.fillStyle = '#fff59d';
-          ctx.font = 'bold 13px system-ui, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(
-            '★',
-            u.x + Math.cos(ang) * 16,
-            footY - drawSize + 2 + Math.sin(ang) * 5
-          );
+          const sx = u.x + Math.cos(ang) * 16;
+          const sy = footY - drawSize + 2 + Math.sin(ang) * 5;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 5);
+          ctx.lineTo(sx + 1.8, sy - 1.8);
+          ctx.lineTo(sx + 5, sy);
+          ctx.lineTo(sx + 1.8, sy + 1.8);
+          ctx.lineTo(sx, sy + 5);
+          ctx.lineTo(sx - 1.8, sy + 1.8);
+          ctx.lineTo(sx - 5, sy);
+          ctx.lineTo(sx - 1.8, sy - 1.8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
         }
       }
 
@@ -7235,8 +8590,12 @@ export class ExpeditionEngine {
     const activeSynergies = this.getActiveSynergies();
     const nextId = this.deckQueue[0] ?? null;
     const frenzyReason = this.getFrenzyReason();
-    const enemiesRemaining =
-      this.pendingSpawns.length + this.units.filter((u) => u.team === 'enemy').length;
+    this.syncUnitCachesIfDirty();
+    let livingEnemies = 0;
+    for (let i = 0; i < this.enemyUnits.length; i++) {
+      if (this.enemyUnits[i].hp > 0) livingEnemies++;
+    }
+    const enemiesRemaining = this.pendingSpawns.length + livingEnemies;
     const waveTotal = Math.max(1, this.waveTotalEnemies);
     const waveProgress =
       this.phase === 'wave_clear' || this.phase === 'perk_draft' || this.phase === 'victory'
@@ -7366,6 +8725,8 @@ export class ExpeditionEngine {
       waveClearedBanner,
       ambushUnlocked: this.isAmbushActive(),
       gateImmune: this.isEnemyGateImmune(),
+      lockedLane: this.currentWave?.lockedLane ?? null,
+      lanesOpenedBanner: this.lanesOpenedBanner ? { ...this.lanesOpenedBanner } : null,
       waveScaling: {
         hpScale: this.currentWave?.hpScale ?? 1,
         dmgScale: this.currentWave?.dmgScale ?? 1,
@@ -7377,6 +8738,8 @@ export class ExpeditionEngine {
         towerTrait: ENEMY_TOWER_DEFS[this.expeditionId].traitSummary,
         biomeTraitName: BIOME_ENEMY_PROFILES[this.expeditionId].traitName,
         biomeTraitDesc: BIOME_ENEMY_PROFILES[this.expeditionId].traitDesc,
+        arenaMechanicName: this.def.arenaMechanic.name,
+        arenaMechanicDesc: this.def.arenaMechanic.desc,
         biomeEnemies: (['goblin', 'archer', 'sapper', 'orc', 'boss'] as EnemyType[]).map((role) => {
           const slot = BIOME_ENEMY_PROFILES[this.expeditionId].units[role];
           return {

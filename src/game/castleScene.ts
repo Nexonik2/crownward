@@ -827,28 +827,71 @@ export class CastleDioramaEngine {
     }
   }
 
+  private resetInterruptedPointer(): void {
+    if (this.heldNpc) {
+      if (this.heldNpcDragging) {
+        this.releaseHeldNpc(true);
+      } else {
+        const ent = this.heldNpc.kind === 'villager' ? this.heldNpc.npc : this.heldNpc.critter;
+        ent.isHeld = false;
+        this.heldNpc = null;
+        this.heldNpcDragging = false;
+      }
+    }
+    this.activePointerId = null;
+    this.isDragging = false;
+    this.dragMoved = false;
+    this.canvas.style.cursor = 'default';
+  }
+
+  private onWindowBlur = (): void => {
+    this.resetInterruptedPointer();
+  };
+
+  private onVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.resetInterruptedPointer();
+    }
+  };
+
   public destroy(): void {
     cancelAnimationFrame(this.rafId);
-    this.canvas.style.cursor = 'default';
-    window.removeEventListener('resize', this.handleResize);
-    if (typeof window !== 'undefined' && window.visualViewport) {
-      window.visualViewport.removeEventListener('resize', this.handleResize);
+    this.resetInterruptedPointer();
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('resize', this.handleResize);
+      if (window.visualViewport && typeof window.visualViewport.removeEventListener === 'function') {
+        window.visualViewport.removeEventListener('resize', this.handleResize);
+      }
+      window.removeEventListener('pointermove', this.onPointerMove);
+      window.removeEventListener('pointerup', this.onPointerUp);
+      window.removeEventListener('pointercancel', this.onPointerCancel);
+      window.removeEventListener('blur', this.onWindowBlur);
     }
-    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
-    window.removeEventListener('pointermove', this.onPointerMove);
-    window.removeEventListener('pointerup', this.onPointerUp);
-    window.removeEventListener('pointercancel', this.onPointerCancel);
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    if (typeof this.canvas?.removeEventListener === 'function') {
+      this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    }
   }
 
   private bindEvents(): void {
-    window.addEventListener('resize', this.handleResize);
-    if (typeof window !== 'undefined' && window.visualViewport) {
-      window.visualViewport.addEventListener('resize', this.handleResize);
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', this.handleResize);
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+        window.visualViewport.addEventListener('resize', this.handleResize);
+      }
+      window.addEventListener('pointermove', this.onPointerMove);
+      window.addEventListener('pointerup', this.onPointerUp);
+      window.addEventListener('pointercancel', this.onPointerCancel);
+      window.addEventListener('blur', this.onWindowBlur);
     }
-    this.canvas.addEventListener('pointerdown', this.onPointerDown);
-    window.addEventListener('pointermove', this.onPointerMove);
-    window.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('pointercancel', this.onPointerCancel);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    if (typeof this.canvas?.addEventListener === 'function') {
+      this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    }
   }
 
   private handleResize = (): void => {
@@ -1079,8 +1122,13 @@ export class CastleDioramaEngine {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (e.isPrimary === false || this.activePointerId !== null) return;
-    this.activePointerId = e.pointerId ?? 0;
+    if (e.isPrimary === false) return;
+    const pid = e.pointerId ?? 0;
+    if (this.activePointerId !== null) {
+      if (this.activePointerId === pid) return;
+      this.resetInterruptedPointer();
+    }
+    this.activePointerId = pid;
     if (e.pointerType === 'touch') {
       this.hoveredBuilding = null;
       this.hoveredMonument = null;
@@ -1296,12 +1344,7 @@ export class CastleDioramaEngine {
 
   private onPointerCancel = (e: PointerEvent): void => {
     if ((e.pointerId ?? 0) === this.activePointerId) {
-      if (this.heldNpc) {
-        this.releaseHeldNpc(this.heldNpcDragging);
-      }
-      this.isDragging = false;
-      this.dragMoved = false;
-      this.activePointerId = null;
+      this.resetInterruptedPointer();
     }
   };
 

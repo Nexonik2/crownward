@@ -108,6 +108,13 @@ export type UiTapKind =
 
 export type ArmoryEquipKind = 'weapon' | 'blessing' | 'commander' | 'monarch';
 
+export interface PreparedMusicEntry {
+  buffer: AudioBuffer;
+  loopStart: number;
+  loopEnd: number;
+  gain: number;
+}
+
 type SfxPriority = 'combat' | 'ui' | 'jingle';
 
 interface SamplePlayOpts {
@@ -336,10 +343,10 @@ class SoundEngine {
     }
   }
 
-  // Optional decoded sample cache (key -> AudioBuffer or 'missing')
-  private musicBuffers = new Map<ResolvedMusicMode, AudioBuffer | 'missing'>();
+  // Optional decoded sample cache (key -> PreparedMusicEntry/AudioBuffer or 'missing')
+  private musicBuffers = new Map<ResolvedMusicMode, PreparedMusicEntry | 'missing'>();
   private sfxBuffers = new Map<SfxSampleKey, AudioBuffer | 'missing'>();
-  private pendingMusicLoads = new Map<ResolvedMusicMode, Promise<AudioBuffer | null>>();
+  private pendingMusicLoads = new Map<ResolvedMusicMode, Promise<PreparedMusicEntry | null>>();
   private pendingSfxLoads = new Map<SfxSampleKey, Promise<AudioBuffer | null>>();
   private probePromise: Promise<AudioDebugEntry[]> | null = null;
   private activeMusicSrc: AudioBufferSourceNode | null = null;
@@ -348,6 +355,7 @@ class SoundEngine {
 
   // Rate-limiting timestamps (ms) & voice cap so dense 2x waves stay crisp without clipping
   private static readonly MAX_COMBAT_VOICES = 10;
+  private static readonly SFX_PRELOAD_CONCURRENCY = 6;
   private activeCombatVoices = 0;
   private familyTimestamps = new Map<string, number>();
   private lastArrowAt = 0;
@@ -361,6 +369,7 @@ class SoundEngine {
   private lastSlamAt = 0;
   private coinCombo = 0;
   private sfxPreloaded = false;
+  private sfxPreloadGeneration = 0;
 
   private nowMs(): number {
     return typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -441,6 +450,8 @@ class SoundEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.sfxPreloadGeneration++;
+    this.sfxPreloaded = false;
     this.stopSynthMusicLoop();
     this.stopSampleMusic();
     this.clearPendingTimers();
@@ -522,18 +533,51 @@ class SoundEngine {
     if (this.canPlayBase && !this.isAllUserMuted && ctx.state === 'suspended') {
       void ctx.resume().catch(() => {});
     }
-    this.preloadBundledSfx();
+    if (!this.userSfxMuted) {
+      this.preloadBundledSfx();
+    }
     if (this.canPlayMusic) {
       this.startMusicForMode(this.musicMode);
     }
   }
 
   private preloadBundledSfx(): void {
-    if (this.sfxPreloaded) return;
+    if (this.sfxPreloaded || this.disposed || this.userSfxMuted) return;
+    if (!this.ctx && !this.ensureContext()) return;
     this.sfxPreloaded = true;
-    for (const key of Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]) {
-      void this.loadSfxSample(key);
+    const gen = ++this.sfxPreloadGeneration;
+    const queue = (Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]).filter(
+      (key) => this.sfxBuffers.get(key) === undefined
+    );
+    if (queue.length === 0) return;
+
+    let cursor = 0;
+    let aborted = false;
+    const workerCount = Math.min(SoundEngine.SFX_PRELOAD_CONCURRENCY, queue.length);
+    const runWorker = async () => {
+      while (!aborted) {
+        if (this.disposed || this.userSfxMuted || this.sfxPreloadGeneration !== gen) {
+          aborted = true;
+          if (this.sfxPreloadGeneration === gen) {
+            this.sfxPreloaded = false;
+          }
+          return;
+        }
+        const idx = cursor++;
+        if (idx >= queue.length) return;
+        await this.loadSfxSample(queue[idx]);
+      }
+    };
+
+    const workers: Array<Promise<void>> = [];
+    for (let i = 0; i < workerCount; i++) {
+      workers.push(runWorker());
     }
+    void Promise.all(workers).then(() => {
+      if (!aborted && !this.disposed && !this.userSfxMuted && this.sfxPreloadGeneration === gen) {
+        this.sfxPreloaded = true;
+      }
+    });
   }
 
   public setYtAudioEnabled(enabled: boolean): void {
@@ -575,11 +619,22 @@ class SoundEngine {
   public setUserSfxMuted(muted: boolean): void {
     this.userSfxMuted = muted;
     if (muted) {
+      this.sfxPreloadGeneration++;
+      const hasUnloaded = (Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]).some(
+        (key) => this.sfxBuffers.get(key) === undefined
+      );
+      if (hasUnloaded) {
+        this.sfxPreloaded = false;
+      }
       this.clearPendingTimers();
     }
     this.syncContextState();
     if (!muted && this.canPlayBase) {
+      const hadCtx = Boolean(this.ctx);
       this.ensureContext();
+      if (hadCtx && this.ctx && !this.sfxPreloaded) {
+        this.preloadBundledSfx();
+      }
     }
   }
 
@@ -594,13 +649,24 @@ class SoundEngine {
       this.musicBus.gain.value = this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24;
     }
     if (muted) {
+      this.sfxPreloadGeneration++;
+      const hasUnloaded = (Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]).some(
+        (key) => this.sfxBuffers.get(key) === undefined
+      );
+      if (hasUnloaded) {
+        this.sfxPreloaded = false;
+      }
       this.stopSynthMusicLoop();
       this.stopSampleMusic();
       this.clearPendingTimers();
     }
     this.syncContextState();
     if (!muted && this.canPlayBase) {
+      const hadCtx = Boolean(this.ctx);
       this.ensureContext();
+      if (hadCtx && this.ctx && !this.sfxPreloaded) {
+        this.preloadBundledSfx();
+      }
       if (this.canPlayMusic && this.musicTimer === null && this.activeMusicSrc === null) {
         this.startMusicForMode(this.musicMode);
       }
@@ -689,93 +755,122 @@ class SoundEngine {
     }
   }
 
+  private isStudioContext(): boolean {
+    if (typeof window === 'undefined' || typeof window.location?.pathname !== 'string') {
+      return false;
+    }
+    const normalizedPath = window.location.pathname.replace(/\/+$/, '');
+    if (normalizedPath.endsWith('/studio')) {
+      return true;
+    }
+    if (typeof window.location.search === 'string' && window.location.search.length > 0) {
+      return new URLSearchParams(window.location.search).has('studio');
+    }
+    return false;
+  }
+
+  private evictOtherMusicBuffers(keepMode: ResolvedMusicMode): void {
+    for (const [key, value] of this.musicBuffers.entries()) {
+      if (key !== keepMode && value !== 'missing') {
+        this.musicBuffers.delete(key);
+      }
+    }
+  }
+
   /**
-   * Trims leading/trailing MP3 silence padding, folds the final fade window over
-   * the opening with an equal-power crossfade for click-free seamless looping,
-   * and applies gentle RMS loudness leveling across all tracks.
+   * Zero-copy in-place music preparation:
+   * - 64-sample strided silence scan for leading/trailing MP3 padding
+   * - In-place equal-power crossfade only on [start, start + fadeLen)
+   * - 16-sample strided RMS & peak leveling applied via the music GainNode
    */
-  private prepareSeamlessMusicBuffer(ctx: AudioContext, raw: AudioBuffer): AudioBuffer {
+  private prepareSeamlessMusicEntry(raw: AudioBuffer): PreparedMusicEntry {
     const chCount = raw.numberOfChannels;
     const totalLen = raw.length;
     const sr = raw.sampleRate;
-    if (chCount <= 0 || totalLen < sr * 6) return raw;
+    if (chCount <= 0 || totalLen < sr * 6) {
+      return { buffer: raw, loopStart: 0, loopEnd: raw.duration, gain: 1.0 };
+    }
 
     const threshold = 0.008;
+    const SCAN_STRIDE = 64;
     let start = 0;
-    outerStart: for (let i = 0; i < totalLen; i++) {
+    let foundStart = false;
+    outerStart: for (let i = 0; i < totalLen; i += SCAN_STRIDE) {
       for (let c = 0; c < chCount; c++) {
         if (Math.abs(raw.getChannelData(c)[i]) >= threshold) {
           start = i;
+          foundStart = true;
           break outerStart;
         }
       }
     }
+    if (!foundStart) {
+      return { buffer: raw, loopStart: 0, loopEnd: raw.duration, gain: 1.0 };
+    }
 
     let end = totalLen;
-    outerEnd: for (let i = totalLen - 1; i > start; i--) {
+    outerEnd: for (let i = totalLen - 1; i > start; i -= SCAN_STRIDE) {
       for (let c = 0; c < chCount; c++) {
         if (Math.abs(raw.getChannelData(c)[i]) >= threshold) {
-          end = i + 1;
+          end = Math.min(totalLen, i + 1);
           break outerEnd;
         }
       }
     }
 
     const trimmedLen = end - start;
-    if (trimmedLen < sr * 6) return raw;
+    if (trimmedLen < sr * 6) {
+      return { buffer: raw, loopStart: 0, loopEnd: raw.duration, gain: 1.0 };
+    }
 
     const fadeLen = Math.max(1, Math.min(Math.floor(sr * 2.0), Math.floor(trimmedLen * 0.08)));
     const outLen = trimmedLen - fadeLen;
-    const out = ctx.createBuffer(chCount, outLen, sr);
-
     const halfPi = Math.PI * 0.5;
-    let sumSq = 0;
-    let peak = 0;
 
     for (let c = 0; c < chCount; c++) {
-      const src = raw.getChannelData(c);
-      const dst = out.getChannelData(c);
+      const data = raw.getChannelData(c);
       for (let i = 0; i < fadeLen; i++) {
         const t = i / fadeLen;
-        const sample =
-          src[start + i] * Math.sin(t * halfPi) +
-          src[start + outLen + i] * Math.cos(t * halfPi);
-        dst[i] = sample;
+        data[start + i] =
+          data[start + i] * Math.sin(t * halfPi) +
+          data[start + outLen + i] * Math.cos(t * halfPi);
+      }
+    }
+
+    const RMS_STEP = 16;
+    let sumSq = 0;
+    let peak = 0;
+    let sampleCount = 0;
+    for (let c = 0; c < chCount; c++) {
+      const data = raw.getChannelData(c);
+      for (let i = start; i < start + outLen; i += RMS_STEP) {
+        const sample = data[i];
         sumSq += sample * sample;
         const a = Math.abs(sample);
         if (a > peak) peak = a;
-      }
-      for (let i = fadeLen; i < outLen; i++) {
-        const sample = src[start + i];
-        dst[i] = sample;
-        sumSq += sample * sample;
-        const a = Math.abs(sample);
-        if (a > peak) peak = a;
+        sampleCount++;
       }
     }
 
-    const rms = Math.sqrt(sumSq / Math.max(1, outLen * chCount));
-    if (rms < 1e-5) return raw;
-
-    const targetRms = 0.17;
-    let gain = Math.max(0.55, Math.min(1.85, targetRms / rms));
-    if (peak * gain > 0.94) {
-      gain = 0.94 / peak;
-    }
-
-    if (Math.abs(gain - 1.0) > 0.01) {
-      for (let c = 0; c < chCount; c++) {
-        const dst = out.getChannelData(c);
-        for (let i = 0; i < outLen; i++) {
-          dst[i] *= gain;
-        }
+    const rms = Math.sqrt(sumSq / Math.max(1, sampleCount));
+    let gain = 1.0;
+    if (rms >= 1e-5) {
+      const targetRms = 0.17;
+      gain = Math.max(0.55, Math.min(1.85, targetRms / rms));
+      if (peak * gain > 0.94) {
+        gain = 0.94 / peak;
       }
     }
 
-    return out;
+    return {
+      buffer: raw,
+      loopStart: start / sr,
+      loopEnd: (start + outLen) / sr,
+      gain,
+    };
   }
 
-  private loadMusicSample(mode: ResolvedMusicMode): Promise<AudioBuffer | null> {
+  private loadMusicSample(mode: ResolvedMusicMode): Promise<PreparedMusicEntry | null> {
     const cached = this.musicBuffers.get(mode);
     if (cached && cached !== 'missing') return Promise.resolve(cached);
     if (cached === 'missing') return Promise.resolve(null);
@@ -786,14 +881,28 @@ class SoundEngine {
       return Promise.resolve(null);
     }
 
+    if (!this.ctx && !this.ensureContext()) {
+      return Promise.resolve(null);
+    }
+
     const existing = this.pendingMusicLoads.get(mode);
     if (existing) return existing;
 
     const task = this.tryLoadBuffer(bundledUrl)
       .then((buf) => {
-        const prepared = buf && this.ctx ? this.prepareSeamlessMusicBuffer(this.ctx, buf) : buf;
-        this.musicBuffers.set(mode, prepared ?? 'missing');
-        return prepared;
+        if (!buf) {
+          this.musicBuffers.set(mode, 'missing');
+          return null;
+        }
+        if (!this.isStudioContext() && this.musicMode !== mode) {
+          return null;
+        }
+        const entry = this.prepareSeamlessMusicEntry(buf);
+        if (!this.isStudioContext()) {
+          this.evictOtherMusicBuffers(mode);
+        }
+        this.musicBuffers.set(mode, entry);
+        return entry;
       })
       .finally(() => {
         this.pendingMusicLoads.delete(mode);
@@ -811,6 +920,10 @@ class SoundEngine {
     const bundledUrl = BUNDLED_SFX_FILES[key];
     if (!bundledUrl) {
       this.sfxBuffers.set(key, 'missing');
+      return Promise.resolve(null);
+    }
+
+    if (!this.ctx && !this.ensureContext()) {
       return Promise.resolve(null);
     }
 
@@ -848,18 +961,22 @@ class SoundEngine {
     this.restartMusicLoop();
 
     if (cached === undefined) {
-      void this.loadMusicSample(mode).then((buf) => {
-        if (!buf) return;
+      void this.loadMusicSample(mode).then((entry) => {
+        if (!entry) return;
         if (this.musicMode === mode && this.canPlayMusic) {
           this.stopSynthMusicLoop();
-          this.crossfadeToMusicBuffer(mode, buf);
+          this.crossfadeToMusicBuffer(mode, entry);
         }
       });
     }
   }
 
-  private crossfadeToMusicBuffer(mode: ResolvedMusicMode, buffer: AudioBuffer): void {
+  private crossfadeToMusicBuffer(mode: ResolvedMusicMode, entry: PreparedMusicEntry): void {
     if (!this.ctx || !this.musicBus || !this.canPlayMusic) return;
+    if (!this.isStudioContext() && this.musicMode !== mode) return;
+    if (!this.isStudioContext()) {
+      this.evictOtherMusicBuffers(mode);
+    }
     if (this.activeMusicKey === mode && this.activeMusicSrc) return;
     const now = this.ctx.currentTime;
 
@@ -880,14 +997,17 @@ class SoundEngine {
     }
 
     const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = entry.buffer;
     src.loop = true;
+    src.loopStart = entry.loopStart;
+    src.loopEnd = entry.loopEnd;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(1.0, now + 0.8);
+    g.gain.linearRampToValueAtTime(entry.gain, now + 0.8);
     src.connect(g);
     g.connect(this.musicBus);
-    src.start(now);
+    const startOffset = Math.max(0, Math.min(entry.buffer.duration - 0.01, entry.loopStart));
+    src.start(now, startOffset);
 
     this.activeMusicSrc = src;
     this.activeMusicGain = g;
@@ -1177,7 +1297,7 @@ class SoundEngine {
 
   public probeAudioSamples(): Promise<AudioDebugEntry[]> {
     if (this.probePromise) return this.probePromise;
-    const tasks: Array<Promise<AudioBuffer | null>> = [
+    const tasks: Array<Promise<unknown>> = [
       ...ALL_MUSIC_MODES.map((mode) => this.loadMusicSample(mode)),
       ...(Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]).map((key) =>
         this.loadSfxSample(key)

@@ -197,6 +197,7 @@ export interface SaveDataV1 {
   userMusicMuted: boolean;
   userSfxMuted: boolean;
   castleHintDismissed: boolean;
+  tutorialCompleted: boolean;
 }
 
 export function getStarsForWave(bestWave: number): number {
@@ -267,6 +268,7 @@ export function createDefaultSave(): SaveDataV1 {
     userMusicMuted: false,
     userSfxMuted: false,
     castleHintDismissed: false,
+    tutorialCompleted: false,
   };
 }
 
@@ -533,6 +535,12 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
     const userAudioMuted = userMusicMuted && userSfxMuted;
     const castleHintDismissed =
       typeof parsed.castleHintDismissed === 'boolean' ? parsed.castleHintDismissed : false;
+    const parsedRuns = clampInt(stats.runsCompleted, 0, 999999, 0);
+    const parsedWaves = clampInt(stats.totalWavesCleared, 0, 999999, 0);
+    const tutorialCompleted =
+      typeof parsed.tutorialCompleted === 'boolean'
+        ? parsed.tutorialCompleted
+        : parsedRuns > 0 || parsedWaves > 0;
 
     return {
       version: 1,
@@ -556,8 +564,8 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
       equippedDeck,
       activeRun: parseSavedRunCheckpoint(parsed.activeRun),
       stats: {
-        runsCompleted: clampInt(stats.runsCompleted, 0, 999999, 0),
-        totalWavesCleared: clampInt(stats.totalWavesCleared, 0, 999999, 0),
+        runsCompleted: parsedRuns,
+        totalWavesCleared: parsedWaves,
         totalEnemiesDefeated: clampInt(stats.totalEnemiesDefeated, 0, 99999999, 0),
         gatesBroken: clampInt(stats.gatesBroken, 0, 999999, 0),
         spellsCast: clampInt(stats.spellsCast, 0, 999999, 0),
@@ -574,6 +582,7 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
       userMusicMuted,
       userSfxMuted,
       castleHintDismissed,
+      tutorialCompleted,
     };
   } catch {
     return def;

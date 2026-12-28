@@ -7,6 +7,7 @@ import {
   computeDeckSynergies,
   EXPEDITIONS,
   FACTION_DEFS,
+  formatCompactNumber,
   getCardStatsAtLevel,
   getCastleBuildingSpriteKey,
   getCheckpointBaselineSummary,
@@ -242,6 +243,9 @@ interface CastleHUDProps {
   onToggleMusicMuted?: () => void;
   onToggleSfxMuted?: () => void;
   onDismissCastleHint?: () => void;
+  onCompleteTutorial?: () => void;
+  onOpenHowToPlay?: () => void;
+  onRequestResetProgress?: () => void;
   onOpenCardsModal?: () => void;
   onOpenArmoryModal?: () => void;
   onToggleGender: (gender: MonarchGender) => void;
@@ -439,6 +443,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   onToggleMusicMuted,
   onToggleSfxMuted,
   onDismissCastleHint,
+  onCompleteTutorial,
+  onOpenHowToPlay,
+  onRequestResetProgress,
   onOpenCardsModal,
   onOpenArmoryModal,
   onToggleGender,
@@ -648,18 +655,25 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
       <div className="top-bar">
         <div className="pill-group pointer-auto">
           {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[]).map((key) => (
-            <div key={key} className="hud-pill" title={RESOURCE_META[key].label}>
+            <div
+              key={key}
+              className="hud-pill"
+              title={`${RESOURCE_META[key].label}: ${save.resources[key].toLocaleString()}`}
+            >
               <GameIcon id={RESOURCE_META[key].icon} size={18} />
-              <span>{save.resources[key]}</span>
+              <span>{formatCompactNumber(save.resources[key])}</span>
             </div>
           ))}
         </div>
 
         <div className="pill-group castle-top-right pointer-auto">
-          <div className="hud-pill gold" title="Kingdom Leaderboard Score">
+          <div
+            className="hud-pill gold"
+            title={`Kingdom Leaderboard Score: ${kingdomScore.toLocaleString()}`}
+          >
             <GameIcon id="trophy" size={18} />
             <span className="score-label">Score</span>
-            <span>{kingdomScore}</span>
+            <span>{formatCompactNumber(kingdomScore)}</span>
           </div>
           <div className="castle-audio-wrap" ref={audioWrapRef}>
             <button
@@ -676,33 +690,85 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               <GameIcon id={anyAudioMuted ? 'audio_off' : 'audio_on'} size={18} />
             </button>
             {audioPopoverOpen && (
-              <div className="castle-audio-popover card-panel" role="dialog" aria-label="Audio settings">
-                <div className="castle-audio-popover-title">Audio Controls</div>
-                <button
-                  type="button"
-                  className={`btn castle-audio-toggle-row ${effectiveMusicMuted ? 'is-muted' : 'btn-primary'}`}
-                  aria-pressed={!effectiveMusicMuted}
-                  onClick={() => handleMusicToggle?.()}
-                >
-                  <span className="castle-audio-toggle-label">
-                    <GameIcon id={effectiveMusicMuted ? 'audio_off' : 'audio_on'} size={15} />
-                    <span>Music</span>
-                  </span>
-                  <span className="castle-audio-state">{effectiveMusicMuted ? 'Muted' : 'On'}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`btn castle-audio-toggle-row ${effectiveSfxMuted ? 'is-muted' : 'btn-primary'}`}
-                  aria-pressed={!effectiveSfxMuted}
-                  onClick={() => handleSfxToggle?.()}
-                >
-                  <span className="castle-audio-toggle-label">
-                    <GameIcon id={effectiveSfxMuted ? 'audio_off' : 'audio_on'} size={15} />
-                    <span>SFX</span>
-                  </span>
-                  <span className="castle-audio-state">{effectiveSfxMuted ? 'Muted' : 'On'}</span>
-                </button>
-              </div>
+              <>
+                <div
+                  className="castle-audio-backdrop"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setAudioPopoverOpen(false)}
+                />
+                <div className="castle-audio-popover card-panel" role="dialog" aria-label="Audio settings">
+                  <div className="castle-audio-popover-header">
+                    <div className="castle-audio-popover-title">Audio &amp; Guide</div>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-close castle-audio-close"
+                      aria-label="Close audio settings"
+                      onClick={() => {
+                        soundEngine.playUiTap('modal_close');
+                        setAudioPopoverOpen(false);
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn castle-audio-toggle-row ${effectiveMusicMuted ? 'is-muted' : 'btn-primary'}`}
+                    aria-pressed={!effectiveMusicMuted}
+                    onClick={() => handleMusicToggle?.()}
+                  >
+                    <span className="castle-audio-toggle-label">
+                      <GameIcon id={effectiveMusicMuted ? 'audio_off' : 'audio_on'} size={15} />
+                      <span>Music</span>
+                    </span>
+                    <span className="castle-audio-state">{effectiveMusicMuted ? 'Muted' : 'On'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn castle-audio-toggle-row ${effectiveSfxMuted ? 'is-muted' : 'btn-primary'}`}
+                    aria-pressed={!effectiveSfxMuted}
+                    onClick={() => handleSfxToggle?.()}
+                  >
+                    <span className="castle-audio-toggle-label">
+                      <GameIcon id={effectiveSfxMuted ? 'audio_off' : 'audio_on'} size={15} />
+                      <span>SFX</span>
+                    </span>
+                    <span className="castle-audio-state">{effectiveSfxMuted ? 'Muted' : 'On'}</span>
+                  </button>
+                  <div className="castle-audio-divider" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="btn castle-audio-toggle-row"
+                    onClick={() => {
+                      setAudioPopoverOpen(false);
+                      onOpenHowToPlay?.();
+                    }}
+                  >
+                    <span className="castle-audio-toggle-label">
+                      <GameIcon id="scroll" size={15} />
+                      <span>How to Play</span>
+                    </span>
+                    <span className="castle-audio-state">›</span>
+                  </button>
+                  {onRequestResetProgress && (
+                    <button
+                      type="button"
+                      className="btn castle-audio-toggle-row castle-audio-reset-row"
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setAudioPopoverOpen(false);
+                        onRequestResetProgress();
+                      }}
+                    >
+                      <span className="castle-audio-toggle-label">
+                        <GameIcon id="warning" size={15} />
+                        <span>Reset Progress</span>
+                      </span>
+                      <span className="castle-audio-state">›</span>
+                    </button>
+                  )}
+                </div>
+              </>
             )}
           </div>
           {canFullscreen && (
@@ -995,7 +1061,57 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               </button>
             </div>
           );
-        })() : !save.castleHintDismissed ? (
+        })() : !save.tutorialCompleted ? (
+          <div className="card-panel tutorial-coach-card pointer-auto" role="status">
+            <div className="tutorial-coach-header">
+              <span className="tutorial-step-badge">QUICK TUTORIAL · 1/4</span>
+              <button
+                type="button"
+                className="tutorial-skip-btn"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  onCompleteTutorial?.();
+                }}
+              >
+                Skip
+              </button>
+            </div>
+            <div className="tutorial-coach-body">
+              <GameIcon id="crown" size={20} />
+              <div className="tutorial-coach-copy">
+                <div className="tutorial-coach-title">Defend Your Keep &amp; Smash the Gate!</div>
+                <div className="tutorial-coach-sub">
+                  Deploy troops in battle, claim Royal Decrees, and upgrade your Castle between runs.
+                </div>
+              </div>
+            </div>
+            <div className="tutorial-coach-actions">
+              <button
+                type="button"
+                className="btn btn-primary tutorial-start-btn"
+                disabled={Boolean(startingExpedition)}
+                onClick={() => {
+                  onDismissLockedFaction?.();
+                  if (isDeckIncomplete) {
+                    soundEngine.playDeny();
+                    setShowIncompleteDeckPrompt(true);
+                    return;
+                  }
+                  onStartExpedition('elven_greatwood', 1, null);
+                }}
+              >
+                Start Wave 1 Battle →
+              </button>
+              <button
+                type="button"
+                className="btn tutorial-guide-btn"
+                onClick={() => onOpenHowToPlay?.()}
+              >
+                How to Play
+              </button>
+            </div>
+          </div>
+        ) : !save.castleHintDismissed ? (
           <div className="hud-pill castle-hint-pill pointer-auto" role="status">
             <GameIcon id="keep" size={16} />
             <span>Tap any Castle building to inspect &amp; upgrade</span>

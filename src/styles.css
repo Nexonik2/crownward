@@ -101,6 +101,7 @@ html.studio-mode #root {
   align-items: center;
   justify-content: space-between;
   gap: var(--hud-gap);
+  min-width: 0;
 }
 
 .pill-group {
@@ -108,12 +109,14 @@ html.studio-mode #root {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--hud-gap);
+  min-width: 0;
 }
 
 .hud-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   padding: var(--pill-pad-y) var(--pill-pad-x);
   border-radius: 999px;
   background: var(--panel-bg);
@@ -4718,6 +4721,7 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   .hud-overlay:not(.expedition-hud) .top-bar {
     flex-wrap: nowrap;
     gap: 4px;
+    min-width: 0;
   }
   .hud-overlay:not(.expedition-hud) .top-bar .pill-group {
     flex-wrap: nowrap;
@@ -4728,6 +4732,7 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
     padding: 3px 5.5px;
     font-size: 11px;
     gap: 3px;
+    min-width: 0;
     white-space: nowrap;
   }
   .hud-overlay:not(.expedition-hud) .top-bar .hud-pill .game-icon {
@@ -4740,6 +4745,25 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   .hud-overlay:not(.expedition-hud) .castle-audio-btn {
     min-width: 34px;
     min-height: 34px;
+  }
+}
+
+@media (max-width: 399px) {
+  .hud-overlay:not(.expedition-hud) .top-bar .hud-pill {
+    padding: 3px 5px;
+    font-size: 10.5px;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 379px) {
+  .hud-overlay:not(.expedition-hud) .top-bar {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .hud-overlay:not(.expedition-hud) .top-bar .pill-group,
+  .pill-group {
+    flex-wrap: wrap;
   }
 }
 
@@ -4832,7 +4856,7 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   min-height: 44px;
 }
 
-/* ===== Wave Intel Biome Roster & Trait ===== */
+/* ===== Wave Intel Biome Roster, Trait & Arena Mechanic ===== */
 .wave-intel-biome-trait {
   font-size: 11.5px;
   line-height: 1.32;
@@ -4841,6 +4865,63 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   border: 1px solid rgba(255, 213, 79, 0.24);
   border-radius: 8px;
   padding: 5px 8px;
+}
+
+.wave-intel-arena-mechanic {
+  font-size: 11.5px;
+  line-height: 1.32;
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+
+.wave-intel-arena-mechanic strong {
+  color: #7dd3fc;
+}
+
+.lanes-opened-banner {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 17;
+  width: max-content;
+  max-width: min(380px, calc(100vw - 24px));
+  padding: 8px 16px;
+  border-radius: 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: linear-gradient(135deg, rgba(24, 62, 42, 0.94), rgba(16, 30, 26, 0.94));
+  border: 2px solid #4ade80;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.58), 0 0 18px rgba(74, 222, 128, 0.35);
+  backdrop-filter: blur(6px);
+  animation: waveBannerPop 0.28s ease-out;
+}
+
+.lanes-opened-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: clamp(14px, 2vmin, 18px);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #86efac;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+}
+
+.lanes-opened-sub {
+  font-size: clamp(11px, 1.3vmin, 12.5px);
+  font-weight: 700;
+  color: var(--parchment);
+  opacity: 0.95;
 }
 
 .wave-intel-roster {
@@ -4915,6 +4996,7 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
 /* ===== Citadel Audio Popover, Dismissible Hint & FTUE Pips ===== */
 .castle-top-right {
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .castle-audio-wrap {
@@ -4928,17 +5010,34 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   box-shadow: 0 0 10px rgba(255, 213, 79, 0.35);
 }
 
+.castle-audio-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 33;
+  background: rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+}
+
 .castle-audio-popover {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
   z-index: 34;
-  width: 196px;
+  width: min(224px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
   padding: 10px;
   border-radius: 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.castle-audio-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
 }
 
 .castle-audio-popover-title {
@@ -4947,7 +5046,12 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--gold);
-  margin-bottom: 2px;
+  margin-bottom: 0;
+}
+
+.btn.btn-icon.btn-close.castle-audio-close {
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .castle-audio-toggle-row {
@@ -5070,4 +5174,290 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   z-index: 2;
   border-bottom: 1px solid rgba(255, 224, 150, 0.2);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38);
+}
+
+/* ===== Quick Interactive Tutorial & How to Play Guide ===== */
+.castle-audio-divider {
+  height: 1px;
+  margin: 2px 0;
+  background: rgba(255, 213, 79, 0.22);
+}
+
+.castle-audio-reset-row {
+  border-color: rgba(232, 83, 72, 0.45);
+  color: #fecaca;
+}
+
+.castle-audio-reset-row:hover,
+.castle-audio-reset-row:focus-visible {
+  background: rgba(232, 83, 72, 0.2);
+  border-color: rgba(232, 83, 72, 0.8);
+}
+
+.tutorial-coach-card {
+  width: min(100%, 420px);
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(255, 213, 79, 0.72);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 0 16px rgba(255, 213, 79, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tutorial-coach-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tutorial-step-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 213, 79, 0.18);
+  border: 1px solid rgba(255, 213, 79, 0.55);
+  color: var(--gold);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tutorial-skip-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--parchment);
+  border-radius: 999px;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.tutorial-skip-btn:hover,
+.tutorial-skip-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 213, 79, 0.65);
+}
+
+.tutorial-coach-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.tutorial-coach-body .game-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.tutorial-coach-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.tutorial-coach-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--parchment);
+}
+
+.tutorial-coach-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.tutorial-coach-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tutorial-start-btn {
+  flex: 1 1 180px;
+  min-height: 38px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.tutorial-guide-btn {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 6px 11px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.deploy-hint-banner.is-tutorial-step {
+  width: min(calc(100% - 8px), 440px);
+  max-width: calc(100% - 8px);
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 14px;
+  background: rgba(24, 19, 26, 0.96);
+  border: 1.5px solid rgba(255, 213, 79, 0.85);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6), 0 0 14px rgba(255, 213, 79, 0.22);
+  pointer-events: auto;
+  text-align: left;
+}
+
+.tutorial-hint-text {
+  flex: 1 1 150px;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--parchment);
+}
+
+.deploy-hint-banner.is-tutorial-step .tutorial-skip-btn {
+  min-height: 28px;
+  padding: 2px 9px;
+  font-size: 10.5px;
+}
+
+.tutorial-decree-tip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 213, 79, 0.1);
+  border: 1px solid rgba(255, 213, 79, 0.42);
+}
+
+.tutorial-decree-tip .tutorial-hint-text {
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.tutorial-decree-tip .tutorial-skip-btn {
+  min-height: 28px;
+  padding: 2px 9px;
+  font-size: 10.5px;
+}
+
+.battle-card.is-tutorial-focus,
+.commander-skill-btn.is-tutorial-focus {
+  border-color: var(--gold) !important;
+  box-shadow: 0 0 0 2px rgba(255, 213, 79, 0.7), 0 0 18px rgba(255, 213, 79, 0.65);
+  animation: tutorialFocusPulse 1.3s ease-in-out infinite;
+}
+
+@keyframes tutorialFocusPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(255, 213, 79, 0.55), 0 0 12px rgba(255, 213, 79, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(255, 213, 79, 0.95), 0 0 22px rgba(255, 213, 79, 0.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .battle-card.is-tutorial-focus,
+  .commander-skill-btn.is-tutorial-focus {
+    animation: none;
+  }
+}
+
+@media (max-width: 559px) {
+  .deploy-hint-banner.is-tutorial-step.is-skill-step {
+    bottom: calc(100% + 42px);
+  }
+}
+
+@media (max-width: 400px) {
+  .deploy-hint-banner.is-tutorial-step {
+    padding: 5px 7px 5px 8px;
+    gap: 4px 6px;
+  }
+  .tutorial-hint-text {
+    flex-basis: 100%;
+    order: 3;
+    font-size: 10.5px;
+  }
+  .tutorial-coach-card {
+    padding: 9px 10px;
+    gap: 7px;
+  }
+}
+
+.howto-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.howto-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 213, 79, 0.24);
+}
+
+.howto-card-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 213, 79, 0.12);
+  border: 1px solid rgba(255, 213, 79, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.howto-card-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.howto-card-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--gold);
+  margin-bottom: 2px;
+}
+
+.howto-card-desc {
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--parchment);
+}
+
+.howto-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.howto-modal-footer .btn {
+  min-height: 40px;
 }

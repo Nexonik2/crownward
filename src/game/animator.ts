@@ -1,4 +1,5 @@
 import { getEffectiveFrameTransform } from './spriteOffsets';
+import { spriteRegistry } from './sprites';
 
 export interface Point2D {
   x: number;
@@ -90,7 +91,7 @@ interface OutlinedSheetEntry {
 }
 
 const OUTLINE_PAD = 8;
-const MAX_TINT_CACHE_ENTRIES = 64;
+const MAX_TINT_CACHE_ENTRIES = 128;
 const outlinedSheetCache = new Map<string, OutlinedSheetEntry>();
 const tintSheetCache = new Map<string, HTMLCanvasElement>();
 let scratchInkCanvas: HTMLCanvasElement | null = null;
@@ -305,6 +306,21 @@ function getOutlinedSpriteSheet(
   };
   outlinedSheetCache.set(cacheKey, entry);
   return entry;
+}
+
+export function prewarmOutlinedSheet(
+  spriteKey: string,
+  team: 'player' | 'enemy',
+  frameCount?: number
+): boolean {
+  if (typeof document === 'undefined') return false;
+  const sheet = spriteRegistry.get(spriteKey);
+  if (!sheet || !sheet.complete || sheet.width <= 0 || sheet.height <= 0) {
+    return false;
+  }
+  const frames =
+    frameCount ?? Math.max(1, Math.round(sheet.width / Math.max(1, sheet.height)));
+  return Boolean(getOutlinedSpriteSheet(sheet, spriteKey, frames, team));
 }
 
 /**
