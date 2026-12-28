@@ -51,7 +51,10 @@ export type SfxSampleKey =
   | 'scroll_open'
   | 'jingle_boon'
   | 'jingle_upgrade'
-  | 'coin_plunder';
+  | 'coin_plunder'
+  | 'sheep_baa'
+  | 'chicken_cluck'
+  | 'villager_poke';
 
 export type SummonArchetype =
   | 'tank'
@@ -149,7 +152,14 @@ const MUSIC_STEP_MS: Record<ResolvedMusicMode, number> = {
   pyre: 220,
 };
 
-export const BUNDLED_MUSIC_FILES: Partial<Record<ResolvedMusicMode, string>> = {};
+export const BUNDLED_MUSIC_FILES: Partial<Record<ResolvedMusicMode, string>> = {
+  castle: './audio/music_castle.mp3',
+  crownward: './audio/music_castle.mp3',
+  sylvan: './audio/music_sylvan.mp3',
+  solar: './audio/music_solar.mp3',
+  orcs: './audio/music_orcs.mp3',
+  pyre: './audio/music_pyre.mp3',
+};
 
 export const BUNDLED_SFX_FILES: Partial<Record<SfxSampleKey, string>> = {
   hit: './audio/sfx_hit.wav',
@@ -200,6 +210,9 @@ export const BUNDLED_SFX_FILES: Partial<Record<SfxSampleKey, string>> = {
   jingle_boon: './audio/sfx_jingle_boon.wav',
   jingle_upgrade: './audio/sfx_jingle_upgrade.wav',
   coin_plunder: './audio/sfx_coin_plunder.wav',
+  sheep_baa: './audio/sfx_sheep_baa.wav',
+  chicken_cluck: './audio/sfx_chicken_cluck.wav',
+  villager_poke: './audio/sfx_villager_poke.wav',
 };
 
 const SFX_CATALOG: ReadonlyArray<readonly [SfxSampleKey, string]> = [
@@ -251,6 +264,9 @@ const SFX_CATALOG: ReadonlyArray<readonly [SfxSampleKey, string]> = [
   ['jingle_boon', 'Jingle: Boon / Card Upgrade'],
   ['jingle_upgrade', 'Jingle: Building / Unlock Fanfare'],
   ['coin_plunder', 'Loot: Siege Plunder Coins'],
+  ['sheep_baa', 'Critter: Sheep Baa'],
+  ['chicken_cluck', 'Critter: Chicken Cluck'],
+  ['villager_poke', 'Critter: Villager Poke'],
 ];
 
 /**
@@ -268,8 +284,9 @@ class SoundEngine {
   private noiseBuffer: AudioBuffer | null = null;
 
   private ytEnabled = true;
-  private userMuted = false;
-  private musicMuted = false;
+  private userMusicMuted = false;
+  private userSfxMuted = false;
+  private studioMusicMuted = false;
   private paused = false;
   private backgrounded = false;
 
@@ -358,7 +375,7 @@ class SoundEngine {
   }
 
   private schedule(delayMs: number, fn: () => void): void {
-    if (typeof window === 'undefined' || !this.canPlay) return;
+    if (typeof window === 'undefined' || !this.canPlaySfx) return;
     if (delayMs <= 0) {
       fn();
       return;
@@ -366,14 +383,26 @@ class SoundEngine {
     if (typeof window.setTimeout === 'function') {
       const id = window.setTimeout(() => {
         this.pendingTimers.delete(id);
-        if (this.canPlay) fn();
+        if (this.canPlaySfx) fn();
       }, delayMs);
       this.pendingTimers.add(id);
     }
   }
 
-  private get canPlay(): boolean {
-    return !this.disposed && this.ytEnabled && !this.userMuted && !this.paused && !this.backgrounded;
+  private get canPlayBase(): boolean {
+    return !this.disposed && this.ytEnabled && !this.paused && !this.backgrounded;
+  }
+
+  private get canPlayMusic(): boolean {
+    return this.canPlayBase && !this.userMusicMuted && !this.studioMusicMuted;
+  }
+
+  private get canPlaySfx(): boolean {
+    return this.canPlayBase && !this.userSfxMuted;
+  }
+
+  private get isAllUserMuted(): boolean {
+    return this.userMusicMuted && this.userSfxMuted;
   }
 
   private clearPendingTimers(): void {
@@ -400,8 +429,7 @@ class SoundEngine {
     } else {
       this.syncContextState();
       if (
-        this.canPlay &&
-        !this.musicMuted &&
+        this.canPlayMusic &&
         this.ctx &&
         this.musicTimer === null &&
         this.activeMusicSrc === null
@@ -463,7 +491,7 @@ class SoundEngine {
       comp.connect(ctx.destination);
 
       const mBus = ctx.createGain();
-      mBus.gain.value = this.musicMuted ? 0 : 0.24;
+      mBus.gain.value = this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24;
       mBus.connect(comp);
 
       const sBus = ctx.createGain();
@@ -482,7 +510,7 @@ class SoundEngine {
       this.noiseBuffer = buf;
     }
 
-    if (this.ctx.state === 'suspended' && this.canPlay) {
+    if (this.ctx.state === 'suspended' && this.canPlayBase && !this.isAllUserMuted) {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -491,11 +519,11 @@ class SoundEngine {
   public unlock(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.canPlay && ctx.state === 'suspended') {
+    if (this.canPlayBase && !this.isAllUserMuted && ctx.state === 'suspended') {
       void ctx.resume().catch(() => {});
     }
     this.preloadBundledSfx();
-    if (!this.musicMuted) {
+    if (this.canPlayMusic) {
       this.startMusicForMode(this.musicMode);
     }
   }
@@ -513,8 +541,7 @@ class SoundEngine {
     this.syncContextState();
     if (
       enabled &&
-      this.canPlay &&
-      !this.musicMuted &&
+      this.canPlayMusic &&
       this.ctx &&
       this.musicTimer === null &&
       this.activeMusicSrc === null
@@ -523,34 +550,80 @@ class SoundEngine {
     }
   }
 
-  public setUserMuted(muted: boolean): void {
-    this.userMuted = muted;
-    if (muted) {
+  public setUserMusicMuted(muted: boolean): void {
+    this.userMusicMuted = muted;
+    if (this.musicBus) {
+      this.musicBus.gain.value = this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24;
+    }
+    if (!this.canPlayMusic) {
       this.stopSynthMusicLoop();
       this.stopSampleMusic();
     }
     this.syncContextState();
-    if (!muted && this.canPlay) {
+    if (this.canPlayMusic) {
       this.ensureContext();
-      if (!this.musicMuted && this.musicTimer === null && this.activeMusicSrc === null) {
+      if (this.musicTimer === null && this.activeMusicSrc === null) {
         this.startMusicForMode(this.musicMode);
       }
     }
   }
 
-  public isMusicMuted(): boolean {
-    return this.musicMuted;
+  public isUserMusicMuted(): boolean {
+    return this.userMusicMuted;
   }
 
-  public setMusicMuted(muted: boolean): void {
-    this.musicMuted = muted;
+  public setUserSfxMuted(muted: boolean): void {
+    this.userSfxMuted = muted;
+    if (muted) {
+      this.clearPendingTimers();
+    }
+    this.syncContextState();
+    if (!muted && this.canPlayBase) {
+      this.ensureContext();
+    }
+  }
+
+  public isUserSfxMuted(): boolean {
+    return this.userSfxMuted;
+  }
+
+  public setUserMuted(muted: boolean): void {
+    this.userMusicMuted = muted;
+    this.userSfxMuted = muted;
     if (this.musicBus) {
-      this.musicBus.gain.value = muted ? 0 : 0.24;
+      this.musicBus.gain.value = this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24;
     }
     if (muted) {
       this.stopSynthMusicLoop();
       this.stopSampleMusic();
-    } else if (this.canPlay && this.ctx) {
+      this.clearPendingTimers();
+    }
+    this.syncContextState();
+    if (!muted && this.canPlayBase) {
+      this.ensureContext();
+      if (this.canPlayMusic && this.musicTimer === null && this.activeMusicSrc === null) {
+        this.startMusicForMode(this.musicMode);
+      }
+    }
+  }
+
+  public isUserMuted(): boolean {
+    return this.userMusicMuted && this.userSfxMuted;
+  }
+
+  public isMusicMuted(): boolean {
+    return this.userMusicMuted || this.studioMusicMuted;
+  }
+
+  public setMusicMuted(muted: boolean): void {
+    this.studioMusicMuted = muted;
+    if (this.musicBus) {
+      this.musicBus.gain.value = this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24;
+    }
+    if (!this.canPlayMusic) {
+      this.stopSynthMusicLoop();
+      this.stopSampleMusic();
+    } else if (this.ctx) {
       this.startMusicForMode(this.musicMode);
     }
   }
@@ -565,8 +638,7 @@ class SoundEngine {
     this.syncContextState();
     if (
       !paused &&
-      this.canPlay &&
-      !this.musicMuted &&
+      this.canPlayMusic &&
       this.ctx &&
       this.musicTimer === null &&
       this.activeMusicSrc === null
@@ -586,14 +658,14 @@ class SoundEngine {
     }
     this.musicMode = resolved;
     this.musicStep = 0;
-    if (this.ctx) {
+    if (this.ctx && this.canPlayMusic) {
       this.startMusicForMode(resolved);
     }
   }
 
   private syncContextState(): void {
     if (!this.ctx) return;
-    if (!this.canPlay) {
+    if (!this.canPlayBase || this.isAllUserMuted) {
       if (this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => {});
       }
@@ -617,6 +689,92 @@ class SoundEngine {
     }
   }
 
+  /**
+   * Trims leading/trailing MP3 silence padding, folds the final fade window over
+   * the opening with an equal-power crossfade for click-free seamless looping,
+   * and applies gentle RMS loudness leveling across all tracks.
+   */
+  private prepareSeamlessMusicBuffer(ctx: AudioContext, raw: AudioBuffer): AudioBuffer {
+    const chCount = raw.numberOfChannels;
+    const totalLen = raw.length;
+    const sr = raw.sampleRate;
+    if (chCount <= 0 || totalLen < sr * 6) return raw;
+
+    const threshold = 0.008;
+    let start = 0;
+    outerStart: for (let i = 0; i < totalLen; i++) {
+      for (let c = 0; c < chCount; c++) {
+        if (Math.abs(raw.getChannelData(c)[i]) >= threshold) {
+          start = i;
+          break outerStart;
+        }
+      }
+    }
+
+    let end = totalLen;
+    outerEnd: for (let i = totalLen - 1; i > start; i--) {
+      for (let c = 0; c < chCount; c++) {
+        if (Math.abs(raw.getChannelData(c)[i]) >= threshold) {
+          end = i + 1;
+          break outerEnd;
+        }
+      }
+    }
+
+    const trimmedLen = end - start;
+    if (trimmedLen < sr * 6) return raw;
+
+    const fadeLen = Math.max(1, Math.min(Math.floor(sr * 2.0), Math.floor(trimmedLen * 0.08)));
+    const outLen = trimmedLen - fadeLen;
+    const out = ctx.createBuffer(chCount, outLen, sr);
+
+    const halfPi = Math.PI * 0.5;
+    let sumSq = 0;
+    let peak = 0;
+
+    for (let c = 0; c < chCount; c++) {
+      const src = raw.getChannelData(c);
+      const dst = out.getChannelData(c);
+      for (let i = 0; i < fadeLen; i++) {
+        const t = i / fadeLen;
+        const sample =
+          src[start + i] * Math.sin(t * halfPi) +
+          src[start + outLen + i] * Math.cos(t * halfPi);
+        dst[i] = sample;
+        sumSq += sample * sample;
+        const a = Math.abs(sample);
+        if (a > peak) peak = a;
+      }
+      for (let i = fadeLen; i < outLen; i++) {
+        const sample = src[start + i];
+        dst[i] = sample;
+        sumSq += sample * sample;
+        const a = Math.abs(sample);
+        if (a > peak) peak = a;
+      }
+    }
+
+    const rms = Math.sqrt(sumSq / Math.max(1, outLen * chCount));
+    if (rms < 1e-5) return raw;
+
+    const targetRms = 0.17;
+    let gain = Math.max(0.55, Math.min(1.85, targetRms / rms));
+    if (peak * gain > 0.94) {
+      gain = 0.94 / peak;
+    }
+
+    if (Math.abs(gain - 1.0) > 0.01) {
+      for (let c = 0; c < chCount; c++) {
+        const dst = out.getChannelData(c);
+        for (let i = 0; i < outLen; i++) {
+          dst[i] *= gain;
+        }
+      }
+    }
+
+    return out;
+  }
+
   private loadMusicSample(mode: ResolvedMusicMode): Promise<AudioBuffer | null> {
     const cached = this.musicBuffers.get(mode);
     if (cached && cached !== 'missing') return Promise.resolve(cached);
@@ -633,8 +791,9 @@ class SoundEngine {
 
     const task = this.tryLoadBuffer(bundledUrl)
       .then((buf) => {
-        this.musicBuffers.set(mode, buf ?? 'missing');
-        return buf;
+        const prepared = buf && this.ctx ? this.prepareSeamlessMusicBuffer(this.ctx, buf) : buf;
+        this.musicBuffers.set(mode, prepared ?? 'missing');
+        return prepared;
       })
       .finally(() => {
         this.pendingMusicLoads.delete(mode);
@@ -672,7 +831,7 @@ class SoundEngine {
   }
 
   private startMusicForMode(mode: ResolvedMusicMode): void {
-    if (this.musicMuted) {
+    if (!this.canPlayMusic) {
       this.stopSynthMusicLoop();
       this.stopSampleMusic();
       return;
@@ -691,7 +850,7 @@ class SoundEngine {
     if (cached === undefined) {
       void this.loadMusicSample(mode).then((buf) => {
         if (!buf) return;
-        if (this.musicMode === mode) {
+        if (this.musicMode === mode && this.canPlayMusic) {
           this.stopSynthMusicLoop();
           this.crossfadeToMusicBuffer(mode, buf);
         }
@@ -700,7 +859,7 @@ class SoundEngine {
   }
 
   private crossfadeToMusicBuffer(mode: ResolvedMusicMode, buffer: AudioBuffer): void {
-    if (!this.ctx || !this.musicBus) return;
+    if (!this.ctx || !this.musicBus || !this.canPlayMusic) return;
     if (this.activeMusicKey === mode && this.activeMusicSrc) return;
     const now = this.ctx.currentTime;
 
@@ -760,13 +919,13 @@ class SoundEngine {
     this.stopSynthMusicLoop();
     const stepMs = MUSIC_STEP_MS[this.musicMode] ?? 240;
     this.musicTimer = window.setInterval(() => {
-      if (!this.canPlay || !this.ctx || this.ctx.state !== 'running') return;
+      if (!this.canPlayMusic || !this.ctx || this.ctx.state !== 'running') return;
       this.tickMusic();
     }, stepMs);
   }
 
   private tickMusic(): void {
-    if (this.musicMuted) return;
+    if (!this.canPlayMusic) return;
     const step = this.musicStep % 16;
     this.musicStep++;
 
@@ -859,7 +1018,7 @@ class SoundEngine {
     fallback: () => void,
     optsOrJitter: number | SamplePlayOpts = 0.09
   ): void {
-    if (!this.canPlay) return;
+    if (!this.canPlaySfx) return;
     const opts: SamplePlayOpts =
       typeof optsOrJitter === 'number' ? { jitterPct: optsOrJitter } : optsOrJitter;
     const priority: SfxPriority = opts.priority ?? 'combat';
@@ -933,7 +1092,8 @@ class SoundEngine {
     attack = 0.004,
     endFreq?: number
   ): void {
-    if (!this.canPlay || !bus) return;
+    const allowed = bus === this.musicBus ? this.canPlayMusic : this.canPlaySfx;
+    if (!allowed || !bus) return;
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
 
@@ -963,7 +1123,8 @@ class SoundEngine {
     filterFreq: number,
     filterType: BiquadFilterType = 'bandpass'
   ): void {
-    if (!this.canPlay || !bus || !this.noiseBuffer) return;
+    const allowed = bus === this.musicBus ? this.canPlayMusic : this.canPlaySfx;
+    if (!allowed || !bus || !this.noiseBuffer) return;
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
 
@@ -1071,6 +1232,31 @@ class SoundEngine {
     this.playUiTap('click');
   }
 
+  public playCritterPoke(kind: 'sheep' | 'chicken' | 'villager'): void {
+    if (!this.canPlaySfx || !this.allowFamily(`critter_${kind}`, 90)) return;
+    const keyMap: Record<'sheep' | 'chicken' | 'villager', SfxSampleKey> = {
+      sheep: 'sheep_baa',
+      chicken: 'chicken_cluck',
+      villager: 'villager_poke',
+    };
+    this.playSampleOrFallback(
+      keyMap[kind],
+      0.66,
+      () => {
+        if (kind === 'sheep') {
+          this.busTone(this.sfxBus, 330, 'sawtooth', 0.14, 0.11, 0.006, 290);
+          this.schedule(85, () => this.busTone(this.sfxBus, 310, 'sawtooth', 0.12, 0.09, 0.004, 270));
+        } else if (kind === 'chicken') {
+          this.busTone(this.sfxBus, 780, 'triangle', 0.055, 0.13, 0.002, 1080);
+          this.schedule(65, () => this.busTone(this.sfxBus, 840, 'triangle', 0.065, 0.12, 0.002, 620));
+        } else {
+          this.busTone(this.sfxBus, 520, 'sine', 0.075, 0.13, 0.003, 740);
+        }
+      },
+      { rate: 1.0, jitterPct: 0.07, priority: 'ui' }
+    );
+  }
+
   public playCardPickup(): void {
     if (!this.allowFamily('card_pickup', 55)) return;
     this.playSampleOrFallback(
@@ -1105,12 +1291,13 @@ class SoundEngine {
   }
 
   public playManaFull(): void {
-    if (!this.allowFamily('mana_full', 4000)) return;
+    if (!this.canPlaySfx || !this.allowFamily('mana_full', 4000)) return;
     this.busTone(this.sfxBus, 880, 'sine', 0.18, 0.11, 0.005);
     this.schedule(45, () => this.busTone(this.sfxBus, 1318.51, 'sine', 0.22, 0.1, 0.006));
   }
 
   public playBuild(): void {
+    if (!this.canPlaySfx) return;
     this.busTone(this.sfxBus, 240, 'triangle', 0.09, 0.22, 0.003, 350);
     this.schedule(55, () => this.busTone(this.sfxBus, 440, 'triangle', 0.12, 0.2, 0.003, 560));
   }
@@ -1724,7 +1911,7 @@ class SoundEngine {
       this.playSampleOrFallback('deploy_building', 0.85, () => {
         this.busTone(this.sfxBus, 145, 'triangle', 0.16, 0.28, 0.003, 58);
         this.playNoiseBurst(this.sfxBus, 0.12, 0.18, 520, 'lowpass');
-        setTimeout(() => this.busTone(this.sfxBus, 330, 'triangle', 0.14, 0.18, 0.004, 495), 65);
+        this.schedule(65, () => this.busTone(this.sfxBus, 330, 'triangle', 0.14, 0.18, 0.004, 495));
       });
       return;
     }
@@ -1741,7 +1928,7 @@ class SoundEngine {
       switch (faction) {
         case 'crownward':
           this.busTone(this.sfxBus, 587.33, 'triangle', 0.14, 0.18, 0.003, 880);
-          setTimeout(() => this.busTone(this.sfxBus, 880, 'sine', 0.16, 0.14, 0.004), 48);
+          this.schedule(48, () => this.busTone(this.sfxBus, 880, 'sine', 0.16, 0.14, 0.004));
           break;
         case 'orcs':
           this.busTone(this.sfxBus, 118, 'sine', 0.18, 0.3, 0.002, 48);
@@ -1749,7 +1936,7 @@ class SoundEngine {
           break;
         case 'sylvan':
           this.busTone(this.sfxBus, 523.25, 'sine', 0.12, 0.14, 0.004, 783.99);
-          setTimeout(() => this.busTone(this.sfxBus, 1046.5, 'triangle', 0.14, 0.11, 0.003), 40);
+          this.schedule(40, () => this.busTone(this.sfxBus, 1046.5, 'triangle', 0.14, 0.11, 0.003));
           break;
         case 'solar':
           this.busTone(this.sfxBus, 466.16, 'sawtooth', 0.14, 0.14, 0.003, 622.25);
@@ -1779,8 +1966,8 @@ class SoundEngine {
     this.lastHealAt = now;
     this.playSampleOrFallback('heal', 0.65, () => {
       this.busTone(this.sfxBus, 523.25, 'sine', 0.18, 0.13, 0.008);
-      setTimeout(() => this.busTone(this.sfxBus, 659.25, 'sine', 0.18, 0.12, 0.008), 45);
-      setTimeout(() => this.busTone(this.sfxBus, 783.99, 'sine', 0.22, 0.11, 0.008), 90);
+      this.schedule(45, () => this.busTone(this.sfxBus, 659.25, 'sine', 0.18, 0.12, 0.008));
+      this.schedule(90, () => this.busTone(this.sfxBus, 783.99, 'sine', 0.22, 0.11, 0.008));
     });
   }
 
@@ -1816,14 +2003,14 @@ class SoundEngine {
     this.playSampleOrFallback(key, 0.82, () => {
       if (kind === 'mana') {
         this.busTone(this.sfxBus, 783.99, 'sine', 0.18, 0.18, 0.003, 1567.98);
-        setTimeout(() => this.busTone(this.sfxBus, 1174.66, 'triangle', 0.22, 0.16, 0.003), 55);
+        this.schedule(55, () => this.busTone(this.sfxBus, 1174.66, 'triangle', 0.22, 0.16, 0.003));
       } else if (kind === 'crate') {
         this.playNoiseBurst(this.sfxBus, 0.12, 0.18, 950, 'bandpass');
         this.playCoinCollect();
-        setTimeout(() => this.playCoinCollect(), 65);
+        this.schedule(65, () => this.playCoinCollect());
       } else {
         this.busTone(this.sfxBus, 130.81, 'sine', 0.18, 0.28, 0.002, 62);
-        setTimeout(() => this.playRally(), 60);
+        this.schedule(60, () => this.playRally());
       }
     });
   }
@@ -1876,7 +2063,7 @@ class SoundEngine {
   public playFrost(): void {
     this.playSampleOrFallback('frost', 0.55, () => {
       this.busTone(this.sfxBus, 980, 'sine', 0.16, 0.11, 0.004, 690);
-      setTimeout(() => this.busTone(this.sfxBus, 1320, 'sine', 0.14, 0.08, 0.004, 990), 40);
+      this.schedule(40, () => this.busTone(this.sfxBus, 1320, 'sine', 0.14, 0.08, 0.004, 990));
     });
   }
 
@@ -1945,6 +2132,7 @@ class SoundEngine {
   }
 
   public playCoinCollect(): void {
+    if (!this.canPlaySfx) return;
     const now = performance.now();
     if (now - this.lastCoinAt < 55) return;
     if (now - this.lastCoinAt < 600) {
@@ -1955,82 +2143,87 @@ class SoundEngine {
     this.lastCoinAt = now;
     const mult = Math.pow(1.06, this.coinCombo);
     this.busTone(this.sfxBus, 1174.66 * mult, 'sine', 0.075, 0.13, 0.002);
-    setTimeout(() => this.busTone(this.sfxBus, 1567.98 * mult, 'sine', 0.12, 0.13, 0.002), 42);
+    this.schedule(42, () => this.busTone(this.sfxBus, 1567.98 * mult, 'sine', 0.12, 0.13, 0.002));
   }
 
   // --- Wave & Objective Events ---
 
   public playRally(): void {
+    if (!this.canPlaySfx) return;
     this.busTone(this.sfxBus, 330, 'sawtooth', 0.18, 0.16, 0.01, 340);
-    setTimeout(() => this.busTone(this.sfxBus, 440, 'sawtooth', 0.24, 0.17, 0.01, 450), 90);
-    setTimeout(() => this.busTone(this.sfxBus, 660, 'triangle', 0.32, 0.2, 0.01), 180);
+    this.schedule(90, () => this.busTone(this.sfxBus, 440, 'sawtooth', 0.24, 0.17, 0.01, 450));
+    this.schedule(180, () => this.busTone(this.sfxBus, 660, 'triangle', 0.32, 0.2, 0.01));
   }
 
   public playWaveStart(): void {
+    if (!this.canPlaySfx) return;
     this.busTone(this.sfxBus, 220, 'sawtooth', 0.26, 0.18, 0.015, 230);
-    setTimeout(() => this.busTone(this.sfxBus, 330, 'sawtooth', 0.34, 0.18, 0.015), 140);
+    this.schedule(140, () => this.busTone(this.sfxBus, 330, 'sawtooth', 0.34, 0.18, 0.015));
   }
 
   public playBossWaveStart(isBoss: boolean): void {
-    if (!this.canPlay) return;
+    if (!this.canPlaySfx) return;
     // Low war-drum timpani hit
     this.busTone(this.sfxBus, 96, 'sine', 0.28, 0.34, 0.003, 38);
     this.playNoiseBurst(this.sfxBus, 0.14, 0.2, 480, 'lowpass');
 
     if (!isBoss) {
       // Miniboss: shorter two-note brass horn warning
-      setTimeout(() => {
-        if (!this.canPlay) return;
+      this.schedule(90, () => {
+        if (!this.canPlaySfx) return;
         this.busTone(this.sfxBus, 196.0, 'sawtooth', 0.22, 0.15, 0.012, 202);
         this.busTone(this.sfxBus, 293.66, 'triangle', 0.2, 0.12, 0.012);
-      }, 90);
-      setTimeout(() => {
-        if (!this.canPlay) return;
+      });
+      this.schedule(240, () => {
+        if (!this.canPlaySfx) return;
         this.busTone(this.sfxBus, 261.63, 'sawtooth', 0.3, 0.17, 0.012, 268);
         this.busTone(this.sfxBus, 392.0, 'triangle', 0.28, 0.13, 0.012);
-      }, 240);
+      });
       return;
     }
 
     // Boss: double war-drum pulse + fuller triumphant fifth/octave brass horn stab
-    setTimeout(() => {
-      if (!this.canPlay) return;
+    this.schedule(120, () => {
+      if (!this.canPlaySfx) return;
       this.busTone(this.sfxBus, 88, 'sine', 0.32, 0.36, 0.003, 36);
       this.playNoiseBurst(this.sfxBus, 0.16, 0.22, 520, 'lowpass');
       this.busTone(this.sfxBus, 146.83, 'sawtooth', 0.22, 0.16, 0.01);
-    }, 120);
-    setTimeout(() => {
-      if (!this.canPlay) return;
+    });
+    this.schedule(240, () => {
+      if (!this.canPlaySfx) return;
       this.busTone(this.sfxBus, 220.0, 'sawtooth', 0.24, 0.16, 0.01);
       this.busTone(this.sfxBus, 293.66, 'triangle', 0.24, 0.15, 0.01);
-    }, 240);
-    setTimeout(() => {
-      if (!this.canPlay) return;
+    });
+    this.schedule(390, () => {
+      if (!this.canPlaySfx) return;
       // Triumphant root + fifth + octave brass stab
       this.busTone(this.sfxBus, 146.83, 'sawtooth', 0.5, 0.14, 0.014);
       this.busTone(this.sfxBus, 293.66, 'sawtooth', 0.52, 0.16, 0.014);
       this.busTone(this.sfxBus, 440.0, 'triangle', 0.52, 0.16, 0.014);
       this.busTone(this.sfxBus, 587.33, 'sawtooth', 0.54, 0.14, 0.014);
-    }, 390);
+    });
   }
 
   public playHarvest(): void {
+    if (!this.canPlaySfx) return;
     this.busTone(this.sfxBus, 523.25, 'triangle', 0.12, 0.16, 0.004);
-    setTimeout(() => this.busTone(this.sfxBus, 659.25, 'triangle', 0.14, 0.16, 0.004), 70);
-    setTimeout(() => this.busTone(this.sfxBus, 783.99, 'triangle', 0.22, 0.18, 0.004), 140);
+    this.schedule(70, () => this.busTone(this.sfxBus, 659.25, 'triangle', 0.14, 0.16, 0.004));
+    this.schedule(140, () => this.busTone(this.sfxBus, 783.99, 'triangle', 0.22, 0.18, 0.004));
   }
 
   public playVictory(): void {
+    if (!this.canPlaySfx) return;
     const notes = [392, 493.88, 587.33, 783.99];
     notes.forEach((n, idx) => {
-      setTimeout(() => this.busTone(this.sfxBus, n, 'triangle', 0.28, 0.2, 0.01), idx * 100);
+      this.schedule(idx * 100, () => this.busTone(this.sfxBus, n, 'triangle', 0.28, 0.2, 0.01));
     });
   }
 
   public playDefeat(): void {
+    if (!this.canPlaySfx) return;
     const notes = [349.23, 311.13, 277.18, 220];
     notes.forEach((n, idx) => {
-      setTimeout(() => this.busTone(this.sfxBus, n, 'sawtooth', 0.3, 0.16, 0.01), idx * 130);
+      this.schedule(idx * 130, () => this.busTone(this.sfxBus, n, 'sawtooth', 0.3, 0.16, 0.01));
     });
   }
 }

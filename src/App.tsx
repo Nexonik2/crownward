@@ -1,7 +1,19 @@
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './game/audio';
 import { CastleDioramaEngine } from './game/castleScene';
-import { CARD_DEFS, CASTLE_BUILDINGS, COMMANDER_DEFS } from './game/data';
+import {
+  CARD_DEFS,
+  CASTLE_BUILDINGS,
+  COMMANDER_DEFS,
+  EXPEDITIONS,
+  FACTION_DEFS,
+  getBattleKeepSpriteKey,
+  getExpeditionMilestoneUnlocks,
+  getNewBuildingsUnlockedAtKeepLevel,
+  isBuildingUnlocked,
+  isWorldUnlocked,
+  WORLD_ORDER,
+} from './game/data';
 import {
   ExpeditionEngine,
   ExpeditionHudSnapshot,
@@ -22,15 +34,127 @@ import {
   getStarsForWave,
   MAX_DECK_SIZE,
   MonarchGender,
+  Resources,
   RoyalKitId,
   SaveDataV1,
   SavedRunCheckpoint,
 } from './game/saveSchema';
-import { spriteRegistry } from './game/sprites';
+import {
+  getBootCriticalKeys,
+  getBuildingTierKey,
+  getFactionSpriteKeys,
+  spriteRegistry,
+} from './game/sprites';
 import { ytPlayables } from './platform/ytPlayables';
 import { CastleHUD } from './ui/CastleHUD';
-import { ExpeditionHUD } from './ui/ExpeditionHUD';
-import { GameIcon } from './ui/GameIcon';
+import { CardPortrait, CommanderPortrait, ExpeditionHUD } from './ui/ExpeditionHUD';
+import { GameIcon, GameIconId } from './ui/GameIcon';
+
+interface RunUnlockAccum {
+  worlds: ExpeditionId[];
+  factions: FactionId[];
+  commanders: CommanderId[];
+  cards: CardId[];
+}
+
+function hasAnyUnlocks(u: RunUnlockAccum): boolean {
+  return (
+    u.worlds.length > 0 ||
+    u.factions.length > 0 ||
+    u.commanders.length > 0 ||
+    u.cards.length > 0
+  );
+}
+
+function canAffordCost(res: Resources, cost: Resources): boolean {
+  return (
+    res.coins >= cost.coins &&
+    res.wood >= cost.wood &&
+    res.stone >= cost.stone &&
+    res.gems >= cost.gems
+  );
+}
+
+const BUILDING_ICON_MAP: Record<CastleBuildingId, GameIconId> = {
+  keep: 'keep',
+  forge: 'swords',
+  masons: 'shield',
+  warCollege: 'cards',
+  treasury: 'coins',
+  spire: 'spark',
+};
+
+function computeSmartNextStep(
+  save: SaveDataV1
+): { title: string; subtitle: string; icon: GameIconId } | null {
+  const buildingOrder: CastleBuildingId[] = [
+    'keep',
+    'warCollege',
+    'forge',
+    'treasury',
+    'masons',
+    'spire',
+  ];
+  for (const id of buildingOrder) {
+    if (!isBuildingUnlocked(id, save)) continue;
+    const def = CASTLE_BUILDINGS[id];
+    const lv = save.castleLevels[id] ?? 1;
+    if (lv >= def.maxLevel) continue;
+    const cost = def.upgradeCosts[lv - 1];
+    if (!cost || !canAffordCost(save.resources, cost)) continue;
+    const nextLv = lv + 1;
+    let subtitle = def.shortRole;
+    if (id === 'keep' && nextLv === 2) {
+      subtitle = 'Unlocks Royal Treasury & Royal Forge (+15% Keep HP)';
+    } else if (id === 'keep' && nextLv === 3) {
+      subtitle = "Unlocks Masons' Guild & Arcane Spire (+30% Keep HP)";
+    }
+    return {
+      title: `Upgrade ${def.name} to Lv.${nextLv}`,
+      subtitle,
+      icon: BUILDING_ICON_MAP[id],
+    };
+  }
+
+  for (const cardId of ALL_CARD_IDS) {
+    const def = CARD_DEFS[cardId];
+    if (!save.unlockedFactions.includes(def.faction)) continue;
+    if (save.unlockedCards.includes(cardId)) continue;
+    if (!def.unlockCost) continue;
+    if (
+      save.resources.coins >= def.unlockCost.coins &&
+      save.resources.gems >= def.unlockCost.gems
+    ) {
+      return {
+        title: `Unlock ${def.name} in War College`,
+        subtitle: `${FACTION_DEFS[def.faction].name} · ${def.manaCost} Mana ${def.roleTag}`,
+        icon: 'cards',
+      };
+    }
+  }
+
+  const maxCardLvByWC = Math.min(5, (save.castleLevels.warCollege ?? 1) + 1);
+  const upgradeCandidates = [
+    ...save.equippedDeck,
+    ...save.unlockedCards.filter((id) => !save.equippedDeck.includes(id)),
+  ];
+  for (const cardId of upgradeCandidates) {
+    const def = CARD_DEFS[cardId];
+    const lv = save.cardLevels[cardId] ?? 1;
+    if (lv >= 5 || lv >= maxCardLvByWC) continue;
+    const cost = def.upgradeCosts[lv - 1];
+    if (!cost) continue;
+    if (save.resources.coins >= cost.coins && save.resources.gems >= cost.gems) {
+      return {
+        title: `Upgrade ${def.name} to Lv.${lv + 1}`,
+        subtitle: `${FACTION_DEFS[def.faction].name} · Stronger stats in your deck`,
+        icon: 'cards',
+      };
+    }
+  }
+
+  return null;
+}
 
 const LazyAssetStudio = import.meta.env.DEV
   ? React.lazy(() => import('./ui/AssetStudio'))
@@ -127,6 +251,20 @@ const GameApp: React.FC = () => {
   const saveRef = useRef<SaveDataV1>(save);
   saveRef.current = save;
 
+  const startingExpeditionRef = useRef(false);
+  const [startingExpedition, setStartingExpedition] = useState(false);
+
+  const runNewUnlocksRef = useRef<RunUnlockAccum>({
+    worlds: [],
+    factions: [],
+    commanders: [],
+    cards: [],
+  });
+  const [unlockModalData, setUnlockModalData] = useState<RunUnlockAccum | null>(null);
+
+  const prevUnlockedFactionsRef = useRef<Set<FactionId> | null>(null);
+  const prevUnlockedWorldsRef = useRef<Set<ExpeditionId> | null>(null);
+
   const [activeExpedition, setActiveExpedition] = useState<{
     id: ExpeditionId;
     startWave: number;
@@ -141,7 +279,7 @@ const GameApp: React.FC = () => {
   const expCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const expEngineRef = useRef<ExpeditionEngine | null>(null);
 
-  // Boot lifecycle: firstFrameReady -> loadData + preloadSprites -> gameReady
+  // Boot lifecycle: firstFrameReady -> loadData -> Tier 0 boot-critical sprites -> gameReady -> Tier 1 background worlds
   useEffect(() => {
     ytPlayables.signalFirstFrameReady();
 
@@ -156,22 +294,30 @@ const GameApp: React.FC = () => {
 
     let cancelled = false;
     void (async () => {
-      const [loadedSave] = await Promise.all([
-        ytPlayables.initAndLoadSave(),
-        spriteRegistry.preloadAll((ratio) => {
-          if (!cancelled) setBootProgress(Math.round(ratio * 100));
-        }),
-      ]);
+      const loadedSave = await ytPlayables.initAndLoadSave();
+      if (cancelled) return;
+
+      await spriteRegistry.preloadKeys(getBootCriticalKeys(loadedSave), (ratio) => {
+        if (!cancelled) setBootProgress(Math.round(ratio * 100));
+      });
       if (cancelled) return;
 
       const audioOn = ytPlayables.isAudioEnabled();
       setYtAudioEnabled(audioOn);
       soundEngine.setYtAudioEnabled(audioOn);
-      soundEngine.setUserMuted(loadedSave.userAudioMuted);
+      soundEngine.setUserMusicMuted(loadedSave.userMusicMuted);
+      soundEngine.setUserSfxMuted(loadedSave.userSfxMuted);
       setSave(loadedSave);
       ytPlayables.sendScore(computeKingdomScore(loadedSave));
       setBootReady(true);
       ytPlayables.signalGameReady();
+
+      // Tier 1: silent background preload of unlocked worlds only
+      for (const expId of WORLD_ORDER) {
+        if (isWorldUnlocked(expId, loadedSave.expeditionBestWave)) {
+          void spriteRegistry.preloadWorld(expId, loadedSave);
+        }
+      }
     })();
 
     return () => {
@@ -180,6 +326,39 @@ const GameApp: React.FC = () => {
       unsubPause();
     };
   }, []);
+
+  // Keep split Music & SFX mute state synced to soundEngine on save changes
+  useEffect(() => {
+    if (!bootReady) return;
+    soundEngine.setUserMusicMuted(save.userMusicMuted);
+    soundEngine.setUserSfxMuted(save.userSfxMuted);
+  }, [bootReady, save.userMusicMuted, save.userSfxMuted]);
+
+  // Tier 2: preload newly unlocked faction & world sprites in background when unlocked
+  useEffect(() => {
+    if (!bootReady) return;
+    const curFactions = new Set(save.unlockedFactions);
+    if (prevUnlockedFactionsRef.current) {
+      for (const fid of curFactions) {
+        if (!prevUnlockedFactionsRef.current.has(fid)) {
+          void spriteRegistry.preloadKeys(getFactionSpriteKeys(fid));
+        }
+      }
+    }
+    prevUnlockedFactionsRef.current = curFactions;
+
+    const curWorlds = new Set(
+      WORLD_ORDER.filter((expId) => isWorldUnlocked(expId, save.expeditionBestWave))
+    );
+    if (prevUnlockedWorldsRef.current) {
+      for (const expId of curWorlds) {
+        if (!prevUnlockedWorldsRef.current.has(expId)) {
+          void spriteRegistry.preloadWorld(expId, save);
+        }
+      }
+    }
+    prevUnlockedWorldsRef.current = curWorlds;
+  }, [bootReady, save]);
 
   // Unlock Web Audio on first user interaction
   useEffect(() => {
@@ -224,11 +403,18 @@ const GameApp: React.FC = () => {
 
     const engine = new CastleDioramaEngine(castleCanvasRef.current, save, {
       onSelectBuilding: (id) => {
+        if (startingExpeditionRef.current) return;
         soundEngine.playClick();
         setSelectedLockedFaction(null);
         setSelectedBuilding(id);
+        if (id !== null && !saveRef.current.castleHintDismissed) {
+          persistSave((prev) =>
+            prev.castleHintDismissed ? prev : { ...prev, castleHintDismissed: true }
+          );
+        }
       },
       onSelectFactionMonument: (factionId) => {
+        if (startingExpeditionRef.current) return;
         soundEngine.playClick();
         if (saveRef.current.unlockedFactions.includes(factionId)) {
           setSelectedLockedFaction(null);
@@ -296,44 +482,62 @@ const GameApp: React.FC = () => {
       {
         onHudUpdate: (snap) => setExpeditionHud(snap),
         onWaveCheckpoint: (checkpoint, clearedWave) => {
+          const curSave = saveRef.current;
+          const prevBest = curSave.expeditionBestWave[checkpoint.expeditionId] ?? 0;
+          const nextBestForAccum = Math.max(prevBest, clearedWave);
+          const grantsForAccum = getExpeditionMilestoneUnlocks(
+            checkpoint.expeditionId,
+            nextBestForAccum,
+            curSave.stats
+          );
+          const acc = runNewUnlocksRef.current;
+          const worldIdx = WORLD_ORDER.indexOf(checkpoint.expeditionId);
+          if (worldIdx >= 0 && worldIdx + 1 < WORLD_ORDER.length) {
+            const nextWorld = WORLD_ORDER[worldIdx + 1];
+            if (
+              !isWorldUnlocked(nextWorld, curSave.expeditionBestWave) &&
+              nextBestForAccum >= 20 &&
+              !acc.worlds.includes(nextWorld)
+            ) {
+              acc.worlds.push(nextWorld);
+            }
+          }
+          for (const fid of grantsForAccum.factions) {
+            if (!curSave.unlockedFactions.includes(fid) && !acc.factions.includes(fid)) {
+              acc.factions.push(fid);
+            }
+          }
+          for (const cid of grantsForAccum.commanders) {
+            if (!curSave.unlockedCommanders.includes(cid) && !acc.commanders.includes(cid)) {
+              acc.commanders.push(cid);
+            }
+          }
+          for (const cardId of grantsForAccum.cards) {
+            if (!curSave.unlockedCards.includes(cardId) && !acc.cards.includes(cardId)) {
+              acc.cards.push(cardId);
+            }
+          }
+
           persistSave((prev) => {
-            const nextBest = Math.max(prev.expeditionBestWave[checkpoint.expeditionId] ?? 0, clearedWave);
+            const nextBest = Math.max(
+              prev.expeditionBestWave[checkpoint.expeditionId] ?? 0,
+              clearedWave
+            );
             const nextStars = Math.max(
               prev.expeditionStars[checkpoint.expeditionId] ?? 0,
               getStarsForWave(nextBest)
             );
+            const grants = getExpeditionMilestoneUnlocks(
+              checkpoint.expeditionId,
+              nextBest,
+              prev.stats
+            );
             const nextCmds = new Set<CommanderId>(prev.unlockedCommanders);
             const nextFactions = new Set<FactionId>(prev.unlockedFactions);
             const nextCards = new Set<CardId>(prev.unlockedCards);
-            if (nextBest >= 20) nextCmds.add('aurelia');
-            if (checkpoint.expeditionId === 'elven_greatwood' && nextBest >= 20) {
-              nextFactions.add('sylvan');
-              nextCmds.add('lyra');
-              nextCards.add('elf_sprites');
-              nextCards.add('elf_archer');
-            }
-            if (checkpoint.expeditionId === 'spartan_sun_gorge' && nextBest >= 20) {
-              nextFactions.add('solar');
-              nextCmds.add('leos');
-              nextCards.add('spartan_hoplites');
-              nextCards.add('spartan_javelin');
-            }
-            if (checkpoint.expeditionId === 'spartan_sun_gorge' && nextBest >= 30) {
-              nextCmds.add('tinkerspark');
-            }
-            if (checkpoint.expeditionId === 'orc_war_marsh' && nextBest >= 20) {
-              nextFactions.add('pyre');
-              nextCmds.add('ignis');
-              nextCards.add('wiz_sparks');
-              nextCards.add('wiz_pyro');
-            }
-            if (checkpoint.expeditionId === 'orc_war_marsh' && nextBest >= 30) {
-              nextCmds.add('oakheart');
-            }
-            if (checkpoint.expeditionId === 'wizard_ember_spire' && nextBest >= 30) {
-              nextCmds.add('solon');
-              nextCmds.add('vex');
-            }
+            for (const fid of grants.factions) nextFactions.add(fid);
+            for (const cid of grants.commanders) nextCmds.add(cid);
+            for (const cardId of grants.cards) nextCards.add(cardId);
             return {
               ...prev,
               expeditionBestWave: {
@@ -353,9 +557,51 @@ const GameApp: React.FC = () => {
         },
         onRunComplete: (result) => {
           setExpeditionResult(result);
+
+          const curSave = saveRef.current;
+          const prevBest = curSave.expeditionBestWave[result.expeditionId] ?? 0;
+          const nextBestForAccum = Math.max(prevBest, result.bestWaveReached);
+          const nextStatsForAccum = {
+            gatesBroken: curSave.stats.gatesBroken + result.gatesBroken,
+            spellsCast: curSave.stats.spellsCast + result.spellsCast,
+            critsTriggered: curSave.stats.critsTriggered + result.critsTriggered,
+          };
+          const grantsForAccum = getExpeditionMilestoneUnlocks(
+            result.expeditionId,
+            nextBestForAccum,
+            nextStatsForAccum
+          );
+          const acc = runNewUnlocksRef.current;
+          const worldIdx = WORLD_ORDER.indexOf(result.expeditionId);
+          if (worldIdx >= 0 && worldIdx + 1 < WORLD_ORDER.length) {
+            const nextWorld = WORLD_ORDER[worldIdx + 1];
+            if (
+              !isWorldUnlocked(nextWorld, curSave.expeditionBestWave) &&
+              nextBestForAccum >= 20 &&
+              !acc.worlds.includes(nextWorld)
+            ) {
+              acc.worlds.push(nextWorld);
+            }
+          }
+          for (const fid of grantsForAccum.factions) {
+            if (!curSave.unlockedFactions.includes(fid) && !acc.factions.includes(fid)) {
+              acc.factions.push(fid);
+            }
+          }
+          for (const cid of grantsForAccum.commanders) {
+            if (!curSave.unlockedCommanders.includes(cid) && !acc.commanders.includes(cid)) {
+              acc.commanders.push(cid);
+            }
+          }
+          for (const cardId of grantsForAccum.cards) {
+            if (!curSave.unlockedCards.includes(cardId) && !acc.cards.includes(cardId)) {
+              acc.cards.push(cardId);
+            }
+          }
+
           persistSave((prev) => {
-            const prevBest = prev.expeditionBestWave[result.expeditionId] ?? 0;
-            const nextBest = Math.max(prevBest, result.bestWaveReached);
+            const prevBestWave = prev.expeditionBestWave[result.expeditionId] ?? 0;
+            const nextBest = Math.max(prevBestWave, result.bestWaveReached);
             const nextStars = Math.max(
               prev.expeditionStars[result.expeditionId] ?? 0,
               getStarsForWave(nextBest)
@@ -363,38 +609,17 @@ const GameApp: React.FC = () => {
             const nextGatesBroken = prev.stats.gatesBroken + result.gatesBroken;
             const nextSpellsCast = prev.stats.spellsCast + result.spellsCast;
             const nextCrits = prev.stats.critsTriggered + result.critsTriggered;
+            const grants = getExpeditionMilestoneUnlocks(result.expeditionId, nextBest, {
+              gatesBroken: nextGatesBroken,
+              spellsCast: nextSpellsCast,
+              critsTriggered: nextCrits,
+            });
             const nextCmds = new Set<CommanderId>(prev.unlockedCommanders);
             const nextFactions = new Set<FactionId>(prev.unlockedFactions);
             const nextCards = new Set<CardId>(prev.unlockedCards);
-            if (nextBest >= 20) nextCmds.add('aurelia');
-            if (result.expeditionId === 'elven_greatwood' && nextBest >= 20) {
-              nextFactions.add('sylvan');
-              nextCmds.add('lyra');
-              nextCards.add('elf_sprites');
-              nextCards.add('elf_archer');
-            }
-            if (result.expeditionId === 'spartan_sun_gorge' && nextBest >= 20) {
-              nextFactions.add('solar');
-              nextCmds.add('leos');
-              nextCards.add('spartan_hoplites');
-              nextCards.add('spartan_javelin');
-            }
-            if (result.expeditionId === 'orc_war_marsh' && nextBest >= 20) {
-              nextFactions.add('pyre');
-              nextCmds.add('ignis');
-              nextCards.add('wiz_sparks');
-              nextCards.add('wiz_pyro');
-            }
-            if (nextGatesBroken >= 25 || (result.expeditionId === 'spartan_sun_gorge' && nextBest >= 30)) {
-              nextCmds.add('tinkerspark');
-            }
-            if (nextCrits >= 400 || (result.expeditionId === 'orc_war_marsh' && nextBest >= 30)) {
-              nextCmds.add('oakheart');
-            }
-            if (nextSpellsCast >= 150 || (result.expeditionId === 'wizard_ember_spire' && nextBest >= 30)) {
-              nextCmds.add('vex');
-              nextCmds.add('solon');
-            }
+            for (const fid of grants.factions) nextFactions.add(fid);
+            for (const cid of grants.commanders) nextCmds.add(cid);
+            for (const cardId of grants.cards) nextCards.add(cardId);
             return {
               ...prev,
               resources: {
@@ -428,6 +653,17 @@ const GameApp: React.FC = () => {
               },
             };
           });
+
+          if (hasAnyUnlocks(acc)) {
+            setUnlockModalData({
+              worlds: [...acc.worlds],
+              factions: [...acc.factions],
+              commanders: [...acc.commanders],
+              cards: [...acc.cards],
+            });
+            runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
+            soundEngine.playCardUnlock();
+          }
         },
       },
       activeExpedition.resumeCheckpoint
@@ -441,15 +677,100 @@ const GameApp: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bootReady, scene, activeExpedition]);
 
-  const handleToggleAudio = () => {
-    const nextMuted = !save.userAudioMuted;
-    soundEngine.setUserMuted(nextMuted);
+  const handleToggleAudio = useCallback(() => {
+    const cur = saveRef.current;
+    const nextMuted = !(cur.userMusicMuted && cur.userSfxMuted);
+    soundEngine.setUserMusicMuted(nextMuted);
+    soundEngine.setUserSfxMuted(nextMuted);
     if (!nextMuted) {
       soundEngine.unlock();
       soundEngine.playClick();
     }
-    persistSave((prev) => ({ ...prev, userAudioMuted: nextMuted }));
-  };
+    persistSave((prev) => ({
+      ...prev,
+      userAudioMuted: nextMuted,
+      userMusicMuted: nextMuted,
+      userSfxMuted: nextMuted,
+    }));
+  }, [persistSave]);
+
+  const handleToggleMusicMuted = useCallback(() => {
+    const cur = saveRef.current;
+    const nextMusicMuted = !cur.userMusicMuted;
+    soundEngine.setUserMusicMuted(nextMusicMuted);
+    if (!nextMusicMuted || !cur.userSfxMuted) {
+      soundEngine.unlock();
+    }
+    if (!cur.userSfxMuted) {
+      soundEngine.playClick();
+    }
+    persistSave((prev) => ({
+      ...prev,
+      userMusicMuted: nextMusicMuted,
+      userAudioMuted: nextMusicMuted && prev.userSfxMuted,
+    }));
+  }, [persistSave]);
+
+  const handleToggleSfxMuted = useCallback(() => {
+    const cur = saveRef.current;
+    const nextSfxMuted = !cur.userSfxMuted;
+    soundEngine.setUserSfxMuted(nextSfxMuted);
+    if (!nextSfxMuted) {
+      soundEngine.unlock();
+      soundEngine.playClick();
+    }
+    persistSave((prev) => ({
+      ...prev,
+      userSfxMuted: nextSfxMuted,
+      userAudioMuted: prev.userMusicMuted && nextSfxMuted,
+    }));
+  }, [persistSave]);
+
+  const handleDismissCastleHint = useCallback(() => {
+    persistSave((prev) =>
+      prev.castleHintDismissed ? prev : { ...prev, castleHintDismissed: true }
+    );
+  }, [persistSave]);
+
+  const handleOpenCardsModal = useCallback(() => {
+    const cur = saveRef.current;
+    const keys: string[] = [];
+    for (const fid of cur.unlockedFactions) {
+      keys.push(...getFactionSpriteKeys(fid));
+    }
+    for (const cardId of cur.unlockedCards) {
+      const def = CARD_DEFS[cardId];
+      if (!def) continue;
+      if (def.walkSpriteKey) keys.push(def.walkSpriteKey);
+      if (def.attackSpriteKey) keys.push(def.attackSpriteKey);
+      if (def.spellSpriteKey) keys.push(def.spellSpriteKey);
+      if (def.buildingSpriteKey) keys.push(def.buildingSpriteKey);
+    }
+    for (const cmdId of cur.unlockedCommanders) {
+      const cmd = COMMANDER_DEFS[cmdId];
+      if (cmd?.portraitSpriteKey) keys.push(cmd.portraitSpriteKey);
+    }
+    void spriteRegistry.preloadKeys(keys);
+  }, []);
+
+  const handleOpenArmoryModal = useCallback(() => {
+    const cur = saveRef.current;
+    const keys: string[] = [
+      `${cur.monarchGender}_walk`,
+      `${cur.monarchGender}_crossbow_ready`,
+      `${cur.monarchGender}_longbow_ready`,
+      `${cur.monarchGender}_warstaff_ready`,
+      'weapon_crossbow',
+      'weapon_longbow',
+      'weapon_warstaff',
+      'weapon_quiver',
+    ];
+    for (const cmdId of cur.unlockedCommanders) {
+      const cmd = COMMANDER_DEFS[cmdId];
+      if (cmd?.portraitSpriteKey) keys.push(cmd.portraitSpriteKey);
+    }
+    void spriteRegistry.preloadKeys(keys);
+  }, []);
 
   const handleToggleGender = (gender: MonarchGender) => {
     soundEngine.playArmoryEquip('monarch');
@@ -457,24 +778,50 @@ const GameApp: React.FC = () => {
   };
 
   const handleUpgradeBuilding = (id: CastleBuildingId) => {
+    const cur = saveRef.current;
+    if (!isBuildingUnlocked(id, cur)) {
+      soundEngine.playDeny();
+      return;
+    }
     const def = CASTLE_BUILDINGS[id];
-    const lv = save.castleLevels[id];
+    const lv = cur.castleLevels[id];
     if (lv >= def.maxLevel) {
       soundEngine.playDeny();
       return;
     }
     const cost = def.upgradeCosts[lv - 1];
     if (
-      save.resources.coins < cost.coins ||
-      save.resources.wood < cost.wood ||
-      save.resources.stone < cost.stone ||
-      save.resources.gems < cost.gems
+      cur.resources.coins < cost.coins ||
+      cur.resources.wood < cost.wood ||
+      cur.resources.stone < cost.stone ||
+      cur.resources.gems < cost.gems
     ) {
       soundEngine.playDeny();
       return;
     }
-    soundEngine.playBuildingUpgrade(lv + 1, def.maxLevel);
+    const nextLv = lv + 1;
+    const newlyUnlocked =
+      id === 'keep' ? getNewBuildingsUnlockedAtKeepLevel(lv, nextLv) : [];
+    soundEngine.playBuildingUpgrade(
+      newlyUnlocked.length > 0 ? def.maxLevel : nextLv,
+      def.maxLevel
+    );
     castleEngineRef.current?.triggerUpgradeBurst(id);
+
+    const preloadList: string[] = [getBuildingTierKey(id, nextLv)];
+    if (id === 'keep') {
+      preloadList.push(getBattleKeepSpriteKey(nextLv));
+      for (const unlockedId of newlyUnlocked) {
+        castleEngineRef.current?.triggerUpgradeBurst(unlockedId);
+        preloadList.push(
+          getBuildingTierKey(unlockedId, cur.castleLevels[unlockedId] ?? 1)
+        );
+      }
+    } else if (id === 'masons' && nextLv >= 2) {
+      preloadList.push('tower_archer_lv2', 'tower_archer_lv3');
+    }
+    void spriteRegistry.preloadKeys(preloadList);
+
     persistSave((prev) => ({
       ...prev,
       resources: {
@@ -496,18 +843,21 @@ const GameApp: React.FC = () => {
   };
 
   const handleToggleBlessing = (blessingId: string) => {
-    const maxSlots =
-      save.castleLevels.spire >= 4
-        ? 3
-        : save.castleLevels.spire >= 3
-        ? 2
-        : save.castleLevels.spire >= 2
-        ? 1
-        : 0;
-    const currentlyHas = save.equippedBlessings.includes(blessingId);
+    const cur = saveRef.current;
+    const spireUnlocked = isBuildingUnlocked('spire', cur);
+    const maxSlots = !spireUnlocked
+      ? 0
+      : cur.castleLevels.spire >= 4
+      ? 3
+      : cur.castleLevels.spire >= 3
+      ? 2
+      : cur.castleLevels.spire >= 2
+      ? 1
+      : 0;
+    const currentlyHas = cur.equippedBlessings.includes(blessingId);
     if (currentlyHas) {
       soundEngine.playUiTap('deck_remove');
-    } else if (save.equippedBlessings.length >= maxSlots) {
+    } else if (cur.equippedBlessings.length >= maxSlots) {
       soundEngine.playDeny();
       return;
     } else {
@@ -662,21 +1012,38 @@ const GameApp: React.FC = () => {
     setOpenCardsFactionReq(null);
   }, []);
 
-  const handleStartExpedition = (
+  const handleStartExpedition = async (
     id: ExpeditionId,
     startWave: number,
     resumeCheckpoint: SavedRunCheckpoint | null = null
   ) => {
-    if (save.equippedDeck.length < getRequiredDeckSize(save.unlockedCards.length)) {
+    if (startingExpeditionRef.current) return;
+    const curSave = saveRef.current;
+    if (curSave.equippedDeck.length < getRequiredDeckSize(curSave.unlockedCards.length)) {
       soundEngine.playDeny();
       return;
     }
-    soundEngine.playWaveStart();
-    setSelectedLockedFaction(null);
-    setOpenCardsFactionReq(null);
-    setUserPaused(false);
-    setActiveExpedition({ id, startWave, resumeCheckpoint });
-    setScene('expedition');
+    startingExpeditionRef.current = true;
+    setStartingExpedition(true);
+    try {
+      if (!spriteRegistry.isWorldPreloaded(id, curSave)) {
+        await Promise.race([
+          spriteRegistry.preloadWorld(id, curSave),
+          new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      }
+      runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
+      setUnlockModalData(null);
+      soundEngine.playWaveStart();
+      setSelectedLockedFaction(null);
+      setOpenCardsFactionReq(null);
+      setUserPaused(false);
+      setActiveExpedition({ id, startWave, resumeCheckpoint });
+      setScene('expedition');
+    } finally {
+      startingExpeditionRef.current = false;
+      setStartingExpedition(false);
+    }
   };
 
   const handleReturnToCastle = () => {
@@ -688,7 +1055,20 @@ const GameApp: React.FC = () => {
     setExpeditionResult(null);
     setActiveExpedition(null);
     setScene('castle');
+    const pendingUnlocks = runNewUnlocksRef.current;
+    if (hasAnyUnlocks(pendingUnlocks)) {
+      setUnlockModalData({
+        worlds: [...pendingUnlocks.worlds],
+        factions: [...pendingUnlocks.factions],
+        commanders: [...pendingUnlocks.commanders],
+        cards: [...pendingUnlocks.cards],
+      });
+      runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
+      soundEngine.playCardUnlock();
+    }
   };
+
+  const smartNextStep = useMemo(() => computeSmartNextStep(save), [save]);
 
   if (!bootReady) {
     return (
@@ -705,7 +1085,9 @@ const GameApp: React.FC = () => {
     );
   }
 
-  const effectiveMuted = save.userAudioMuted || !ytAudioEnabled;
+  const effectiveMusicMuted = save.userMusicMuted || !ytAudioEnabled;
+  const effectiveSfxMuted = save.userSfxMuted || !ytAudioEnabled;
+  const effectiveMuted = effectiveMusicMuted && effectiveSfxMuted;
 
   return (
     <div className="game-shell">
@@ -718,10 +1100,18 @@ const GameApp: React.FC = () => {
             selectedLockedFaction={selectedLockedFaction}
             openCardsFactionReq={openCardsFactionReq}
             audioMuted={effectiveMuted}
+            musicMuted={effectiveMusicMuted}
+            sfxMuted={effectiveSfxMuted}
             canFullscreen={canFullscreen}
             isFullscreen={isFullscreen}
+            startingExpedition={startingExpedition}
             onToggleFullscreen={handleToggleFullscreen}
             onToggleAudio={handleToggleAudio}
+            onToggleMusicMuted={handleToggleMusicMuted}
+            onToggleSfxMuted={handleToggleSfxMuted}
+            onDismissCastleHint={handleDismissCastleHint}
+            onOpenCardsModal={handleOpenCardsModal}
+            onOpenArmoryModal={handleOpenArmoryModal}
             onToggleGender={handleToggleGender}
             onUpgradeBuilding={handleUpgradeBuilding}
             onSelectKit={handleSelectKit}
@@ -735,9 +1125,15 @@ const GameApp: React.FC = () => {
             onDismissLockedFaction={handleDismissLockedFaction}
             onConsumeOpenCardsReq={handleConsumeOpenCardsReq}
             onSelectBuilding={(id) => {
+              if (startingExpeditionRef.current) return;
               setSelectedLockedFaction(null);
               setSelectedBuilding(id);
               castleEngineRef.current?.setSelectedBuilding(id);
+              if (id !== null && !saveRef.current.castleHintDismissed) {
+                persistSave((prev) =>
+                  prev.castleHintDismissed ? prev : { ...prev, castleHintDismissed: true }
+                );
+              }
             }}
           />
         </>
@@ -752,6 +1148,7 @@ const GameApp: React.FC = () => {
               isFullscreen={isFullscreen}
               onToggleFullscreen={handleToggleFullscreen}
               finalResult={expeditionResult}
+              smartNextStep={smartNextStep}
               onToggleAudio={handleToggleAudio}
               onTogglePause={() => {
                 const next = !userPaused;
@@ -776,6 +1173,168 @@ const GameApp: React.FC = () => {
         </>
       )}
 
+      {/* Celebratory "New Unlock!" Modal */}
+      {unlockModalData && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 60 }}
+          onClick={() => {
+            soundEngine.playUiTap('modal_close');
+            setUnlockModalData(null);
+          }}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: 460 }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="New Unlock"
+          >
+            <div className="modal-header">
+              <h2
+                className="title-serif"
+                style={{ color: 'var(--gold)', display: 'inline-flex', alignItems: 'center', gap: 8 }}
+              >
+                <GameIcon id="unlock" size={24} /> New Unlock!
+              </h2>
+              <button
+                type="button"
+                className="btn btn-icon btn-close"
+                aria-label="Close New Unlock celebration"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  setUnlockModalData(null);
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="modal-scroll-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {unlockModalData.worlds.map((worldId) => {
+                const exp = EXPEDITIONS[worldId];
+                return (
+                  <div
+                    key={worldId}
+                    className="select-card"
+                    style={{ display: 'flex', alignItems: 'center', gap: 12 }}
+                  >
+                    <GameIcon id={exp.spriteKey as GameIconId} size={36} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 11, fontWeight: 800, color: '#93c5fd', textTransform: 'uppercase' }}>
+                        New Battlefront Unlocked
+                      </div>
+                      <strong style={{ fontSize: 15, color: 'var(--gold)' }}>
+                        World {exp.worldNumber} · {exp.name}
+                      </strong>
+                      <div className="muted-text" style={{ fontSize: 12 }}>
+                        {exp.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {unlockModalData.factions.map((fid) => {
+                const faction = FACTION_DEFS[fid];
+                return (
+                  <div
+                    key={fid}
+                    className="select-card"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      borderColor: faction.accentColor,
+                    }}
+                  >
+                    <GameIcon id={faction.icon} size={36} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 11, fontWeight: 800, color: faction.accentColor, textTransform: 'uppercase' }}>
+                        New Faction &amp; Citadel Hall
+                      </div>
+                      <strong style={{ fontSize: 15 }}>{faction.name}</strong>
+                      <div className="muted-text" style={{ fontSize: 12 }}>
+                        Trait: {faction.traitName}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {unlockModalData.commanders.map((cid) => {
+                const cmd = COMMANDER_DEFS[cid];
+                return (
+                  <div
+                    key={cid}
+                    className="select-card"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      borderColor: cmd.accentColor,
+                    }}
+                  >
+                    <CommanderPortrait commanderId={cid} size={48} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 11, fontWeight: 800, color: cmd.accentColor, textTransform: 'uppercase' }}>
+                        New Commander
+                      </div>
+                      <strong style={{ fontSize: 15 }}>{cmd.name}</strong>
+                      <div className="muted-text" style={{ fontSize: 12 }}>
+                        {FACTION_DEFS[cmd.factionId].name} · {cmd.activeName}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {unlockModalData.cards.map((cardId) => {
+                const card = CARD_DEFS[cardId];
+                return (
+                  <div
+                    key={cardId}
+                    className="select-card"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      borderColor: card.accentColor,
+                    }}
+                  >
+                    <CardPortrait cardId={cardId} size={48} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 11, fontWeight: 800, color: card.accentColor, textTransform: 'uppercase' }}>
+                        New Starter Card
+                      </div>
+                      <strong style={{ fontSize: 15 }}>{card.name}</strong>
+                      <div className="muted-text" style={{ fontSize: 12 }}>
+                        {FACTION_DEFS[card.faction].name} · {card.manaCost} Mana {card.roleTag}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: '100%' }}
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  setUnlockModalData(null);
+                }}
+              >
+                Awesome!
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* User or System Pause Overlay */}
       {(userPaused || systemPaused) && (
         <div className="modal-backdrop">
@@ -784,11 +1343,65 @@ const GameApp: React.FC = () => {
               <h2 className="title-serif" style={{ marginBottom: 8 }}>
                 {systemPaused ? 'Game Paused' : 'Expedition Paused'}
               </h2>
-              <p className="muted-text" style={{ marginBottom: 4 }}>
+              <p className="muted-text" style={{ marginBottom: 12 }}>
                 {systemPaused
                   ? 'Waiting for YouTube Playables resume signal.'
                   : 'Your castle and battlefield await your command.'}
               </p>
+              {!systemPaused && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <button
+                      type="button"
+                      className={`btn ${effectiveMusicMuted ? '' : 'btn-primary'}`}
+                      aria-pressed={!effectiveMusicMuted}
+                      onClick={handleToggleMusicMuted}
+                    >
+                      <GameIcon id={effectiveMusicMuted ? 'audio_off' : 'audio_on'} size={16} />
+                      <span>Music: {effectiveMusicMuted ? 'Off' : 'On'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${effectiveSfxMuted ? '' : 'btn-primary'}`}
+                      aria-pressed={!effectiveSfxMuted}
+                      onClick={handleToggleSfxMuted}
+                    >
+                      <GameIcon id={effectiveSfxMuted ? 'audio_off' : 'audio_on'} size={16} />
+                      <span>SFX: {effectiveSfxMuted ? 'Off' : 'On'}</span>
+                    </button>
+                  </div>
+                  {canFullscreen && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={handleToggleFullscreen}
+                    >
+                      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+                        {isFullscreen ? (
+                          <path
+                            d="M7 3v4H3M13 3v4h4M7 17v-4H3M13 17v-4h4"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.1"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        ) : (
+                          <path
+                            d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.1"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        )}
+                      </svg>
+                      <span>{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             {!systemPaused && (
               <div className="modal-footer" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

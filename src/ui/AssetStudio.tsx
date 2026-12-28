@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BOSS_WALK_ANIM,
+  DEFAULT_VILLAGER_WALK_ANIM,
   drawAnimatedAttackSprite,
   drawAnimatedWalkSprite,
   SOLDIER_WALK_ANIM,
@@ -112,6 +113,48 @@ const PROP_SPRITE_LIST: ReadonlyArray<{ key: string; label: string; note: string
   { key: 'prop_frame_quarry_rubble', label: 'Frame: Quarry Rubble', note: 'Spartan Sun-Gorge gate/keep base prop' },
   { key: 'prop_frame_crystal_outcrop', label: 'Frame: Crystal Outcrop', note: 'Wizard Ember-Spire gate flank prop' },
   { key: 'prop_frame_crystal_rubble', label: 'Frame: Crystal Rubble', note: 'Wizard Ember-Spire gate/keep base prop' },
+];
+
+const CITADEL_NPC_LIST: ReadonlyArray<{
+  key: string;
+  label: string;
+  note: string;
+  drawSize: number;
+  sfxKey: SfxSampleKey;
+  pokeKind: 'villager' | 'sheep' | 'chicken';
+}> = [
+  {
+    key: 'npc_villager_a_walk',
+    label: 'Town Villager (Tunic)',
+    note: 'Citadel cobblestone walker & doorway visitor (6f)',
+    drawSize: 40,
+    sfxKey: 'villager_poke',
+    pokeKind: 'villager',
+  },
+  {
+    key: 'npc_villager_b_walk',
+    label: 'Town Villager (Apron)',
+    note: 'Citadel cobblestone walker & doorway visitor (6f)',
+    drawSize: 40,
+    sfxKey: 'villager_poke',
+    pokeKind: 'villager',
+  },
+  {
+    key: 'npc_sheep_walk',
+    label: 'Meadow Sheep',
+    note: 'Grazing meadow critter · tap poke & gentle drag (6f)',
+    drawSize: 42,
+    sfxKey: 'sheep_baa',
+    pokeKind: 'sheep',
+  },
+  {
+    key: 'npc_chicken_walk',
+    label: 'Meadow Chicken',
+    note: 'Scuttling meadow critter · tap poke & gentle drag (6f)',
+    drawSize: 34,
+    sfxKey: 'chicken_cluck',
+    pokeKind: 'chicken',
+  },
 ];
 
 const UNIT_CARD_IDS: CardId[] = ALL_CARD_IDS.filter((id) => CARD_DEFS[id].kind === 'unit');
@@ -458,6 +501,120 @@ const BattleKeepPreviewCard: React.FC<{
       />
       <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 6 }}>
         <code>{keepKey}</code> · anchor ({anchor.normX}, {anchor.normFootY})
+      </div>
+    </div>
+  );
+};
+
+const NpcWalkPreviewCard: React.FC<{
+  npc: (typeof CITADEL_NPC_LIST)[number];
+  backdrop: BackdropMode;
+}> = ({ npc, backdrop }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const img = spriteRegistry.get(npc.key);
+
+  useEffect(() => {
+    let raf = 0;
+    let lastTs = performance.now();
+    let phase = 0;
+
+    const tick = (ts: number) => {
+      const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+      lastTs = ts;
+      phase = (phase + dt * 1.15) % 1;
+
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (canvas && ctx) {
+        const w = canvas.width;
+        const h = canvas.height;
+        const cx = Math.round(w / 2);
+        const footY = Math.round(h * 0.78);
+        ctx.clearRect(0, 0, w, h);
+        drawHeroBackdrop(ctx, w, h, footY, backdrop);
+
+        const loaded = spriteRegistry.get(npc.key);
+        if (loaded) {
+          drawAnimatedWalkSprite(
+            ctx,
+            loaded,
+            cx,
+            footY,
+            npc.drawSize * 2.1,
+            false,
+            { phase, isMoving: true },
+            DEFAULT_VILLAGER_WALK_ANIM,
+            { spriteKey: npc.key }
+          );
+        }
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [npc.key, npc.drawSize, backdrop]);
+
+  return (
+    <div
+      style={{
+        background: '#141821',
+        border: '1px solid #2b3344',
+        borderRadius: 10,
+        padding: 10,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+        <div>
+          <strong style={{ color: '#fbbf24', fontSize: 13.5 }}>{npc.label}</strong>
+          <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
+            <code>{npc.key}</code>
+          </div>
+        </div>
+        <span
+          style={{
+            fontSize: 10,
+            fontWeight: 700,
+            padding: '2px 7px',
+            borderRadius: 99,
+            whiteSpace: 'nowrap',
+            background: img ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.2)',
+            color: img ? '#6ee7b7' : '#fcd34d',
+          }}
+        >
+          {img ? 'Loaded' : 'Missing'}
+        </span>
+      </div>
+
+      <canvas
+        ref={canvasRef}
+        width={220}
+        height={160}
+        style={{
+          width: '100%',
+          height: 'auto',
+          borderRadius: 8,
+          border: '1px solid #2b3344',
+          display: 'block',
+        }}
+      />
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontSize: 11, color: '#94a3b8' }}>{npc.note}</span>
+        <button
+          type="button"
+          style={{ ...btnStyle(false), padding: '4px 8px', fontSize: 11 }}
+          onClick={() => {
+            soundEngine.setUserSfxMuted(false);
+            soundEngine.unlock();
+            soundEngine.playCritterPoke(npc.pokeKind);
+          }}
+        >
+          🔊 Poke
+        </button>
       </div>
     </div>
   );
@@ -954,7 +1111,7 @@ const AssetStudio: React.FC = () => {
           <nav style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {(
               [
-                ['units', `Units (${UNIT_CARD_IDS.length})`],
+                ['units', `Units & NPCs (${UNIT_CARD_IDS.length} + ${CITADEL_NPC_LIST.length})`],
                 ['heroes', `Hero Previews (6 + ${ALL_COMMANDER_IDS.length})`],
                 ['commanders', `Commanders (${ALL_COMMANDER_IDS.length})`],
                 ['spells', `Spells (${SPELL_CARD_IDS.length})`],
@@ -1018,7 +1175,8 @@ const AssetStudio: React.FC = () => {
       <main style={{ padding: 14, maxWidth: 1600, margin: '0 auto' }}>
         {/* ================= UNITS TAB ================= */}
         {tab === 'units' && (
-          <div className="studio-units-grid">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="studio-units-grid">
             {/* Left Sidebar: Unit Roster */}
             <aside style={{ ...panelStyle, minWidth: 0 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 10 }}>
@@ -1473,6 +1631,25 @@ const AssetStudio: React.FC = () => {
                 )}
               </div>
             </aside>
+            </div>
+
+            <section style={panelStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <strong style={{ color: '#fbbf24', fontSize: 14.5 }}>
+                    Citadel NPCs &amp; Critters ({CITADEL_NPC_LIST.length})
+                  </strong>
+                  <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                    6-frame walk sheets rendered via <code>drawAnimatedWalkSprite</code> (<code>npc_villager_a_walk</code>, <code>npc_villager_b_walk</code>, <code>npc_sheep_walk</code>, <code>npc_chicken_walk</code>)
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 12 }}>
+                {CITADEL_NPC_LIST.map((npc) => (
+                  <NpcWalkPreviewCard key={npc.key} npc={npc} backdrop={backdrop} />
+                ))}
+              </div>
+            </section>
           </div>
         )}
 
@@ -2193,7 +2370,11 @@ const AssetStudio: React.FC = () => {
         {/* ================= AUDIO TAB ================= */}
         {tab === 'audio' && (() => {
           const previewSfx = (playFn: () => void) => {
-            soundEngine.setUserMuted(false);
+            soundEngine.setUserSfxMuted(false);
+            if (!studioMusicMuted) {
+              soundEngine.setUserMusicMuted(false);
+            }
+            soundEngine.setMusicMuted(studioMusicMuted);
             setStudioAllMuted(false);
             soundEngine.unlock();
             playFn();
@@ -2262,6 +2443,12 @@ const AssetStudio: React.FC = () => {
               ),
             },
             {
+              title: 'Critters & Villagers',
+              entries: sfxEntries.filter((e) =>
+                ['sheep_baa', 'chicken_cluck', 'villager_poke'].includes(e.key)
+              ),
+            },
+            {
               title: 'UI, Loot & Jingles',
               entries: sfxEntries.filter(
                 (e) =>
@@ -2325,7 +2512,8 @@ const AssetStudio: React.FC = () => {
                         key={e.key}
                         style={{ ...btnStyle(isPlayingTrack), display: 'inline-flex', alignItems: 'center', gap: 6 }}
                         onClick={() => {
-                          soundEngine.setUserMuted(false);
+                          soundEngine.setUserMusicMuted(false);
+                          soundEngine.setUserSfxMuted(false);
                           setStudioAllMuted(false);
                           soundEngine.setMusicMuted(false);
                           setStudioMusicMuted(false);
@@ -2366,7 +2554,12 @@ const AssetStudio: React.FC = () => {
                     const next = !studioAllMuted;
                     setStudioAllMuted(next);
                     soundEngine.setUserMuted(next);
-                    if (!next) soundEngine.unlock();
+                    if (!next) {
+                      soundEngine.setMusicMuted(studioMusicMuted);
+                      soundEngine.unlock();
+                    } else {
+                      setActiveMusicPreview(null);
+                    }
                   }}
                 >
                   {studioAllMuted ? '🔊 Unmute All' : '🔇 Mute All'}
@@ -2434,7 +2627,7 @@ const AssetStudio: React.FC = () => {
             {showTopic('citadel') && (
               <div style={panelStyle}>
                 <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
-                  Citadel, Cards &amp; Armory (9)
+                  Citadel, Cards, Armory &amp; Critters (12)
                 </div>
                 {renderButtons(
                   [
@@ -2447,6 +2640,9 @@ const AssetStudio: React.FC = () => {
                     ['Equip Blessing', () => soundEngine.playArmoryEquip('blessing')],
                     ['Equip Commander', () => soundEngine.playArmoryEquip('commander', 'solar')],
                     ['Swap Monarch', () => soundEngine.playArmoryEquip('monarch')],
+                    ['Sheep Baa', () => soundEngine.playCritterPoke('sheep')],
+                    ['Chicken Cluck', () => soundEngine.playCritterPoke('chicken')],
+                    ['Villager Poke', () => soundEngine.playCritterPoke('villager')],
                   ],
                   '🏰'
                 )}

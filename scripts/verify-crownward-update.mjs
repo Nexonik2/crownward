@@ -305,6 +305,7 @@ async function main() {
       const restoreGlobals = installDomStubs();
       try {
         const { createDefaultSave } = await vite.ssrLoadModule('/src/game/saveSchema.ts');
+        const { CARD_DEFS } = await vite.ssrLoadModule('/src/game/data.ts');
         const { ExpeditionEngine } = await vite.ssrLoadModule('/src/game/expeditionEngine.ts');
 
         // Wave 1 checks: Mana regen pacing & Deployment zone
@@ -335,7 +336,7 @@ async function main() {
           );
 
           // Test deployment behind Keep (420, 1220) vs inside Keep (420, 1120) using public drag API
-          const guardIdx = latestHud.hand.findIndex((c) => c.cardId === 'guard' || c.cardId === 'goblin_swarm');
+          const guardIdx = latestHud.hand.findIndex((c) => CARD_DEFS[c.cardId]?.kind === 'unit');
           if (softAssert(guardIdx >= 0, 'Expected unit card in starter hand')) {
             const manaBefore = latestHud.mana;
             const insideKeep = worldToClientFor1280x900(420, 1120);
@@ -678,11 +679,11 @@ async function main() {
     });
 
     // -------------------------------------------------------------------------
-    // 6. Bundled CC0 SFX Files & docs/AUDIO_LICENSES.md (R10)
+    // 6. Bundled CC0 SFX & Music Manifest, Zero .ogg & License Documentation (R10/R4/R5)
     // -------------------------------------------------------------------------
-    await runSuite('6. Bundled CC0 SFX Manifest & License Documentation (R10)', async () => {
+    await runSuite('6. Bundled CC0 SFX & Music Manifest, Zero .ogg & License Docs (R10/R4/R5)', async () => {
       const audioMod = await vite.ssrLoadModule('/src/game/audio.ts');
-      const { soundEngine, BUNDLED_SFX_FILES } = audioMod;
+      const { soundEngine, BUNDLED_SFX_FILES, BUNDLED_MUSIC_FILES } = audioMod;
 
       let entries = [];
       if (BUNDLED_SFX_FILES && typeof BUNDLED_SFX_FILES === 'object') {
@@ -693,7 +694,7 @@ async function main() {
       }
 
       assert(entries.length > 0, 'audio.ts must expose BUNDLED_SFX_FILES or soundEngine.getAudioDebugCatalog() SFX entries');
-      softAssert(entries.length >= 40, `Expected >= 40 bundled SFX entries, got ${entries.length}`);
+      softAssert(entries.length === 51, `Expected exact 51 bundled SFX entries, got ${entries.length}`);
 
       const keys = new Set(entries.map(([k]) => k));
       softAssert(keys.has('hit') || keys.has('heavy_slam'), 'Bundled SFX should cover hit/impact SFX');
@@ -706,12 +707,44 @@ async function main() {
         'Bundled SFX should cover spell SFX'
       );
       softAssert(keys.has('death_enemy') || keys.has('death_boss'), 'Bundled SFX should cover death SFX');
+      for (const critterKey of ['sheep_baa', 'chicken_cluck', 'villager_poke']) {
+        softAssert(keys.has(critterKey), `BUNDLED_SFX_FILES missing critter/villager poke SFX '${critterKey}'`);
+      }
+
+      // Music manifest: 6 modes mapping to 5 bundled .mp3 files
+      const musicEntries = Object.entries(BUNDLED_MUSIC_FILES ?? {});
+      softAssert(musicEntries.length === 6, `Expected 6 BUNDLED_MUSIC_FILES mode entries, got ${musicEntries.length}`);
+      for (const mode of ['castle', 'crownward', 'sylvan', 'solar', 'orcs', 'pyre']) {
+        softAssert(typeof BUNDLED_MUSIC_FILES?.[mode] === 'string', `BUNDLED_MUSIC_FILES missing mode '${mode}'`);
+      }
+      const uniqueMusicFiles = new Set(musicEntries.map(([, p]) => path.basename(String(p))));
+      softAssert(
+        uniqueMusicFiles.size === 5,
+        `Expected 5 distinct bundled .mp3 music files, got ${uniqueMusicFiles.size}: ${JSON.stringify([...uniqueMusicFiles])}`
+      );
+      for (const [, relPath] of musicEntries) {
+        softAssert(/\.mp3$/i.test(String(relPath)), `Bundled music file must be .mp3: ${relPath}`);
+        const normRel = String(relPath).replace(/^\.?\//, '');
+        const pubPath = path.join(ROOT_DIR, 'public', normRel);
+        const pubStat = await fs.stat(pubPath).catch(() => null);
+        softAssert(Boolean(pubStat && pubStat.size > 10000), `Missing or tiny public music file: public/${normRel}`);
+        if (!SKIP_DIST) {
+          const distPath = path.join(ROOT_DIR, 'dist', normRel);
+          const distStat = await fs.stat(distPath).catch(() => null);
+          softAssert(Boolean(distStat && distStat.size > 10000), `Missing or tiny dist music file: dist/${normRel}`);
+        }
+      }
+
+      // Zero .ogg files in public/audio/
+      const pubAudioFiles = await fs.readdir(path.join(ROOT_DIR, 'public/audio'));
+      const oggFiles = pubAudioFiles.filter((f) => /\.ogg$/i.test(f));
+      softAssert(oggFiles.length === 0, `public/audio/ must contain 0 .ogg files, found: ${oggFiles.join(', ')}`);
 
       for (const [key, relPath] of entries) {
         softAssert(typeof relPath === 'string', `SFX path for ${key} must be a string`);
         softAssert(
-          /\.(wav|mp3)$/i.test(relPath) && !/\.ogg$/i.test(relPath),
-          `SFX ${key} (${relPath}) must be .wav or .mp3 (never .ogg for iOS WKWebView compatibility)`
+          /\.wav$/i.test(relPath) && !/\.ogg$/i.test(relPath),
+          `SFX ${key} (${relPath}) must be .wav (never .ogg for iOS WKWebView compatibility)`
         );
         const normRel = relPath.replace(/^\.?\//, '');
         const pubPath = path.join(ROOT_DIR, 'public', normRel);
@@ -729,7 +762,7 @@ async function main() {
       const licenseText = await fs.readFile(licensePath, 'utf8').catch(() => '');
       softAssert(licenseText.length > 50, 'docs/AUDIO_LICENSES.md must exist and be non-empty');
       softAssert(/CC0\s*1\.0/i.test(licenseText), 'docs/AUDIO_LICENSES.md must explicitly document CC0 1.0 licensing');
-      for (const [key, relPath] of entries) {
+      for (const [key, relPath] of [...entries, ...musicEntries]) {
         const baseName = path.basename(relPath);
         softAssert(
           licenseText.includes(baseName),
@@ -810,7 +843,9 @@ async function main() {
         ['ExpeditionHUD.tsx', expHudSrc],
       ]) {
         const closeButtons = [...src.matchAll(/<button\b[\s\S]*?<\/button>/g)].filter(
-          (m) => m[0].includes('✕') || /aria-label="Close\b/i.test(m[0])
+          (m) =>
+            (m[0].includes('✕') || /aria-label="Close\b/i.test(m[0])) &&
+            !m[0].includes('castle-hint-dismiss')
         );
         softAssert(closeButtons.length >= 1, `${label} expected at least 1 close button`);
         for (const cb of closeButtons) {
@@ -824,6 +859,10 @@ async function main() {
           );
         }
       }
+      softAssert(
+        castleHudSrc.includes('castle-hint-dismiss') && castleHudSrc.includes('onDismissCastleHint'),
+        'CastleHUD.tsx must render dismissible bottom hint (.castle-hint-dismiss)'
+      );
 
       const dockBtnCss = getCssBlock('.castle-actions-dock .btn');
       const dockMinH = dockBtnCss.match(/min-height:\s*(\d+)px/);
@@ -940,12 +979,12 @@ async function main() {
         '.wave-picker-actions must contain "All Worlds" without "←"'
       );
       softAssert(
-        waveActionsSrc.includes('Start (Wave: {chosenWave})'),
-        '.wave-picker-actions must contain "Start (Wave: {chosenWave})"'
+        waveActionsSrc.includes('Start (Wave: ${chosenWave})'),
+        '.wave-picker-actions must contain "Start (Wave: ${chosenWave})"'
       );
       softAssert(
-        waveActionsSrc.includes('Resume (Wave: {resumable.waveNumber})'),
-        '.wave-picker-actions must contain "Resume (Wave: {resumable.waveNumber})"'
+        waveActionsSrc.includes('Resume (Wave: ${resumable.waveNumber})'),
+        '.wave-picker-actions must contain "Resume (Wave: ${resumable.waveNumber})"'
       );
 
       // R5: In-Battle Enemy Spawn Counter
@@ -1144,9 +1183,37 @@ async function main() {
         `parseAndMigrateSave must migrate gem_magnet -> crown_tithe, got ${JSON.stringify(migratedTithe.equippedBlessings)}`
       );
 
-      // Sprite count, deleted TD sprites absence, retained turret/bldg sprites, enemy towers, and Battle Keep checks
-      softAssert(SPRITE_KEYS.length >= 210, `Expected SPRITE_KEYS.length >= 210, got ${SPRITE_KEYS.length}`);
-      softAssert(SPRITE_KEYS.length === 210, `Expected exact SPRITE_KEYS.length === 210, got ${SPRITE_KEYS.length}`);
+      // Sprite count, deleted TD sprites absence, retained turret/bldg sprites, enemy towers, critters, and Battle Keep checks
+      softAssert(SPRITE_KEYS.length === 212, `Expected exact SPRITE_KEYS.length === 212, got ${SPRITE_KEYS.length}`);
+      for (const critterKey of ['npc_sheep_walk', 'npc_chicken_walk']) {
+        softAssert(SPRITE_KEYS.includes(critterKey), `SPRITE_KEYS missing ${critterKey}`);
+        const cPath = path.join(ROOT_DIR, 'public/sprites', `${critterKey}.webp`);
+        const cExists = await fs.stat(cPath).then((s) => s.size > 0).catch(() => false);
+        if (!softAssert(cExists, `Missing or empty critter sprite ${critterKey}.webp`)) continue;
+        const { data: cData, info: cInfo } = await sharp(cPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        softAssert(
+          cInfo.width === 768 && cInfo.height === 128,
+          `${critterKey}.webp expected 768x128, got ${cInfo.width}x${cInfo.height}`
+        );
+        const frameW = Math.floor(cInfo.width / 6);
+        const frameCounts = new Array(6).fill(0);
+        let cMagenta = 0;
+        for (let y = 0; y < cInfo.height; y++) {
+          for (let x = 0; x < cInfo.width; x++) {
+            const p = (y * cInfo.width + x) * 4;
+            const r = cData[p];
+            const g = cData[p + 1];
+            const b = cData[p + 2];
+            const a = cData[p + 3];
+            if (a > 20) frameCounts[Math.min(5, Math.floor(x / frameW))]++;
+            if (a > 10 && r > 100 && b > 100 && g < Math.min(r, b) - 35) cMagenta++;
+          }
+        }
+        for (let f = 0; f < 6; f++) {
+          softAssert(frameCounts[f] >= 30, `${critterKey}.webp frame ${f} has too few opaque pixels (${frameCounts[f]})`);
+        }
+        softAssert(cMagenta === 0, `${critterKey}.webp contains ${cMagenta} magenta pixels`);
+      }
 
       const enemyTowerKeys = [
         'enemy_tower_sylvan',
@@ -1594,8 +1661,8 @@ async function main() {
       softAssert(
         (castleHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 4 &&
           (expHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 2 &&
-          (appSrc.match(/className="modal-scroll-body"/g) ?? []).length === 1,
-        'All modals (4 in CastleHUD, 2 in ExpeditionHUD, 1 Pause in App.tsx) must wrap scrollable content in .modal-scroll-body'
+          (appSrc.match(/className="modal-scroll-body"/g) ?? []).length === 2,
+        'All modals (4 in CastleHUD, 2 in ExpeditionHUD, 2 in App.tsx [Unlock + Pause]) must wrap scrollable content in .modal-scroll-body'
       );
       softAssert(
         /\.building-tiers-list::-webkit-scrollbar-track,\s*\.decrees-list::-webkit-scrollbar-track,\s*\.modal-scroll-body::-webkit-scrollbar-track,\s*\.armory-info-popup::-webkit-scrollbar-track\s*\{[^}]*margin-block:\s*12px\s*;/.test(cssSrc),
@@ -1805,7 +1872,7 @@ async function main() {
         singleEllipses.length === 0,
         `drawSingleBuilding must draw 0 generic ctx.ellipse calls (uses shape-matched base shadow), found ${singleEllipses.length}`
       );
-      const drawMonMatch = castleSceneSrc.match(/private drawFactionMonument[\s\S]*?(?=\n  private drawSingleBuilding)/);
+      const drawMonMatch = castleSceneSrc.match(/private drawFactionMonument[\s\S]*?(?=\n  private drawLockedBuildingPad)/);
       const drawMonSrc = drawMonMatch ? drawMonMatch[0] : '';
       softAssert(Boolean(drawMonSrc), 'Could not locate drawFactionMonument in castleScene.ts');
       const monEllipses = drawMonSrc.match(/ctx\.ellipse\(/g) ?? [];
@@ -1814,15 +1881,20 @@ async function main() {
         `drawFactionMonument must draw 0 generic ctx.ellipse calls (uses shape-matched base shadow), found ${monEllipses.length}`
       );
 
-      // R2 road-graph villager state machine & post-entity label overlay
+      // R2/R4 road-graph villager state machine & post-entity label overlay (worldH=1620, south_gate=(430,1565))
+      softAssert(
+        castleSceneSrc.includes('private readonly worldW = 840;') &&
+          castleSceneSrc.includes('private readonly worldH = 1620;'),
+        'castleScene.ts must use worldW = 840 and worldH = 1620'
+      );
       softAssert(
         castleSceneSrc.includes("'walking'") &&
           castleSceneSrc.includes("'entering'") &&
           castleSceneSrc.includes("'inside'") &&
           castleSceneSrc.includes("'exiting'") &&
           castleSceneSrc.includes('unlockedFactions') &&
-          /south_gate:\s*\{\s*x:\s*420,\s*y:\s*1295\s*\}/.test(castleSceneSrc),
-        'castleScene.ts must implement road-graph villager state machine (walking/entering/inside/exiting), unlockedFactions filtering, and south_gate (420, 1295)'
+          /south_gate:\s*\{\s*x:\s*430,\s*y:\s*1565\s*\}/.test(castleSceneSrc),
+        'castleScene.ts must implement road-graph villager state machine (walking/entering/inside/exiting), unlockedFactions filtering, and south_gate (430, 1565)'
       );
       softAssert(
         /this\.drawDepthSortedWorld\(ctx\);\s*this\.drawLabelsOverlay\(ctx\);/.test(castleSceneSrc),
@@ -1852,18 +1924,18 @@ async function main() {
         'App.tsx must wire selectedLockedFaction state in onSelectFactionMonument'
       );
 
-      // Portrait safe-zone bounds & calibrated 11 plaza coordinates
+      // Portrait safe-zone bounds & calibrated 11 asymmetric plaza coordinates (worldW=840, worldH=1620)
       const expectedCourtyard = {
-        keep: { x: 420, y: 276 },
-        spire: { x: 160, y: 334 },
-        forge: { x: 680, y: 334 },
-        warCollege: { x: 182, y: 622 },
-        treasury: { x: 420, y: 688 },
-        masons: { x: 658, y: 622 },
+        keep: { x: 420, y: 270 },
+        warCollege: { x: 185, y: 465 },
+        treasury: { x: 240, y: 745 },
+        forge: { x: 625, y: 730 },
+        masons: { x: 215, y: 1005 },
+        spire: { x: 610, y: 990 },
       };
       for (const [id, def] of Object.entries(CASTLE_BUILDINGS)) {
         const { x, y } = def.courtyardPos;
-        softAssert(x >= 100 && x <= 740 && y >= 200 && y <= 1080, `CASTLE_BUILDINGS.${id}.courtyardPos (${x},${y}) out of portrait safe bounds`);
+        softAssert(x >= 100 && x <= 740 && y >= 200 && y <= 1450, `CASTLE_BUILDINGS.${id}.courtyardPos (${x},${y}) out of portrait safe bounds`);
         const exp = expectedCourtyard[id];
         softAssert(
           Boolean(exp && x === exp.x && y === exp.y),
@@ -1871,11 +1943,11 @@ async function main() {
         );
       }
       const expectedMonuments = {
-        crownward: { x: 250, y: 884, spriteKey: 'bldg_human_shrine', accentColor: '#4aa8ff', iconKey: 'icon_crown' },
-        orcs: { x: 591, y: 883, spriteKey: 'bldg_orc_hut', accentColor: '#6ec44f', iconKey: 'icon_axe' },
-        sylvan: { x: 142, y: 1072, spriteKey: 'bldg_elf_watchtower', accentColor: '#4fd18a', iconKey: 'icon_leaf' },
-        solar: { x: 421, y: 1095, spriteKey: 'bldg_spartan_turret', accentColor: '#f5b942', iconKey: 'icon_sun' },
-        pyre: { x: 704, y: 1072, spriteKey: 'bldg_wiz_manawell', accentColor: '#ff7b3b', iconKey: 'icon_flame' },
+        crownward: { x: 645, y: 475, spriteKey: 'bldg_human_shrine', accentColor: '#4aa8ff', iconKey: 'icon_crown' },
+        sylvan: { x: 165, y: 1245, spriteKey: 'bldg_elf_watchtower', accentColor: '#4fd18a', iconKey: 'icon_leaf' },
+        solar: { x: 445, y: 1210, spriteKey: 'bldg_spartan_turret', accentColor: '#f5b942', iconKey: 'icon_sun' },
+        orcs: { x: 685, y: 1265, spriteKey: 'bldg_orc_hut', accentColor: '#6ec44f', iconKey: 'icon_axe' },
+        pyre: { x: 315, y: 1415, spriteKey: 'bldg_wiz_manawell', accentColor: '#ff7b3b', iconKey: 'icon_flame' },
       };
       for (const [fid, exp] of Object.entries(expectedMonuments)) {
         const re = new RegExp(
@@ -2015,6 +2087,127 @@ async function main() {
           /@keyframes manaOrbFullPulse[\s\S]*?scale\(1\.09\)/.test(cssSrc) &&
           /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{[\s\S]{0,300}\.mana-bar-wrap\.is-full \.mana-track,\s*\.mana-bar-wrap\.is-full \.mana-orb[\s\S]{0,160}animation:\s*none\s*;/.test(cssSrc),
         'src/styles.css must define .mana-bar-wrap.is-full pulse animations (1.035 track / 1.09 orb) and prefers-reduced-motion fallback'
+      );
+    });
+
+    // -------------------------------------------------------------------------
+    // 14. Uplift Epic Guardrails — Humans-Only Start, 1-to-1 World Unlocks,
+    //     Zero ctx.filter, ErrorBoundary & Host 0.0.0.0 Preservation (R1–R5)
+    // -------------------------------------------------------------------------
+    await runSuite('14. Uplift Epic — Humans-Only Start, 1-to-1 Unlocks, Zero ctx.filter, ErrorBoundary & Host Lock', async () => {
+      const saveMod = await vite.ssrLoadModule('/src/game/saveSchema.ts');
+      const dataMod = await vite.ssrLoadModule('/src/game/data.ts');
+      const {
+        STARTER_FACTIONS,
+        STARTER_COMMANDERS,
+        STARTER_CARDS,
+        createDefaultSave,
+        getRequiredDeckSize,
+      } = saveMod;
+      const {
+        EXPEDITIONS,
+        FACTION_DEFS,
+        COMMANDER_DEFS,
+        getExpeditionMilestoneUnlocks,
+      } = dataMod;
+
+      // Humans-only starters
+      softAssert(
+        JSON.stringify(STARTER_FACTIONS) === JSON.stringify(['crownward']),
+        `STARTER_FACTIONS expected ['crownward'], got ${JSON.stringify(STARTER_FACTIONS)}`
+      );
+      softAssert(
+        JSON.stringify(STARTER_COMMANDERS) === JSON.stringify(['monarch']),
+        `STARTER_COMMANDERS expected ['monarch'], got ${JSON.stringify(STARTER_COMMANDERS)}`
+      );
+      softAssert(
+        JSON.stringify(STARTER_CARDS) ===
+          JSON.stringify(['guard', 'squire_trio', 'royal_cleric', 'arrow_rain', 'frost_nova']),
+        `STARTER_CARDS mismatch: ${JSON.stringify(STARTER_CARDS)}`
+      );
+      softAssert(getRequiredDeckSize(STARTER_CARDS.length) === 5, 'getRequiredDeckSize(5) must be 5');
+      const fresh = createDefaultSave();
+      softAssert(
+        JSON.stringify(fresh.unlockedFactions) === JSON.stringify(['crownward']) &&
+          JSON.stringify(fresh.unlockedCommanders) === JSON.stringify(['monarch']) &&
+          JSON.stringify(fresh.equippedDeck) === JSON.stringify(STARTER_CARDS),
+        'createDefaultSave() must initialize Humans-only starter progression'
+      );
+
+      // 1-to-1 World Ladder unlocks
+      softAssert(EXPEDITIONS.elven_greatwood.unlocksFaction === 'sylvan', 'elven_greatwood must unlock sylvan');
+      softAssert(EXPEDITIONS.spartan_sun_gorge.unlocksFaction === 'solar', 'spartan_sun_gorge must unlock solar');
+      softAssert(EXPEDITIONS.orc_war_marsh.unlocksFaction === 'orcs', 'orc_war_marsh must unlock orcs');
+      softAssert(EXPEDITIONS.wizard_ember_spire.unlocksFaction === 'pyre', 'wizard_ember_spire must unlock pyre');
+
+      const w20Elves = getExpeditionMilestoneUnlocks('elven_greatwood', 20);
+      softAssert(
+        w20Elves.factions.includes('sylvan') &&
+          w20Elves.commanders.includes('lyra') &&
+          w20Elves.commanders.includes('aurelia') &&
+          w20Elves.cards.includes('elf_sprites') &&
+          w20Elves.cards.includes('elf_archer'),
+        `elven_greatwood W20 unlock mismatch: ${JSON.stringify(w20Elves)}`
+      );
+      const w30Orcs = getExpeditionMilestoneUnlocks('orc_war_marsh', 30);
+      softAssert(
+        w30Orcs.factions.includes('orcs') &&
+          w30Orcs.commanders.includes('grimgut') &&
+          w30Orcs.commanders.includes('tinkerspark') &&
+          w30Orcs.cards.includes('goblin_swarm') &&
+          w30Orcs.cards.includes('crossbow'),
+        `orc_war_marsh W30 unlock mismatch: ${JSON.stringify(w30Orcs)}`
+      );
+      const w30Pyre = getExpeditionMilestoneUnlocks('wizard_ember_spire', 30);
+      softAssert(
+        w30Pyre.factions.includes('pyre') &&
+          w30Pyre.commanders.includes('ignis') &&
+          w30Pyre.commanders.includes('vex') &&
+          w30Pyre.cards.includes('wiz_sparks') &&
+          w30Pyre.cards.includes('wiz_pyro'),
+        `wizard_ember_spire W30 unlock mismatch: ${JSON.stringify(w30Pyre)}`
+      );
+
+      softAssert(FACTION_DEFS.orcs.unlockHint.includes('Orc War-Marsh'), `FACTION_DEFS.orcs.unlockHint mismatch: ${FACTION_DEFS.orcs.unlockHint}`);
+      softAssert(FACTION_DEFS.pyre.unlockHint.includes('Wizard Ember-Spire'), `FACTION_DEFS.pyre.unlockHint mismatch: ${FACTION_DEFS.pyre.unlockHint}`);
+      softAssert(COMMANDER_DEFS.grimgut.unlockHint.includes('Orc War-Marsh'), `COMMANDER_DEFS.grimgut.unlockHint mismatch: ${COMMANDER_DEFS.grimgut.unlockHint}`);
+      softAssert(COMMANDER_DEFS.ignis.unlockHint.includes('Wizard Ember-Spire'), `COMMANDER_DEFS.ignis.unlockHint mismatch: ${COMMANDER_DEFS.ignis.unlockHint}`);
+
+      // Zero ctx.filter across src/
+      const srcFiles = await walkFiles(path.join(ROOT_DIR, 'src'));
+      const ctxFilterHits = [];
+      for (const f of srcFiles) {
+        if (!/\.(ts|tsx|js|jsx)$/.test(f)) continue;
+        const content = await fs.readFile(f, 'utf8');
+        if (/ctx\.filter\b/.test(content)) {
+          ctxFilterHits.push(path.relative(ROOT_DIR, f));
+        }
+      }
+      softAssert(ctxFilterHits.length === 0, `src/ must have 0 ctx.filter usages, found in: ${ctxFilterHits.join(', ')}`);
+
+      // ErrorBoundary wrapping <App />
+      const mainSrc = await fs.readFile(path.join(ROOT_DIR, 'src/main.tsx'), 'utf8');
+      const ebSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ErrorBoundary.tsx'), 'utf8');
+      softAssert(
+        mainSrc.includes('ErrorBoundary') && /<ErrorBoundary>\s*<App\s*\/>\s*<\/ErrorBoundary>/.test(mainSrc),
+        'src/main.tsx must wrap <App /> in <ErrorBoundary>'
+      );
+      softAssert(
+        ebSrc.includes('getDerivedStateFromError') && ebSrc.includes('componentDidCatch'),
+        'src/ui/ErrorBoundary.tsx must implement getDerivedStateFromError and componentDidCatch'
+      );
+
+      // WSL2 host 0.0.0.0 preservation check
+      const viteCfgSrc = await fs.readFile(path.join(ROOT_DIR, 'vite.config.ts'), 'utf8');
+      const pkgSrc = await fs.readFile(path.join(ROOT_DIR, 'package.json'), 'utf8');
+      softAssert(
+        /server:\s*\{[\s\S]*host:\s*['"]0\.0\.0\.0['"]/.test(viteCfgSrc) &&
+          /preview:\s*\{[\s\S]*host:\s*['"]0\.0\.0\.0['"]/.test(viteCfgSrc),
+        "vite.config.ts must preserve host: '0.0.0.0' for server and preview"
+      );
+      softAssert(
+        pkgSrc.includes('vite --host 0.0.0.0') && pkgSrc.includes('vite preview --host 0.0.0.0'),
+        'package.json must preserve --host 0.0.0.0 on dev and preview scripts'
       );
     });
   } finally {

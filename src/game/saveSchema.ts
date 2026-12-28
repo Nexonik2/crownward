@@ -15,7 +15,7 @@ export const ALL_FACTION_IDS: FactionId[] = [
   'pyre',
 ];
 
-export const STARTER_FACTIONS: FactionId[] = ['crownward', 'orcs'];
+export const STARTER_FACTIONS: FactionId[] = ['crownward'];
 
 export type CommanderId =
   | 'monarch'
@@ -42,7 +42,7 @@ export const ALL_COMMANDER_IDS: CommanderId[] = [
   'vex',
 ];
 
-export const STARTER_COMMANDERS: CommanderId[] = ['monarch', 'grimgut'];
+export const STARTER_COMMANDERS: CommanderId[] = ['monarch'];
 
 export type CastleBuildingId =
   | 'keep'
@@ -140,11 +140,10 @@ export function getRequiredDeckSize(unlockedCardCount: number): number {
 
 export const STARTER_CARDS: CardId[] = [
   'guard',
-  'goblin_swarm',
-  'crossbow',
-  'orc_brute',
-  'sapper_duo',
+  'squire_trio',
+  'royal_cleric',
   'arrow_rain',
+  'frost_nova',
 ];
 
 export type ResourceKey = 'coins' | 'wood' | 'stone' | 'gems';
@@ -194,7 +193,10 @@ export interface SaveDataV1 {
     bestRunScore: number;
     cumulativeExpeditionScore: number;
   };
-  userAudioMuted: boolean;
+  userAudioMuted: boolean; // legacy compatibility mirror: userMusicMuted && userSfxMuted
+  userMusicMuted: boolean;
+  userSfxMuted: boolean;
+  castleHintDismissed: boolean;
 }
 
 export function getStarsForWave(bestWave: number): number {
@@ -262,6 +264,9 @@ export function createDefaultSave(): SaveDataV1 {
       cumulativeExpeditionScore: 0,
     },
     userAudioMuted: false,
+    userMusicMuted: false,
+    userSfxMuted: false,
+    castleHintDismissed: false,
   };
 }
 
@@ -520,6 +525,15 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
       ),
     };
 
+    const legacyMuted = Boolean(parsed.userAudioMuted);
+    const userMusicMuted =
+      typeof parsed.userMusicMuted === 'boolean' ? parsed.userMusicMuted : legacyMuted;
+    const userSfxMuted =
+      typeof parsed.userSfxMuted === 'boolean' ? parsed.userSfxMuted : legacyMuted;
+    const userAudioMuted = userMusicMuted && userSfxMuted;
+    const castleHintDismissed =
+      typeof parsed.castleHintDismissed === 'boolean' ? parsed.castleHintDismissed : false;
+
     return {
       version: 1,
       monarchGender,
@@ -556,7 +570,10 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
           0
         ),
       },
-      userAudioMuted: Boolean(parsed.userAudioMuted),
+      userAudioMuted,
+      userMusicMuted,
+      userSfxMuted,
+      castleHintDismissed,
     };
   } catch {
     return def;

@@ -15,7 +15,7 @@ import { ExpeditionHudSnapshot, ExpeditionResult } from '../game/expeditionEngin
 import { CardId, CommanderId, FactionId, ResourceKey } from '../game/saveSchema';
 import { spriteRegistry } from '../game/sprites';
 import { renderHighlightedDecreeDesc } from './decreeKeywords';
-import { GameIcon } from './GameIcon';
+import { GameIcon, GameIconId } from './GameIcon';
 
 const PERK_BY_ID: Record<string, PerkDef> = Object.fromEntries(PERK_DEFS.map((p) => [p.id, p]));
 
@@ -262,12 +262,13 @@ export const CardPortrait: React.FC<{ cardId: CardId; size?: number; fluid?: boo
 
 interface ExpeditionHUDProps {
   hud: ExpeditionHudSnapshot;
-  audioMuted: boolean;
+  audioMuted?: boolean;
   canFullscreen?: boolean;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   finalResult: ExpeditionResult | null;
-  onToggleAudio: () => void;
+  smartNextStep?: { title: string; subtitle: string; icon: GameIconId } | null;
+  onToggleAudio?: () => void;
   onTogglePause: () => void;
   onToggleSpeed: () => void;
   onSelectHandCard: (idx: number | null) => void;
@@ -283,12 +284,8 @@ interface ExpeditionHUDProps {
 
 export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   hud,
-  audioMuted,
-  canFullscreen = false,
-  isFullscreen = false,
-  onToggleFullscreen,
   finalResult,
-  onToggleAudio,
+  smartNextStep = null,
   onTogglePause,
   onToggleSpeed,
   onSelectHandCard,
@@ -604,43 +601,9 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
             >
               <GameIcon id="scroll" size={16} /> <span>{pickedPerks.length}</span>
             </button>
-            <button className="btn btn-icon" onClick={onToggleAudio} title="Toggle Audio">
-              <GameIcon id={audioMuted ? 'audio_off' : 'audio_on'} size={16} />
-            </button>
             <button className="btn btn-icon" onClick={onTogglePause} title="Pause">
               <GameIcon id="pause" size={15} />
             </button>
-            {canFullscreen && (
-              <button
-                type="button"
-                className="btn btn-icon"
-                onClick={onToggleFullscreen}
-                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-                title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              >
-                <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
-                  {isFullscreen ? (
-                    <path
-                      d="M7 3v4H3M13 3v4h4M7 17v-4H3M13 17v-4h4"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.1"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  ) : (
-                    <path
-                      d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.1"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  )}
-                </svg>
-              </button>
-            )}
           </div>
         </div>
 
@@ -656,6 +619,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   type="button"
                   className={`hud-pill synergy-hud-pill pointer-auto tier-${syn.tier}`}
                   aria-expanded={isOpen}
+                  aria-label={`${fd.traitName} (${syn.count}/6)`}
                   onPointerEnter={(e) => {
                     if (e.pointerType !== 'touch') setHoverSynergyFaction(syn.factionId);
                   }}
@@ -676,9 +640,10 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   }}
                 >
                   <GameIcon id={fd.icon} size={14} />
-                  <span>
+                  <span className="synergy-full-label">
                     {fd.traitName} ({syn.tier})
                   </span>
+                  <span className="synergy-compact-label">{syn.count}/6</span>
                 </button>
               );
             })}
@@ -707,6 +672,29 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
               {ws.heavyArmorPct > 0 && (
                 <div className="wave-intel-armor">
                   Heavy Armor <strong>{ws.heavyArmorPct}%</strong>
+                </div>
+              )}
+              {ws.biomeTraitName && (
+                <div className="wave-intel-biome-trait">
+                  <strong>{ws.biomeTraitName}:</strong> {ws.biomeTraitDesc}
+                </div>
+              )}
+              {ws.biomeEnemies && ws.biomeEnemies.length > 0 && (
+                <div className="wave-intel-roster" aria-label="Biome Enemy Roster">
+                  {ws.biomeEnemies.map((enemy) => (
+                    <span key={`${enemy.role}-${enemy.name}`} className="wave-intel-enemy-chip">
+                      <span
+                        className="card-sprite-portrait wave-intel-enemy-icon"
+                        style={{
+                          width: 22,
+                          height: 22,
+                          backgroundImage: `url(./sprites/${enemy.walkSpriteKey}.webp)`,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span>{enemy.name}</span>
+                    </span>
+                  ))}
                 </div>
               )}
               <div className="wave-intel-towers">
@@ -914,7 +902,9 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     }}
                   >
                     <span className="battle-card-cost">{item.manaCost}</span>
-                    <span className="battle-card-badge">{badgeText}</span>
+                    <span className={`battle-card-badge ${def.spawnCount > 1 ? 'is-count' : ''}`}>
+                      {badgeText}
+                    </span>
                     <div className="battle-card-portrait-wrap">
                       <CardPortrait cardId={item.cardId} size={72} fluid />
                     </div>
@@ -1084,25 +1074,33 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
 
               {hud.bossChest && (
                 <div className="boss-chest-banner">
-                  <div className="boss-chest-title">
-                    <GameIcon id="chest" size={20} /> Wave {hud.bossChest.waveNumber} Royal War Chest!
+                  <div className="boss-chest-top-row">
+                    <div className="boss-chest-title">
+                      <GameIcon id="chest" size={16} />
+                      <span>W{hud.bossChest.waveNumber} War Chest</span>
+                    </div>
+                    <span className="boss-chest-claimed-badge">✓ AUTO-CLAIMED</span>
                   </div>
-                  <div className="wave-harvest-strip" style={{ justifyContent: 'center' }}>
+                  <div className="wave-harvest-strip boss-chest-chips">
                     {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
                       .filter((k) => hud.bossChest!.resources[k] > 0)
                       .map((k) => (
                         <span key={k} className="harvest-chip gold">
-                          <GameIcon id={RESOURCE_META[k].icon} size={15} />+{hud.bossChest!.resources[k]}
+                          <GameIcon id={RESOURCE_META[k].icon} size={13} />+{hud.bossChest!.resources[k]}
                         </span>
                       ))}
                   </div>
-                  <div className="muted-text" style={{ fontSize: 12 }}>
+                  <div className="boss-chest-sub">
                     {hud.bossChest.checkpointNewlyUnlocked
-                      ? `Checkpoint W${hud.bossChest.waveNumber} unlocked! Keep pushing or safely bank all loot in your Castle.`
-                      : 'Boss War Chest claimed! Keep pushing or safely bank all loot in your Castle.'}
+                      ? `W${hud.bossChest.waveNumber} checkpoint unlocked · Push onward or Cash Out to bank.`
+                      : 'Claimed to expedition satchel · Push onward or Cash Out to bank.'}
                   </div>
                 </div>
               )}
+
+              <div className="decree-section-divider" role="heading" aria-level={3}>
+                <span>CHOOSE 1 ROYAL DECREE</span>
+              </div>
 
               <div className="perk-grid">
                 {hud.perkChoices.map((choice) => {
@@ -1268,6 +1266,19 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 Run Score: <strong style={{ color: 'var(--gold)' }}>{finalResult.runScore}</strong> ·
                 Enemies Defeated: <strong>{finalResult.enemiesKilled}</strong>
               </div>
+
+              {smartNextStep && (
+                <div className="smart-next-step-card">
+                  <div className="smart-next-step-badge">Smart Next Step</div>
+                  <div className="smart-next-step-row">
+                    <GameIcon id={smartNextStep.icon} size={22} />
+                    <div className="smart-next-step-copy">
+                      <strong>{smartNextStep.title}</strong>
+                      <span>{smartNextStep.subtitle}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="modal-footer">

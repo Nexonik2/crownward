@@ -1,3 +1,21 @@
+import {
+  BIOME_ENEMY_PROFILES,
+  CARD_DEFS,
+  CASTLE_BUILDINGS,
+  COMMANDER_DEFS,
+  EXPEDITIONS,
+  getBattleKeepSpriteKey,
+  getCastleBuildingSpriteKey,
+  getEnemyGateSpriteKey,
+  isBuildingUnlocked,
+} from './data';
+import type {
+  CastleBuildingId,
+  ExpeditionId,
+  FactionId,
+  SaveDataV1,
+} from './saveSchema';
+
 export const SPRITE_KEYS = [
   'king_walk',
   'queen_walk',
@@ -93,6 +111,8 @@ export const SPRITE_KEYS = [
   'bldg_wiz_manawell',
   'npc_villager_a_walk',
   'npc_villager_b_walk',
+  'npc_sheep_walk',
+  'npc_chicken_walk',
   'enemy_goblin_walk',
   'enemy_goblin_attack',
   'enemy_orc_walk',
@@ -217,6 +237,136 @@ const SPRITE_KEY_SET = new Set<string>(SPRITE_KEYS);
 const PRELOAD_CONCURRENCY = 12;
 const RETRY_DELAYS_MS = [250, 700] as const;
 
+const FACTION_HALL_SPRITE_KEYS: Record<FactionId, SpriteKey> = {
+  crownward: 'bldg_human_shrine',
+  orcs: 'bldg_orc_hut',
+  sylvan: 'bldg_elf_watchtower',
+  solar: 'bldg_spartan_turret',
+  pyre: 'bldg_wiz_manawell',
+};
+
+const WORLD_FRAME_PROP_KEYS: Record<ExpeditionId, readonly [SpriteKey, SpriteKey]> = {
+  elven_greatwood: ['prop_frame_pine', 'prop_frame_shrub_rock'],
+  spartan_sun_gorge: ['prop_frame_quarry_cliff', 'prop_frame_quarry_rubble'],
+  orc_war_marsh: ['prop_frame_ivy_ruin', 'prop_frame_marsh_fern'],
+  wizard_ember_spire: ['prop_frame_crystal_outcrop', 'prop_frame_crystal_rubble'],
+};
+
+function toUniqueSpriteKeys(candidates: readonly (string | undefined | null)[]): SpriteKey[] {
+  const out: SpriteKey[] = [];
+  const seen = new Set<string>();
+  for (const key of candidates) {
+    if (key && SPRITE_KEY_SET.has(key) && !seen.has(key)) {
+      seen.add(key);
+      out.push(key as SpriteKey);
+    }
+  }
+  return out;
+}
+
+export function getBuildingTierKey(id: CastleBuildingId, lv: number): SpriteKey {
+  const key = getCastleBuildingSpriteKey(id, lv);
+  return SPRITE_KEY_SET.has(key) ? (key as SpriteKey) : 'castle_keep_lv1';
+}
+
+export function getFactionSpriteKeys(factionId: FactionId): SpriteKey[] {
+  const keys: Array<string | undefined> = [FACTION_HALL_SPRITE_KEYS[factionId]];
+  for (const card of Object.values(CARD_DEFS)) {
+    if (card.faction !== factionId) continue;
+    keys.push(
+      card.walkSpriteKey,
+      card.attackSpriteKey,
+      card.spellSpriteKey,
+      card.buildingSpriteKey
+    );
+  }
+  for (const cmd of Object.values(COMMANDER_DEFS)) {
+    if (cmd.factionId !== factionId) continue;
+    keys.push(cmd.portraitSpriteKey);
+  }
+  return toUniqueSpriteKeys(keys);
+}
+
+export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
+  const keys: Array<string | undefined> = [
+    'bg_citadel_hub',
+    'npc_villager_a_walk',
+    'npc_villager_b_walk',
+    'npc_sheep_walk',
+    'npc_chicken_walk',
+    `${save.monarchGender}_${save.equippedKit}_ready`,
+    `${save.monarchGender}_walk`,
+    `weapon_${save.equippedKit}`,
+  ];
+  if (save.equippedKit === 'longbow') {
+    keys.push('weapon_quiver');
+  }
+
+  for (const id of Object.keys(CASTLE_BUILDINGS) as CastleBuildingId[]) {
+    if (isBuildingUnlocked(id, save)) {
+      keys.push(getBuildingTierKey(id, save.castleLevels[id] ?? 1));
+    }
+  }
+
+  for (const factionId of save.unlockedFactions) {
+    keys.push(FACTION_HALL_SPRITE_KEYS[factionId]);
+  }
+
+  for (const cardId of save.equippedDeck) {
+    const card = CARD_DEFS[cardId];
+    if (!card) continue;
+    keys.push(
+      card.walkSpriteKey,
+      card.attackSpriteKey,
+      card.spellSpriteKey,
+      card.buildingSpriteKey
+    );
+  }
+
+  const cmd = COMMANDER_DEFS[save.equippedCommander];
+  if (cmd?.portraitSpriteKey) {
+    keys.push(cmd.portraitSpriteKey);
+  }
+
+  for (const key of SPRITE_KEYS) {
+    if (key.startsWith('icon_')) {
+      keys.push(key);
+    }
+  }
+
+  return toUniqueSpriteKeys(keys);
+}
+
+export function getWorldSpriteKeys(expeditionId: ExpeditionId, save: SaveDataV1): SpriteKey[] {
+  const exp = EXPEDITIONS[expeditionId];
+  const enemyFactionId = exp.enemyFactionId;
+  const keys: Array<string | undefined> = [
+    `bg_${expeditionId}`,
+    getEnemyGateSpriteKey(expeditionId, 1),
+    getEnemyGateSpriteKey(expeditionId, 5),
+    getEnemyGateSpriteKey(expeditionId, 10),
+    `enemy_tower_${enemyFactionId}`,
+    ...WORLD_FRAME_PROP_KEYS[expeditionId],
+    getBattleKeepSpriteKey(save.castleLevels.keep ?? 1),
+    'prop_cache_mana',
+    'prop_cache_crate',
+    'prop_cache_drum',
+    'prop_keg',
+    'prop_meteor',
+  ];
+
+  if ((save.castleLevels.masons ?? 1) >= 2) {
+    keys.push('tower_archer_lv2', 'tower_archer_lv3');
+  }
+
+  const profile = BIOME_ENEMY_PROFILES[expeditionId];
+  for (const slot of Object.values(profile.units)) {
+    keys.push(slot.walkSpriteKey, slot.attackSpriteKey);
+  }
+
+  return toUniqueSpriteKeys(keys);
+}
+
 class SpriteRegistry {
   private images = new Map<string, HTMLImageElement>();
   private loadPromise: Promise<void> | null = null;
@@ -256,6 +406,57 @@ class SpriteRegistry {
 
     this.inFlight.set(key, task);
     return task;
+  }
+
+  public has(key: string): boolean {
+    return this.images.has(key);
+  }
+
+  public preloadKeys(
+    keys: readonly string[],
+    onProgress?: (ratio: number) => void
+  ): Promise<void> {
+    const pendingSet = new Set<string>();
+    for (const k of keys) {
+      if (SPRITE_KEY_SET.has(k) && !this.images.has(k)) {
+        pendingSet.add(k);
+      }
+    }
+    const pending = Array.from(pendingSet);
+    const pendingCount = pending.length;
+    if (pendingCount === 0) {
+      onProgress?.(1);
+      return Promise.resolve();
+    }
+
+    let done = 0;
+    let nextIdx = 0;
+    const workerCount = Math.min(PRELOAD_CONCURRENCY, pendingCount);
+
+    const runWorker = async () => {
+      while (nextIdx < pendingCount) {
+        const key = pending[nextIdx++];
+        await this.loadKey(key, 2);
+        done++;
+        onProgress?.(done / pendingCount);
+      }
+    };
+
+    return Promise.all(
+      Array.from({ length: workerCount }, () => runWorker())
+    ).then(() => {});
+  }
+
+  public isWorldPreloaded(expeditionId: ExpeditionId, save: SaveDataV1): boolean {
+    return getWorldSpriteKeys(expeditionId, save).every((k) => this.images.has(k));
+  }
+
+  public preloadWorld(
+    expeditionId: ExpeditionId,
+    save: SaveDataV1,
+    onProgress?: (ratio: number) => void
+  ): Promise<void> {
+    return this.preloadKeys(getWorldSpriteKeys(expeditionId, save), onProgress);
   }
 
   public preloadAll(onProgress?: (ratio: number) => void): Promise<void> {

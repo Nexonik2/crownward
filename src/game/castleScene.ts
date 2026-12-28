@@ -5,8 +5,9 @@ import {
   Point2D,
   WalkAnimState,
 } from './animator';
-import { CASTLE_BUILDINGS, getCastleBuildingSpriteKey } from './data';
+import { CASTLE_BUILDINGS, getCastleBuildingSpriteKey, isBuildingUnlocked } from './data';
 import buildingMetricsJson from './buildingMetrics.json';
+import { soundEngine } from './audio';
 import { ALL_FACTION_IDS, CastleBuildingId, FactionId, Resources, SaveDataV1 } from './saveSchema';
 import { spriteRegistry } from './sprites';
 
@@ -55,190 +56,209 @@ interface FactionMonumentDef {
 }
 
 const FACTION_MONUMENTS: Record<FactionId, FactionMonumentDef> = {
-  crownward: { x: 250, y: 884, spriteKey: 'bldg_human_shrine', label: 'Humans', accentColor: '#4aa8ff', iconKey: 'icon_crown' },
-  orcs: { x: 591, y: 883, spriteKey: 'bldg_orc_hut', label: 'Orcs', accentColor: '#6ec44f', iconKey: 'icon_axe' },
-  sylvan: { x: 142, y: 1072, spriteKey: 'bldg_elf_watchtower', label: 'Elves', accentColor: '#4fd18a', iconKey: 'icon_leaf' },
-  solar: { x: 421, y: 1095, spriteKey: 'bldg_spartan_turret', label: 'Spartans', accentColor: '#f5b942', iconKey: 'icon_sun' },
-  pyre: { x: 704, y: 1072, spriteKey: 'bldg_wiz_manawell', label: 'Wizards', accentColor: '#ff7b3b', iconKey: 'icon_flame' },
+  crownward: { x: 645, y: 475, spriteKey: 'bldg_human_shrine', label: 'Humans', accentColor: '#4aa8ff', iconKey: 'icon_crown' },
+  sylvan: { x: 165, y: 1245, spriteKey: 'bldg_elf_watchtower', label: 'Elves', accentColor: '#4fd18a', iconKey: 'icon_leaf' },
+  solar: { x: 445, y: 1210, spriteKey: 'bldg_spartan_turret', label: 'Spartans', accentColor: '#f5b942', iconKey: 'icon_sun' },
+  orcs: { x: 685, y: 1265, spriteKey: 'bldg_orc_hut', label: 'Orcs', accentColor: '#6ec44f', iconKey: 'icon_axe' },
+  pyre: { x: 315, y: 1415, spriteKey: 'bldg_wiz_manawell', label: 'Wizards', accentColor: '#ff7b3b', iconKey: 'icon_flame' },
 };
 
 const SHADOW_PAD = 10;
 
 export type RoadNodeId =
   | 'keep_steps'
-  | 'spire_plaza'
-  | 'forge_plaza'
+  | 'upper_plaza'
   | 'terrace_w_mid'
   | 'terrace_e_mid'
-  | 'wing_nw_mid'
-  | 'wing_ne_mid'
-  | 'diag_nw_mid'
-  | 'diag_ne_mid'
-  | 'warCollege_w'
   | 'warCollege_e'
   | 'warCollege_plaza'
+  | 'crownward_w'
+  | 'crownward_plaza'
+  | 'center_upper'
+  | 'west_mid_upper'
+  | 'east_mid_upper'
+  | 'mid_plaza'
+  | 'mid_west_link'
+  | 'mid_east_link'
   | 'treasury_w'
-  | 'treasury_plaza'
   | 'treasury_e'
+  | 'treasury_plaza'
+  | 'forge_w'
+  | 'forge_e'
+  | 'forge_plaza'
+  | 'center_meadow_w'
+  | 'west_mid_lower'
+  | 'east_mid_lower'
+  | 'lower_plaza'
   | 'masons_w'
   | 'masons_e'
   | 'masons_plaza'
-  | 'outer_w_mid'
-  | 'outer_e_mid'
-  | 'diag_cw_mid'
-  | 'diag_orc_mid'
-  | 'crownward_e'
-  | 'crownward_plaza'
-  | 'orcs_w'
-  | 'orcs_plaza'
-  | 'inner_sw_mid'
-  | 'inner_se_mid'
-  | 'mid_cw_sol'
-  | 'mid_orc_sol'
+  | 'spire_w'
+  | 'spire_e'
+  | 'spire_plaza'
+  | 'sylvan_nw'
   | 'sylvan_w'
   | 'sylvan_e'
   | 'sylvan_plaza'
+  | 'solar_n'
   | 'solar_w'
   | 'solar_e'
   | 'solar_plaza'
-  | 'pyre_w'
-  | 'pyre_e'
+  | 'orcs_n'
+  | 'orcs_w'
+  | 'orcs_plaza'
+  | 'pyre_nw'
+  | 'pyre_ne'
   | 'pyre_plaza'
-  | 'south_arc_w'
   | 'south_arc_e'
+  | 'south_gate_plaza'
   | 'door_keep'
-  | 'door_spire'
-  | 'door_forge'
   | 'door_warCollege'
-  | 'door_treasury'
-  | 'door_masons'
   | 'door_crownward'
-  | 'door_orcs'
+  | 'door_treasury'
+  | 'door_forge'
+  | 'door_masons'
+  | 'door_spire'
   | 'door_sylvan'
   | 'door_solar'
+  | 'door_orcs'
   | 'door_pyre'
   | 'south_gate';
 
 const ROAD_NODES: Record<RoadNodeId, Point2D> = {
-  // Public Road Junction Nodes (outside all Lv.1-5 building/monument footprints)
+  // Public Road Junction Nodes (strictly outside all Lv.1-5 building/monument footprints)
   keep_steps: { x: 420, y: 392 },
-  spire_plaza: { x: 156, y: 376 },
-  forge_plaza: { x: 684, y: 376 },
-  terrace_w_mid: { x: 260, y: 378 },
-  terrace_e_mid: { x: 580, y: 378 },
-  wing_nw_mid: { x: 102, y: 490 },
-  wing_ne_mid: { x: 738, y: 490 },
-  diag_nw_mid: { x: 305, y: 515 },
-  diag_ne_mid: { x: 535, y: 515 },
-  warCollege_w: { x: 98, y: 662 },
-  warCollege_e: { x: 264, y: 656 },
-  warCollege_plaza: { x: 182, y: 666 },
-  treasury_w: { x: 300, y: 728 },
-  treasury_plaza: { x: 420, y: 732 },
-  treasury_e: { x: 540, y: 728 },
-  masons_w: { x: 574, y: 660 },
-  masons_e: { x: 744, y: 662 },
-  masons_plaza: { x: 658, y: 672 },
-  outer_w_mid: { x: 84, y: 880 },
-  outer_e_mid: { x: 758, y: 880 },
-  diag_cw_mid: { x: 335, y: 815 },
-  diag_orc_mid: { x: 505, y: 815 },
-  crownward_e: { x: 306, y: 912 },
-  crownward_plaza: { x: 250, y: 916 },
-  orcs_w: { x: 534, y: 912 },
-  orcs_plaza: { x: 591, y: 916 },
-  inner_sw_mid: { x: 202, y: 1015 },
-  inner_se_mid: { x: 640, y: 1015 },
-  mid_cw_sol: { x: 335, y: 1015 },
-  mid_orc_sol: { x: 506, y: 1015 },
-  sylvan_w: { x: 82, y: 1094 },
-  sylvan_e: { x: 196, y: 1098 },
-  sylvan_plaza: { x: 142, y: 1102 },
-  solar_w: { x: 364, y: 1126 },
-  solar_e: { x: 478, y: 1126 },
-  solar_plaza: { x: 421, y: 1134 },
-  pyre_w: { x: 648, y: 1098 },
-  pyre_e: { x: 762, y: 1094 },
-  pyre_plaza: { x: 704, y: 1102 },
-  south_arc_w: { x: 275, y: 1152 },
-  south_arc_e: { x: 566, y: 1152 },
+  upper_plaza: { x: 395, y: 442 },
+  terrace_w_mid: { x: 285, y: 448 },
+  terrace_e_mid: { x: 535, y: 452 },
+  warCollege_e: { x: 285, y: 540 },
+  warCollege_plaza: { x: 185, y: 558 },
+  crownward_w: { x: 555, y: 530 },
+  crownward_plaza: { x: 645, y: 548 },
+  center_upper: { x: 420, y: 565 },
+  west_mid_upper: { x: 158, y: 635 },
+  east_mid_upper: { x: 662, y: 622 },
+  mid_plaza: { x: 420, y: 688 },
+  mid_west_link: { x: 332, y: 718 },
+  mid_east_link: { x: 525, y: 706 },
+  treasury_w: { x: 152, y: 735 },
+  treasury_e: { x: 332, y: 815 },
+  treasury_plaza: { x: 240, y: 825 },
+  forge_w: { x: 525, y: 805 },
+  forge_e: { x: 715, y: 735 },
+  forge_plaza: { x: 625, y: 815 },
+  center_meadow_w: { x: 385, y: 820 },
+  west_mid_lower: { x: 192, y: 888 },
+  east_mid_lower: { x: 638, y: 885 },
+  lower_plaza: { x: 405, y: 945 },
+  masons_w: { x: 125, y: 995 },
+  masons_e: { x: 312, y: 1015 },
+  masons_plaza: { x: 215, y: 1088 },
+  spire_w: { x: 510, y: 990 },
+  spire_e: { x: 705, y: 985 },
+  spire_plaza: { x: 610, y: 1072 },
+  sylvan_nw: { x: 108, y: 1158 },
+  sylvan_w: { x: 102, y: 1238 },
+  sylvan_e: { x: 252, y: 1242 },
+  sylvan_plaza: { x: 165, y: 1308 },
+  solar_n: { x: 432, y: 1085 },
+  solar_w: { x: 355, y: 1228 },
+  solar_e: { x: 540, y: 1250 },
+  solar_plaza: { x: 445, y: 1280 },
+  orcs_n: { x: 655, y: 1165 },
+  orcs_w: { x: 580, y: 1255 },
+  orcs_plaza: { x: 685, y: 1326 },
+  pyre_nw: { x: 222, y: 1378 },
+  pyre_ne: { x: 395, y: 1358 },
+  pyre_plaza: { x: 315, y: 1475 },
+  south_arc_e: { x: 595, y: 1425 },
+  south_gate_plaza: { x: 438, y: 1485 },
   // 12 Leaf Doorway / Gate Destination Nodes
-  door_keep: { x: 420, y: 344 },
-  door_spire: { x: 160, y: 352 },
-  door_forge: { x: 680, y: 352 },
-  door_warCollege: { x: 182, y: 638 },
-  door_treasury: { x: 420, y: 706 },
-  door_masons: { x: 658, y: 638 },
-  door_crownward: { x: 250, y: 898 },
-  door_orcs: { x: 591, y: 898 },
-  door_sylvan: { x: 142, y: 1082 },
-  door_solar: { x: 421, y: 1110 },
-  door_pyre: { x: 704, y: 1082 },
-  south_gate: { x: 420, y: 1295 },
+  door_keep: { x: 420, y: 332 },
+  door_warCollege: { x: 185, y: 520 },
+  door_crownward: { x: 645, y: 508 },
+  door_treasury: { x: 240, y: 798 },
+  door_forge: { x: 625, y: 785 },
+  door_masons: { x: 215, y: 1058 },
+  door_spire: { x: 610, y: 1042 },
+  door_sylvan: { x: 165, y: 1276 },
+  door_solar: { x: 445, y: 1246 },
+  door_orcs: { x: 685, y: 1296 },
+  door_pyre: { x: 315, y: 1446 },
+  south_gate: { x: 430, y: 1565 },
 };
 
 const ROAD_EDGE_PAIRS: Array<[RoadNodeId, RoadNodeId]> = [
-  ['keep_steps', 'terrace_w_mid'],
-  ['terrace_w_mid', 'spire_plaza'],
-  ['keep_steps', 'terrace_e_mid'],
-  ['terrace_e_mid', 'forge_plaza'],
-  ['spire_plaza', 'wing_nw_mid'],
-  ['wing_nw_mid', 'warCollege_w'],
-  ['warCollege_w', 'warCollege_plaza'],
-  ['forge_plaza', 'wing_ne_mid'],
-  ['wing_ne_mid', 'masons_e'],
-  ['masons_e', 'masons_plaza'],
-  ['keep_steps', 'diag_nw_mid'],
-  ['diag_nw_mid', 'warCollege_e'],
+  // Upper Terrace
+  ['keep_steps', 'upper_plaza'],
+  ['upper_plaza', 'terrace_w_mid'],
+  ['terrace_w_mid', 'warCollege_e'],
   ['warCollege_e', 'warCollege_plaza'],
-  ['keep_steps', 'diag_ne_mid'],
-  ['diag_ne_mid', 'masons_w'],
-  ['masons_w', 'masons_plaza'],
-  ['warCollege_plaza', 'treasury_w'],
+  ['upper_plaza', 'terrace_e_mid'],
+  ['terrace_e_mid', 'crownward_w'],
+  ['crownward_w', 'crownward_plaza'],
+  // Central S-curve boulevard & Mid-Village
+  ['upper_plaza', 'center_upper'],
+  ['center_upper', 'mid_plaza'],
+  ['warCollege_plaza', 'west_mid_upper'],
+  ['west_mid_upper', 'treasury_w'],
   ['treasury_w', 'treasury_plaza'],
-  ['treasury_plaza', 'treasury_e'],
-  ['treasury_e', 'masons_plaza'],
-  ['warCollege_w', 'outer_w_mid'],
-  ['outer_w_mid', 'sylvan_w'],
+  ['mid_plaza', 'mid_west_link'],
+  ['mid_west_link', 'treasury_e'],
+  ['treasury_e', 'treasury_plaza'],
+  ['crownward_plaza', 'east_mid_upper'],
+  ['east_mid_upper', 'forge_e'],
+  ['forge_e', 'forge_plaza'],
+  ['mid_plaza', 'mid_east_link'],
+  ['mid_east_link', 'forge_w'],
+  ['forge_w', 'forge_plaza'],
+  // Lower-Mid Village
+  ['mid_plaza', 'center_meadow_w'],
+  ['center_meadow_w', 'lower_plaza'],
+  ['treasury_plaza', 'west_mid_lower'],
+  ['west_mid_lower', 'masons_w'],
+  ['masons_w', 'masons_plaza'],
+  ['masons_plaza', 'masons_e'],
+  ['masons_e', 'lower_plaza'],
+  ['forge_plaza', 'east_mid_lower'],
+  ['east_mid_lower', 'spire_e'],
+  ['spire_e', 'spire_plaza'],
+  ['spire_plaza', 'spire_w'],
+  ['spire_w', 'lower_plaza'],
+  // South Village & Meadows
+  ['masons_plaza', 'sylvan_nw'],
+  ['sylvan_nw', 'sylvan_w'],
   ['sylvan_w', 'sylvan_plaza'],
-  ['masons_e', 'outer_e_mid'],
-  ['outer_e_mid', 'pyre_e'],
-  ['pyre_e', 'pyre_plaza'],
-  ['treasury_plaza', 'diag_cw_mid'],
-  ['diag_cw_mid', 'crownward_e'],
-  ['crownward_e', 'crownward_plaza'],
-  ['treasury_plaza', 'diag_orc_mid'],
-  ['diag_orc_mid', 'orcs_w'],
-  ['orcs_w', 'orcs_plaza'],
-  ['crownward_plaza', 'inner_sw_mid'],
-  ['inner_sw_mid', 'sylvan_e'],
-  ['sylvan_e', 'sylvan_plaza'],
-  ['orcs_plaza', 'inner_se_mid'],
-  ['inner_se_mid', 'pyre_w'],
-  ['pyre_w', 'pyre_plaza'],
-  ['crownward_plaza', 'mid_cw_sol'],
-  ['mid_cw_sol', 'solar_w'],
+  ['lower_plaza', 'solar_n'],
+  ['solar_n', 'solar_w'],
   ['solar_w', 'solar_plaza'],
-  ['orcs_plaza', 'mid_orc_sol'],
-  ['mid_orc_sol', 'solar_e'],
-  ['solar_e', 'solar_plaza'],
-  ['sylvan_plaza', 'south_arc_w'],
-  ['south_arc_w', 'solar_plaza'],
-  ['solar_plaza', 'south_arc_e'],
-  ['south_arc_e', 'pyre_plaza'],
-  // Doorways & South Gate (strictly leaf nodes)
+  ['sylvan_plaza', 'sylvan_e'],
+  ['sylvan_e', 'solar_w'],
+  ['spire_plaza', 'orcs_n'],
+  ['orcs_n', 'orcs_w'],
+  ['orcs_w', 'orcs_plaza'],
+  ['solar_plaza', 'solar_e'],
+  ['solar_e', 'orcs_w'],
+  ['sylvan_plaza', 'pyre_nw'],
+  ['pyre_nw', 'pyre_plaza'],
+  ['solar_plaza', 'pyre_ne'],
+  ['pyre_ne', 'pyre_plaza'],
+  ['pyre_plaza', 'south_gate_plaza'],
+  ['orcs_plaza', 'south_arc_e'],
+  ['south_arc_e', 'south_gate_plaza'],
+  // 12 Doorways & South Gate (strictly leaf nodes)
   ['door_keep', 'keep_steps'],
-  ['door_spire', 'spire_plaza'],
-  ['door_forge', 'forge_plaza'],
   ['door_warCollege', 'warCollege_plaza'],
-  ['door_treasury', 'treasury_plaza'],
-  ['door_masons', 'masons_plaza'],
   ['door_crownward', 'crownward_plaza'],
-  ['door_orcs', 'orcs_plaza'],
+  ['door_treasury', 'treasury_plaza'],
+  ['door_forge', 'forge_plaza'],
+  ['door_masons', 'masons_plaza'],
+  ['door_spire', 'spire_plaza'],
   ['door_sylvan', 'sylvan_plaza'],
   ['door_solar', 'solar_plaza'],
+  ['door_orcs', 'orcs_plaza'],
   ['door_pyre', 'pyre_plaza'],
-  ['south_gate', 'solar_plaza'],
+  ['south_gate', 'south_gate_plaza'],
 ];
 
 const ROAD_ADJ: Record<RoadNodeId, Array<{ id: RoadNodeId; dist: number }>> = (() => {
@@ -264,19 +284,52 @@ const DOOR_FACTION_MAP: Partial<Record<RoadNodeId, FactionId>> = {
   door_pyre: 'pyre',
 };
 
+const DOOR_BUILDING_MAP: Partial<Record<RoadNodeId, CastleBuildingId>> = {
+  door_keep: 'keep',
+  door_warCollege: 'warCollege',
+  door_treasury: 'treasury',
+  door_forge: 'forge',
+  door_masons: 'masons',
+  door_spire: 'spire',
+};
+
 const ALL_DESTINATION_NODES: RoadNodeId[] = [
   'door_keep',
-  'door_spire',
-  'door_forge',
   'door_warCollege',
-  'door_treasury',
-  'door_masons',
   'door_crownward',
-  'door_orcs',
+  'door_treasury',
+  'door_forge',
+  'door_masons',
+  'door_spire',
   'door_sylvan',
   'door_solar',
+  'door_orcs',
   'door_pyre',
   'south_gate',
+];
+
+const CRITTER_WALK_ANIM = {
+  ...DEFAULT_VILLAGER_WALK_ANIM,
+  pixelsPerCycle: 36,
+  bouncePx: 3.4,
+  swayRad: 0.07,
+  squashAmp: 0.09,
+};
+
+interface MeadowPocket {
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+}
+
+const MEADOW_POCKETS: MeadowPocket[] = [
+  { x: 545, y: 585, rx: 64, ry: 34 },
+  { x: 110, y: 610, rx: 40, ry: 44 },
+  { x: 305, y: 890, rx: 46, ry: 36 },
+  { x: 525, y: 865, rx: 50, ry: 38 },
+  { x: 105, y: 1410, rx: 48, ry: 42 },
+  { x: 595, y: 1435, rx: 64, ry: 42 },
 ];
 
 function findRoadPath(fromId: RoadNodeId, toId: RoadNodeId): RoadNodeId[] {
@@ -395,6 +448,19 @@ export interface VillagerStateSnapshot {
   yOffset: number;
 }
 
+export type CritterSpecies = 'sheep' | 'chicken';
+export type CritterState = 'grazing' | 'wandering' | 'returning';
+
+export interface CritterStateSnapshot {
+  species: CritterSpecies;
+  spriteKey: 'npc_sheep_walk' | 'npc_chicken_walk';
+  state: CritterState;
+  x: number;
+  y: number;
+  isHeld: boolean;
+  hopTimer: number;
+}
+
 interface KingdomNpc {
   spriteKey: 'npc_villager_a_walk' | 'npc_villager_b_walk';
   state: VillagerState;
@@ -413,7 +479,56 @@ interface KingdomNpc {
   scale: number;
   yOffset: number;
   anim: WalkAnimState;
+  isHeld: boolean;
+  liftY: number;
+  hopTimer: number;
+  landingTimer: number;
+  landingStartLift: number;
 }
+
+interface MeadowCritter {
+  species: CritterSpecies;
+  spriteKey: 'npc_sheep_walk' | 'npc_chicken_walk';
+  drawSize: number;
+  pocket: MeadowPocket;
+  state: CritterState;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facingLeft: boolean;
+  speedPx: number;
+  stateTimer: number;
+  anim: WalkAnimState;
+  isHeld: boolean;
+  liftY: number;
+  hopTimer: number;
+  landingTimer: number;
+  landingStartLift: number;
+}
+
+interface ComicBubble {
+  x: number;
+  y: number;
+  symbol: '!' | '♪' | '♥';
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface DustPuff {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+type HeldNpcTarget =
+  | { kind: 'villager'; npc: KingdomNpc }
+  | { kind: 'sheep' | 'chicken'; critter: MeadowCritter };
 
 interface UpgradeSpark {
   x: number;
@@ -442,10 +557,10 @@ export class CastleDioramaEngine {
   private paused = false;
 
   private readonly worldW = 840;
-  private readonly worldH = 1340;
+  private readonly worldH = 1620;
 
   private camX = 420;
-  private camY = 670;
+  private camY = 810;
   private zoom = 1;
   private panOffsetX = 0;
   private panOffsetY = 0;
@@ -459,7 +574,16 @@ export class CastleDioramaEngine {
   private panStartY = 0;
 
   private npcs: KingdomNpc[] = [];
+  private critters: MeadowCritter[] = [];
+  private bubbles: ComicBubble[] = [];
+  private dustPuffs: DustPuff[] = [];
   private sparks: UpgradeSpark[] = [];
+
+  private heldNpc: HeldNpcTarget | null = null;
+  private heldNpcDragging = false;
+  private heldOffsetX = 0;
+  private heldOffsetY = 0;
+  private hoveredNpc = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -474,6 +598,7 @@ export class CastleDioramaEngine {
     this.callbacks = callbacks;
 
     this.initVillagers();
+    this.initCritters();
     this.bindEvents();
     this.handleResize();
     this.lastTime = performance.now();
@@ -482,9 +607,37 @@ export class CastleDioramaEngine {
 
   private getUnlockedDestinations(): RoadNodeId[] {
     return ALL_DESTINATION_NODES.filter((id) => {
+      const bid = DOOR_BUILDING_MAP[id];
+      if (bid && !isBuildingUnlocked(bid, this.save)) return false;
       const fid = DOOR_FACTION_MAP[id];
-      return !fid || this.save.unlockedFactions.includes(fid);
+      if (fid && !this.save.unlockedFactions.includes(fid)) return false;
+      return true;
     });
+  }
+
+  private getUnlockedRoadNodes(): RoadNodeId[] {
+    const unlockedDoors = new Set(this.getUnlockedDestinations());
+    return (Object.keys(ROAD_NODES) as RoadNodeId[]).filter((id) => {
+      if (id.startsWith('door_') || id === 'south_gate') {
+        return unlockedDoors.has(id);
+      }
+      return true;
+    });
+  }
+
+  private findNearestUnlockedRoadNode(wx: number, wy: number): RoadNodeId {
+    const candidates = this.getUnlockedRoadNodes();
+    let bestId: RoadNodeId = 'upper_plaza';
+    let bestDist = Infinity;
+    for (const id of candidates) {
+      const p = ROAD_NODES[id];
+      const d = Math.hypot(wx - p.x, wy - p.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = id;
+      }
+    }
+    return bestId;
   }
 
   private pickNextUnlockedDestination(excludeId: RoadNodeId): RoadNodeId {
@@ -494,6 +647,10 @@ export class CastleDioramaEngine {
   }
 
   private initVillagers(): void {
+    const unlockedList = this.getUnlockedDestinations();
+    const unlockedSet = new Set(unlockedList);
+    const fallbackNode: RoadNodeId = unlockedList[0] ?? 'door_keep';
+
     const specs: Array<{
       spriteKey: 'npc_villager_a_walk' | 'npc_villager_b_walk';
       speedPx: number;
@@ -502,14 +659,17 @@ export class CastleDioramaEngine {
       progressFrac: number;
     }> = [
       { spriteKey: 'npc_villager_a_walk', speedPx: 48, phase: 0.0, startNode: 'door_keep', progressFrac: 0.28 },
-      { spriteKey: 'npc_villager_b_walk', speedPx: 45, phase: 0.35, startNode: 'door_treasury', progressFrac: 0.45 },
+      { spriteKey: 'npc_villager_b_walk', speedPx: 45, phase: 0.35, startNode: 'door_crownward', progressFrac: 0.45 },
       { spriteKey: 'npc_villager_a_walk', speedPx: 46, phase: 0.65, startNode: 'south_gate', progressFrac: 0.22 },
       { spriteKey: 'npc_villager_b_walk', speedPx: 43, phase: 0.8, startNode: 'door_warCollege', progressFrac: 0.58 },
     ];
 
-    this.npcs = specs.map((spec) => {
-      const targetNodeId = this.pickNextUnlockedDestination(spec.startNode);
-      const routeNodeIds = findRoadPath(spec.startNode, targetNodeId);
+    this.npcs = specs.map((spec, idx) => {
+      const startNode = unlockedSet.has(spec.startNode)
+        ? spec.startNode
+        : unlockedList[idx % Math.max(1, unlockedList.length)] ?? fallbackNode;
+      const targetNodeId = this.pickNextUnlockedDestination(startNode);
+      const routeNodeIds = findRoadPath(startNode, targetNodeId);
       const route = routeNodeIds.map((id) => ROAD_NODES[id]);
       const routeTotalLen = computeRouteLength(route);
       const routeDist = routeTotalLen * spec.progressFrac;
@@ -518,7 +678,7 @@ export class CastleDioramaEngine {
       return {
         spriteKey: spec.spriteKey,
         state: 'walking',
-        currentNodeId: spec.startNode,
+        currentNodeId: startNode,
         targetNodeId,
         routeNodeIds,
         route,
@@ -533,8 +693,92 @@ export class CastleDioramaEngine {
         scale: 1,
         yOffset: 0,
         anim: { phase: spec.phase, isMoving: true },
+        isHeld: false,
+        liftY: 0,
+        hopTimer: 0,
+        landingTimer: 0,
+        landingStartLift: 0,
       };
     });
+  }
+
+  private pickPointInPocket(pocket: MeadowPocket): Point2D {
+    const ang = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(Math.random()) * 0.78;
+    return {
+      x: pocket.x + Math.cos(ang) * pocket.rx * r,
+      y: pocket.y + Math.sin(ang) * pocket.ry * r,
+    };
+  }
+
+  private findNearestMeadowPocket(wx: number, wy: number): MeadowPocket {
+    let best = MEADOW_POCKETS[0];
+    let bestDist = Infinity;
+    for (const p of MEADOW_POCKETS) {
+      const d = Math.hypot(wx - p.x, wy - p.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private initCritters(): void {
+    const specs: Array<{
+      species: CritterSpecies;
+      pocketIdx: number;
+      offsetX: number;
+      offsetY: number;
+      phase: number;
+      facingLeft: boolean;
+    }> = [
+      { species: 'sheep', pocketIdx: 0, offsetX: -14, offsetY: -4, phase: 0.1, facingLeft: false },
+      { species: 'sheep', pocketIdx: 3, offsetX: 12, offsetY: 6, phase: 0.45, facingLeft: true },
+      { species: 'sheep', pocketIdx: 5, offsetX: -10, offsetY: 4, phase: 0.72, facingLeft: false },
+      { species: 'chicken', pocketIdx: 1, offsetX: 6, offsetY: -6, phase: 0.25, facingLeft: true },
+      { species: 'chicken', pocketIdx: 2, offsetX: -8, offsetY: 8, phase: 0.58, facingLeft: false },
+      { species: 'chicken', pocketIdx: 4, offsetX: 10, offsetY: -4, phase: 0.88, facingLeft: true },
+    ];
+
+    this.critters = specs.map((spec, idx) => {
+      const pocket = MEADOW_POCKETS[spec.pocketIdx] ?? MEADOW_POCKETS[0];
+      const startX = pocket.x + spec.offsetX;
+      const startY = pocket.y + spec.offsetY;
+      const isSheep = spec.species === 'sheep';
+      return {
+        species: spec.species,
+        spriteKey: isSheep ? 'npc_sheep_walk' : 'npc_chicken_walk',
+        drawSize: isSheep ? 42 : 30,
+        pocket,
+        state: idx % 2 === 0 ? 'grazing' : 'wandering',
+        x: startX,
+        y: startY,
+        targetX: startX + (spec.facingLeft ? -22 : 22),
+        targetY: startY + (idx % 2 === 0 ? 8 : -8),
+        facingLeft: spec.facingLeft,
+        speedPx: isSheep ? 26 : 34,
+        stateTimer: 1.2 + idx * 0.4,
+        anim: { phase: spec.phase, isMoving: idx % 2 !== 0 },
+        isHeld: false,
+        liftY: 0,
+        hopTimer: 0,
+        landingTimer: 0,
+        landingStartLift: 0,
+      };
+    });
+  }
+
+  public getCritterStates(): CritterStateSnapshot[] {
+    return this.critters.map((c) => ({
+      species: c.species,
+      spriteKey: c.spriteKey,
+      state: c.state,
+      x: c.x,
+      y: c.y,
+      isHeld: c.isHeld,
+      hopTimer: c.hopTimer,
+    }));
   }
 
   public getVillagerStates(): VillagerStateSnapshot[] {
@@ -641,15 +885,17 @@ export class CastleDioramaEngine {
     if (cssW < 640) {
       this.zoom = Math.min(vw / 740, vh / 1060);
       const visH = vh / Math.max(0.001, this.zoom);
-      const maxPanY = Math.max(0, (1190 - visH) * 0.5);
+      const minCamY = visH * 0.5;
+      const maxCamY = Math.max(minCamY, this.worldH - visH * 0.5);
+      const maxPanY = Math.max(0, maxCamY - minCamY);
       this.panOffsetX = 0;
-      this.panOffsetY = Math.max(-maxPanY, Math.min(maxPanY, this.panOffsetY));
+      this.panOffsetY = Math.max(0, Math.min(maxPanY, this.panOffsetY));
       this.camX = this.worldW / 2;
-      this.camY = 655 + this.panOffsetY;
+      this.camY = minCamY + this.panOffsetY;
       return;
     }
 
-    this.zoom = Math.min(vw / 840, vh / 1340);
+    this.zoom = Math.min(vw / 840, vh / 1620);
     this.panOffsetX = 0;
     this.panOffsetY = 0;
 
@@ -697,8 +943,9 @@ export class CastleDioramaEngine {
       const distToBody = dBody <= bodyR ? dBody : Infinity;
 
       const lv = this.save.castleLevels[id];
-      const nextCost = lv < def.maxLevel ? def.upgradeCosts[lv - 1] : null;
-      const affordable = nextCost ? canAfford(this.save.resources, nextCost) : false;
+      const unlocked = isBuildingUnlocked(id, this.save);
+      const nextCost = unlocked && lv < def.maxLevel ? def.upgradeCosts[lv - 1] : null;
+      const affordable = unlocked && nextCost ? canAfford(this.save.resources, nextCost) : false;
       let distToBadge = Infinity;
       if (affordable) {
         const { bx, by } = this.getBadgeCenter(id);
@@ -773,12 +1020,71 @@ export class CastleDioramaEngine {
     return bestId !== null ? { id: bestId, dist: bestDist } : null;
   }
 
+  private hitTestInteractiveNpc(wx: number, wy: number): HeldNpcTarget | null {
+    const hitR = 28;
+    let bestTarget: HeldNpcTarget | null = null;
+    let bestDist = Infinity;
+
+    for (const c of this.critters) {
+      const cy = c.y - c.liftY * 0.5;
+      const d = Math.hypot(wx - c.x, wy - cy);
+      if (d <= hitR && d < bestDist) {
+        bestDist = d;
+        bestTarget = { kind: c.species, critter: c };
+      }
+    }
+
+    for (const npc of this.npcs) {
+      if (npc.state === 'inside' || npc.alpha < 0.25) continue;
+      const ny = npc.y + npc.yOffset - npc.liftY * 0.5;
+      const d = Math.hypot(wx - npc.x, wy - ny);
+      if (d <= hitR && d < bestDist) {
+        bestDist = d;
+        bestTarget = { kind: 'villager', npc };
+      }
+    }
+
+    return bestTarget;
+  }
+
+  private spawnComicBubble(x: number, y: number, kind: 'sheep' | 'chicken' | 'villager'): void {
+    const symbols: Array<'!' | '♪' | '♥'> = ['!', '♪', '♥'];
+    const symbol = symbols[Math.floor(Math.random() * symbols.length)];
+    const color =
+      symbol === '♥' ? '#e54858' : symbol === '♪' ? '#2c7be5' : kind === 'villager' ? '#e67e22' : '#d97706';
+    this.bubbles.push({
+      x,
+      y,
+      symbol,
+      color,
+      life: 0.85,
+      maxLife: 0.85,
+    });
+  }
+
+  private spawnDustPuff(x: number, y: number): void {
+    for (let i = 0; i < 7; i++) {
+      const ang = (i / 7) * Math.PI * 2 + Math.random() * 0.35;
+      const spd = 24 + Math.random() * 34;
+      this.dustPuffs.push({
+        x: x + Math.cos(ang) * 4,
+        y: y + Math.sin(ang) * 2,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd * 0.45 - 12,
+        radius: 5 + Math.random() * 4,
+        life: 0.36,
+        maxLife: 0.36,
+      });
+    }
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     if (e.isPrimary === false || this.activePointerId !== null) return;
     this.activePointerId = e.pointerId ?? 0;
     if (e.pointerType === 'touch') {
       this.hoveredBuilding = null;
       this.hoveredMonument = null;
+      this.hoveredNpc = false;
     }
     this.isDragging = true;
     this.dragMoved = false;
@@ -786,38 +1092,95 @@ export class CastleDioramaEngine {
     this.dragStartY = e.clientY;
     this.panStartX = this.panOffsetX;
     this.panStartY = this.panOffsetY;
+
+    const world = this.screenToWorld(e.clientX, e.clientY);
+    const bHit = this.hitTestBuilding(world.x, world.y);
+    const mHit = this.hitTestFactionMonument(world.x, world.y);
+    if (!bHit && !mHit) {
+      const npcHit = this.hitTestInteractiveNpc(world.x, world.y);
+      if (npcHit) {
+        const entity = npcHit.kind === 'villager' ? npcHit.npc : npcHit.critter;
+        this.heldNpc = npcHit;
+        this.heldNpcDragging = false;
+        this.heldOffsetX = entity.x - world.x;
+        this.heldOffsetY = entity.y - world.y;
+      }
+    }
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch') {
+    if (e.pointerType !== 'touch' && !this.heldNpcDragging) {
       const world = this.screenToWorld(e.clientX, e.clientY);
       const bHit = this.hitTestBuilding(world.x, world.y);
       const mHit = this.hitTestFactionMonument(world.x, world.y);
       if (bHit && (!mHit || bHit.dist <= mHit.dist)) {
         this.hoveredBuilding = bHit.id;
         this.hoveredMonument = null;
+        this.hoveredNpc = false;
       } else if (mHit) {
         this.hoveredBuilding = null;
         this.hoveredMonument = mHit.id;
+        this.hoveredNpc = false;
       } else {
         this.hoveredBuilding = null;
         this.hoveredMonument = null;
+        this.hoveredNpc = this.hitTestInteractiveNpc(world.x, world.y) !== null;
       }
-      this.canvas.style.cursor = this.hoveredBuilding || this.hoveredMonument ? 'pointer' : 'default';
+      this.canvas.style.cursor =
+        this.hoveredBuilding || this.hoveredMonument
+          ? 'pointer'
+          : this.hoveredNpc
+          ? 'grab'
+          : 'default';
     }
 
     if (!this.isDragging || (e.pointerId ?? 0) !== this.activePointerId) return;
     const dx = e.clientX - this.dragStartX;
     const dy = e.clientY - this.dragStartY;
-    if (Math.hypot(dx, dy) > 20) {
+    const dragDist = Math.hypot(dx, dy);
+
+    if (this.heldNpc) {
+      const entity = this.heldNpc.kind === 'villager' ? this.heldNpc.npc : this.heldNpc.critter;
+      if (!this.heldNpcDragging && dragDist > 14) {
+        this.heldNpcDragging = true;
+        this.dragMoved = true;
+        entity.isHeld = true;
+        entity.liftY = 26;
+        entity.landingTimer = 0;
+        entity.hopTimer = 0;
+        entity.anim.isMoving = true;
+        if (this.heldNpc.kind === 'villager') {
+          this.heldNpc.npc.state = 'walking';
+          this.heldNpc.npc.alpha = 1;
+          this.heldNpc.npc.scale = 1;
+          this.heldNpc.npc.yOffset = 0;
+        }
+        this.canvas.style.cursor = 'grabbing';
+        soundEngine.playCritterPoke(this.heldNpc.kind);
+      }
+      if (this.heldNpcDragging) {
+        const world = this.screenToWorld(e.clientX, e.clientY);
+        const prevX = entity.x;
+        entity.x = Math.max(40, Math.min(this.worldW - 40, world.x + this.heldOffsetX));
+        entity.y = Math.max(120, Math.min(this.worldH - 40, world.y + this.heldOffsetY));
+        if (Math.abs(entity.x - prevX) > 1.5) {
+          entity.facingLeft = entity.x < prevX;
+        }
+      }
+      return;
+    }
+
+    if (dragDist > 20) {
       this.dragMoved = true;
       const { cssW, dpr } = this.getCssViewport();
       if (cssW < 640) {
         const visH = this.canvas.height / Math.max(0.001, this.zoom);
-        const maxPanY = Math.max(0, (1190 - visH) * 0.5);
+        const minCamY = visH * 0.5;
+        const maxCamY = Math.max(minCamY, this.worldH - visH * 0.5);
+        const maxPanY = Math.max(0, maxCamY - minCamY);
         this.panOffsetX = 0;
         this.panOffsetY = Math.max(
-          -maxPanY,
+          0,
           Math.min(maxPanY, this.panStartY - (dy * dpr) / this.zoom)
         );
       } else {
@@ -827,10 +1190,94 @@ export class CastleDioramaEngine {
     }
   };
 
+  private releaseHeldNpc(wasDragged: boolean): void {
+    const held = this.heldNpc;
+    this.heldNpc = null;
+    this.heldNpcDragging = false;
+    if (!held) return;
+
+    const entity = held.kind === 'villager' ? held.npc : held.critter;
+    entity.isHeld = false;
+
+    if (!wasDragged) {
+      entity.hopTimer = 0.42;
+      this.spawnComicBubble(entity.x, entity.y - 34, held.kind);
+      soundEngine.playCritterPoke(held.kind);
+      return;
+    }
+
+    entity.landingStartLift = Math.max(18, entity.liftY);
+    entity.landingTimer = 0.36;
+    entity.liftY = 0;
+    this.spawnDustPuff(entity.x, entity.y + 8);
+    this.canvas.style.cursor = 'default';
+
+    if (held.kind === 'villager') {
+      const npc = held.npc;
+      const unlockedDoors = this.getUnlockedDestinations().filter((id) => id.startsWith('door_'));
+      let bestDoor: RoadNodeId | null = null;
+      let bestDoorDist = 55;
+      for (const doorId of unlockedDoors) {
+        const dp = ROAD_NODES[doorId];
+        const d = Math.hypot(npc.x - dp.x, npc.y - dp.y);
+        if (d <= bestDoorDist) {
+          bestDoorDist = d;
+          bestDoor = doorId;
+        }
+      }
+
+      if (bestDoor) {
+        npc.currentNodeId = bestDoor;
+        npc.targetNodeId = bestDoor;
+        npc.routeNodeIds = [bestDoor];
+        npc.route = [ROAD_NODES[bestDoor]];
+        npc.routeDist = 0;
+        npc.routeTotalLen = 0;
+        npc.state = 'entering';
+        npc.stateTimer = 0.35;
+        npc.anim.isMoving = false;
+        npc.facingLeft = ROAD_NODES[bestDoor].x < npc.x;
+        return;
+      }
+
+      const nearestNode = this.findNearestUnlockedRoadNode(npc.x, npc.y);
+      const nextDest = this.pickNextUnlockedDestination(nearestNode);
+      const pathIds = findRoadPath(nearestNode, nextDest);
+      npc.currentNodeId = nearestNode;
+      npc.targetNodeId = nextDest;
+      npc.routeNodeIds = pathIds;
+      npc.route = [{ x: npc.x, y: npc.y }, ...pathIds.map((id) => ROAD_NODES[id])];
+      npc.routeDist = 0;
+      npc.routeTotalLen = computeRouteLength(npc.route);
+      npc.state = 'walking';
+      npc.alpha = 1;
+      npc.scale = 1;
+      npc.yOffset = 0;
+      npc.anim.isMoving = true;
+    } else {
+      const critter = held.critter;
+      const nearestPocket = this.findNearestMeadowPocket(critter.x, critter.y);
+      critter.pocket = nearestPocket;
+      const dest = this.pickPointInPocket(nearestPocket);
+      critter.targetX = dest.x;
+      critter.targetY = dest.y;
+      critter.state = 'returning';
+      critter.anim.isMoving = true;
+      critter.facingLeft = dest.x < critter.x;
+    }
+  }
+
   private onPointerUp = (e: PointerEvent): void => {
     if (!this.isDragging || (e.pointerId ?? 0) !== this.activePointerId) return;
     this.isDragging = false;
     this.activePointerId = null;
+
+    if (this.heldNpc) {
+      const wasDragged = this.heldNpcDragging;
+      this.releaseHeldNpc(wasDragged);
+      return;
+    }
+
     if (!this.dragMoved) {
       const world = this.screenToWorld(e.clientX, e.clientY);
       const bHit = this.hitTestBuilding(world.x, world.y);
@@ -849,6 +1296,9 @@ export class CastleDioramaEngine {
 
   private onPointerCancel = (e: PointerEvent): void => {
     if ((e.pointerId ?? 0) === this.activePointerId) {
+      if (this.heldNpc) {
+        this.releaseHeldNpc(this.heldNpcDragging);
+      }
       this.isDragging = false;
       this.dragMoved = false;
       this.activePointerId = null;
@@ -860,6 +1310,14 @@ export class CastleDioramaEngine {
     this.elapsed += dt;
 
     for (const npc of this.npcs) {
+      if (npc.hopTimer > 0) npc.hopTimer = Math.max(0, npc.hopTimer - dt);
+      if (npc.landingTimer > 0) npc.landingTimer = Math.max(0, npc.landingTimer - dt);
+
+      if (npc.isHeld) {
+        advanceWalkState(npc.anim, 110 * dt, DEFAULT_VILLAGER_WALK_ANIM);
+        continue;
+      }
+
       if (npc.state === 'walking') {
         const distMoved = npc.speedPx * dt;
         npc.routeDist += distMoved;
@@ -886,6 +1344,12 @@ export class CastleDioramaEngine {
           }
         }
       } else if (npc.state === 'entering') {
+        const doorPt = ROAD_NODES[npc.currentNodeId];
+        if (doorPt) {
+          const lerp = Math.min(1, dt * 12);
+          npc.x += (doorPt.x - npc.x) * lerp;
+          npc.y += (doorPt.y - npc.y) * lerp;
+        }
         npc.stateTimer -= dt;
         const p = Math.min(1, Math.max(0, 1 - npc.stateTimer / 0.35));
         npc.alpha = 1 - p;
@@ -938,6 +1402,69 @@ export class CastleDioramaEngine {
       }
     }
 
+    for (const c of this.critters) {
+      if (c.hopTimer > 0) c.hopTimer = Math.max(0, c.hopTimer - dt);
+      if (c.landingTimer > 0) c.landingTimer = Math.max(0, c.landingTimer - dt);
+
+      if (c.isHeld) {
+        advanceWalkState(c.anim, 95 * dt, CRITTER_WALK_ANIM);
+        continue;
+      }
+
+      if (c.state === 'grazing') {
+        c.anim.isMoving = false;
+        c.stateTimer -= dt;
+        if (c.stateTimer <= 0) {
+          const dest = this.pickPointInPocket(c.pocket);
+          c.targetX = dest.x;
+          c.targetY = dest.y;
+          c.state = 'wandering';
+          c.anim.isMoving = true;
+          if (Math.abs(dest.x - c.x) > 1.5) {
+            c.facingLeft = dest.x < c.x;
+          }
+        }
+      } else {
+        const speed = c.state === 'returning' ? 68 : c.speedPx;
+        const dx = c.targetX - c.x;
+        const dy = c.targetY - c.y;
+        const dist = Math.hypot(dx, dy);
+        const stepDist = speed * dt;
+        if (dist <= Math.max(2, stepDist)) {
+          c.x = c.targetX;
+          c.y = c.targetY;
+          c.state = 'grazing';
+          c.stateTimer = 1.4 + Math.random() * 2.2;
+          c.anim.isMoving = false;
+        } else {
+          const inv = 1 / dist;
+          c.x += dx * inv * stepDist;
+          c.y += dy * inv * stepDist;
+          if (Math.abs(dx * inv) > 0.05) {
+            c.facingLeft = dx < 0;
+          }
+          advanceWalkState(c.anim, stepDist, CRITTER_WALK_ANIM);
+        }
+      }
+    }
+
+    for (let i = this.bubbles.length - 1; i >= 0; i--) {
+      const b = this.bubbles[i];
+      b.life -= dt;
+      b.y -= 26 * dt;
+      if (b.life <= 0) this.bubbles.splice(i, 1);
+    }
+
+    for (let i = this.dustPuffs.length - 1; i >= 0; i--) {
+      const dp = this.dustPuffs[i];
+      dp.life -= dt;
+      dp.x += dp.vx * dt;
+      dp.y += dp.vy * dt;
+      dp.vx *= 0.92;
+      dp.vy *= 0.92;
+      if (dp.life <= 0) this.dustPuffs.splice(i, 1);
+    }
+
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const sp = this.sparks[i];
       sp.life -= dt;
@@ -984,8 +1511,10 @@ export class CastleDioramaEngine {
     ctx.translate(-this.camX, -this.camY);
 
     this.drawPaintedBackdrop(ctx);
+    this.drawDustPuffs(ctx);
     this.drawDepthSortedWorld(ctx);
     this.drawLabelsOverlay(ctx);
+    this.drawComicBubbles(ctx);
     this.drawUpgradeSparks(ctx);
     this.drawClouds(ctx);
 
@@ -1003,7 +1532,7 @@ export class CastleDioramaEngine {
     const visTop = this.camY - visH * 0.5;
     const visBottom = this.camY + visH * 0.5;
 
-    // Seamless mirrored meadow continuation above y=0 or below y=1340 on tall portrait viewports
+    // Seamless mirrored meadow continuation above y=0 or below worldH (1620) on tall viewports
     if (visTop < 0) {
       const stripH = Math.ceil(-visTop) + 4;
       const srcStrip = Math.min(120, bgImg.height);
@@ -1044,6 +1573,125 @@ export class CastleDioramaEngine {
     ctx.fillRect(drawX + drawW - fadeW - 2, visTop - 10, fadeW + 4, visBottom - visTop + 20);
   }
 
+  private drawInteractiveActor(
+    ctx: CanvasRenderingContext2D,
+    params: {
+      x: number;
+      y: number;
+      yOffset: number;
+      alpha: number;
+      scale: number;
+      drawSize: number;
+      spriteKey: string;
+      facingLeft: boolean;
+      anim: WalkAnimState;
+      walkCfg: typeof DEFAULT_VILLAGER_WALK_ANIM;
+      isHeld: boolean;
+      liftY: number;
+      hopTimer: number;
+      landingTimer: number;
+      landingStartLift: number;
+      fallbackColor: string;
+    }
+  ): void {
+    const {
+      x,
+      y,
+      yOffset,
+      alpha,
+      scale,
+      drawSize,
+      spriteKey,
+      facingLeft,
+      anim,
+      walkCfg,
+      isHeld,
+      liftY,
+      hopTimer,
+      landingTimer,
+      landingStartLift,
+      fallbackColor,
+    } = params;
+
+    let totalLift = isHeld ? liftY : 0;
+    let sx = scale;
+    let sy = scale;
+    let wiggleRot = 0;
+
+    if (hopTimer > 0) {
+      const p = 1 - hopTimer / 0.42;
+      totalLift += Math.sin(p * Math.PI) * 18;
+      const squash = p < 0.18 ? -0.18 * (1 - p / 0.18) : Math.sin(p * Math.PI) * 0.14;
+      sx *= 1 - squash;
+      sy *= 1 + squash;
+    }
+
+    if (landingTimer > 0) {
+      const p = 1 - landingTimer / 0.36;
+      if (p < 0.35) {
+        const dropFrac = p / 0.35;
+        totalLift += landingStartLift * (1 - dropFrac) * (1 - dropFrac);
+      } else {
+        const bounceP = (p - 0.35) / 0.65;
+        const squash = Math.sin(bounceP * Math.PI * 1.5) * (1 - bounceP) * 0.24;
+        sx *= 1 + squash;
+        sy *= 1 - squash * 0.9;
+      }
+    }
+
+    if (isHeld) {
+      wiggleRot = Math.sin(this.elapsed * 18) * 0.14;
+      sx *= 1.04;
+      sy *= 1.04;
+    }
+
+    const groundY = y + 13 + yOffset;
+    if (totalLift > 1) {
+      const shadowScale = Math.max(0.45, 1 - totalLift / 75);
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.26;
+      ctx.fillStyle = '#1a120c';
+      ctx.beginPath();
+      ctx.ellipse(x + 5, groundY + 2, 13 * shadowScale, 5.5 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const anchorY = groundY - totalLift;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, anchorY);
+    ctx.rotate(wiggleRot);
+    ctx.scale(sx, sy);
+    ctx.translate(-x, -anchorY);
+
+    const sheet = spriteRegistry.get(spriteKey);
+    if (sheet && sheet.width >= walkCfg.frameCount) {
+      drawAnimatedWalkSprite(
+        ctx,
+        sheet,
+        x,
+        anchorY,
+        drawSize,
+        facingLeft,
+        anim,
+        walkCfg,
+        totalLift > 1 ? { shadowScale: 0, disableSecondaryMotion: isHeld } : undefined
+      );
+    } else {
+      const bob = anim.isMoving ? Math.sin(this.elapsed * 9) * 2 : 0;
+      ctx.fillStyle = fallbackColor;
+      ctx.strokeStyle = '#2a1d17';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(x, y + yOffset - totalLift + bob, Math.max(6, drawSize * 0.2), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   private drawDepthSortedWorld(ctx: CanvasRenderingContext2D): void {
     type DrawItem = { y: number; draw: () => void };
     const items: DrawItem[] = [];
@@ -1052,40 +1700,52 @@ export class CastleDioramaEngine {
     for (const npc of this.npcs) {
       if (npc.state === 'inside') continue;
       items.push({
-        y: npc.y + 12,
-        draw: () => {
-          const anchorY = npc.y + 13 + npc.yOffset;
-          ctx.save();
-          ctx.globalAlpha = npc.alpha;
-          ctx.translate(npc.x, anchorY);
-          ctx.scale(npc.scale, npc.scale);
-          ctx.translate(-npc.x, -anchorY);
+        y: npc.isHeld ? 99999 : npc.y + 12,
+        draw: () =>
+          this.drawInteractiveActor(ctx, {
+            x: npc.x,
+            y: npc.y,
+            yOffset: npc.yOffset,
+            alpha: npc.alpha,
+            scale: npc.scale,
+            drawSize: 46,
+            spriteKey: npc.spriteKey,
+            facingLeft: npc.facingLeft,
+            anim: npc.anim,
+            walkCfg: DEFAULT_VILLAGER_WALK_ANIM,
+            isHeld: npc.isHeld,
+            liftY: npc.liftY,
+            hopTimer: npc.hopTimer,
+            landingTimer: npc.landingTimer,
+            landingStartLift: npc.landingStartLift,
+            fallbackColor: '#48a868',
+          }),
+      });
+    }
 
-          const sheet = spriteRegistry.get(npc.spriteKey);
-          if (sheet && sheet.width >= DEFAULT_VILLAGER_WALK_ANIM.frameCount) {
-            drawAnimatedWalkSprite(
-              ctx,
-              sheet,
-              npc.x,
-              anchorY,
-              46,
-              npc.facingLeft,
-              npc.anim,
-              DEFAULT_VILLAGER_WALK_ANIM
-            );
-          } else {
-            const bob = Math.sin(this.elapsed * 9) * 2;
-            ctx.fillStyle = '#48a868';
-            ctx.strokeStyle = '#2a1d17';
-            ctx.lineWidth = 2.2;
-            ctx.beginPath();
-            ctx.arc(npc.x, npc.y + npc.yOffset + bob, 9, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-          }
-
-          ctx.restore();
-        },
+    // 2. Meadow Sheep & Chickens
+    for (const c of this.critters) {
+      items.push({
+        y: c.isHeld ? 99999 : c.y + 10,
+        draw: () =>
+          this.drawInteractiveActor(ctx, {
+            x: c.x,
+            y: c.y,
+            yOffset: 0,
+            alpha: 1,
+            scale: 1,
+            drawSize: c.drawSize,
+            spriteKey: c.spriteKey,
+            facingLeft: c.facingLeft,
+            anim: c.anim,
+            walkCfg: CRITTER_WALK_ANIM,
+            isHeld: c.isHeld,
+            liftY: c.liftY,
+            hopTimer: c.hopTimer,
+            landingTimer: c.landingTimer,
+            landingStartLift: c.landingStartLift,
+            fallbackColor: c.species === 'sheep' ? '#f7f4ec' : '#f4c552',
+          }),
       });
     }
 
@@ -1311,7 +1971,61 @@ export class CastleDioramaEngine {
     ctx.restore();
   }
 
+  private drawLockedBuildingPad(ctx: CanvasRenderingContext2D, id: CastleBuildingId): void {
+    const def = CASTLE_BUILDINGS[id];
+    const { x, y } = def.courtyardPos;
+    const isSelected = this.selectedBuilding === id;
+    const isHovered = this.hoveredBuilding === id;
+    const mobileScale = this.getMobileBuildingScale();
+    const rx = 56 * mobileScale;
+    const ry = 32 * mobileScale;
+
+    ctx.save();
+    // Stone construction-site foundation pad
+    ctx.fillStyle = 'rgba(20, 14, 10, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(x + 3, y + 6, rx + 5, ry + 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = isSelected ? '#b3a182' : '#9c8c71';
+    ctx.strokeStyle = isSelected ? '#ffd54f' : isHovered ? '#fff3b0' : '#3a2a1e';
+    ctx.lineWidth = isSelected ? 3.5 : isHovered ? 2.8 : 2.5;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.setLineDash([6, 5]);
+    ctx.strokeStyle = 'rgba(72, 56, 38, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx * 0.78, ry * 0.76, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Medallion + icon_lock
+    const badgeR = 19 * mobileScale;
+    ctx.fillStyle = 'rgba(22, 18, 22, 0.9)';
+    ctx.beginPath();
+    ctx.arc(x, y - 4, badgeR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isSelected ? '#ffd54f' : 'rgba(255, 224, 150, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const lockImg = spriteRegistry.get('icon_lock');
+    if (lockImg && lockImg.width > 0) {
+      const sz = 24 * mobileScale;
+      ctx.drawImage(lockImg, x - sz / 2, y - 4 - sz / 2, sz, sz);
+    }
+    ctx.restore();
+  }
+
   private drawSingleBuilding(ctx: CanvasRenderingContext2D, id: CastleBuildingId): void {
+    if (!isBuildingUnlocked(id, this.save)) {
+      this.drawLockedBuildingPad(ctx, id);
+      return;
+    }
     const def = CASTLE_BUILDINGS[id];
     const lv = this.save.castleLevels[id];
     const { x, y } = def.courtyardPos;
@@ -1499,8 +2213,11 @@ export class CastleDioramaEngine {
   private getBuildingPillY(id: CastleBuildingId, lv: number): number {
     const def = CASTLE_BUILDINGS[id];
     const { y } = def.courtyardPos;
-    const isKeep = id === 'keep';
     const mobileScale = this.getMobileBuildingScale();
+    if (!isBuildingUnlocked(id, this.save)) {
+      return y + 38 * mobileScale;
+    }
+    const isKeep = id === 'keep';
     const targetBaseWidth = (isKeep ? 148 + (lv - 1) * 9 : 112 + (lv - 1) * 5.5) * mobileScale;
     const spriteKey = getCastleBuildingSpriteKey(id, lv);
     const metric = getBuildingMetric(spriteKey, 256);
@@ -1542,33 +2259,71 @@ export class CastleDioramaEngine {
     for (const id of ids) {
       const def = CASTLE_BUILDINGS[id];
       const lv = this.save.castleLevels[id];
+      const unlocked = isBuildingUnlocked(id, this.save);
       const { x } = def.courtyardPos;
       const isSelected = this.selectedBuilding === id;
-      const nextCost = lv < def.maxLevel ? def.upgradeCosts[lv - 1] : null;
-      const affordable = nextCost ? canAfford(this.save.resources, nextCost) : false;
+      const nextCost = unlocked && lv < def.maxLevel ? def.upgradeCosts[lv - 1] : null;
+      const affordable = unlocked && nextCost ? canAfford(this.save.resources, nextCost) : false;
 
       ctx.font = `bold ${bFont}px system-ui, sans-serif`;
-      const label = `${def.name} Lv.${lv}`;
-      const textW = ctx.measureText(label).width;
-      const pillW = textW + bPadX;
-      const pillX = Math.max(
-        visLeft + edgePad,
-        Math.min(visRight - edgePad - pillW, x - pillW / 2)
-      );
-      const pillY = this.getBuildingPillY(id, lv);
+      if (unlocked) {
+        const label = `${def.name} Lv.${lv}`;
+        const textW = ctx.measureText(label).width;
+        const pillW = textW + bPadX;
+        const pillX = Math.max(
+          visLeft + edgePad,
+          Math.min(visRight - edgePad - pillW, x - pillW / 2)
+        );
+        const pillY = this.getBuildingPillY(id, lv);
 
-      ctx.fillStyle = isSelected ? 'rgba(42, 30, 18, 0.94)' : 'rgba(24, 22, 28, 0.82)';
-      ctx.beginPath();
-      ctx.roundRect(pillX, pillY, pillW, bPillH, bPillH / 2);
-      ctx.fill();
-      ctx.strokeStyle = isSelected ? '#ffd54f' : 'rgba(255,255,255,0.2)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+        ctx.fillStyle = isSelected ? 'rgba(42, 30, 18, 0.94)' : 'rgba(24, 22, 28, 0.82)';
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, bPillH, bPillH / 2);
+        ctx.fill();
+        ctx.strokeStyle = isSelected ? '#ffd54f' : 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
 
-      ctx.fillStyle = '#fff8e7';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, pillX + pillW / 2, pillY + bPillH / 2 + 0.5);
+        ctx.fillStyle = '#fff8e7';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, pillX + pillW / 2, pillY + bPillH / 2 + 0.5);
+      } else {
+        const label = `Keep Lv.${def.requiredKeepLevel}`;
+        const lockImg = spriteRegistry.get('icon_lock');
+        const hasLock = Boolean(lockImg && lockImg.width > 0);
+        const lockSz = Math.max(13, Math.round(bFont * 1.05));
+        const gap = hasLock ? 4 : 0;
+        const textW = ctx.measureText(label).width;
+        const contentW = (hasLock ? lockSz : 0) + gap + textW;
+        const pillW = contentW + bPadX;
+        const pillX = Math.max(
+          visLeft + edgePad,
+          Math.min(visRight - edgePad - pillW, x - pillW / 2)
+        );
+        const pillY = this.getBuildingPillY(id, lv);
+
+        ctx.fillStyle = isSelected ? 'rgba(42, 30, 18, 0.94)' : 'rgba(20, 18, 22, 0.86)';
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, bPillH, bPillH / 2);
+        ctx.fill();
+        ctx.strokeStyle = isSelected ? '#ffd54f' : 'rgba(245, 194, 92, 0.42)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        const startX = pillX + (pillW - contentW) / 2;
+        if (hasLock && lockImg) {
+          ctx.drawImage(lockImg, startX, pillY + (bPillH - lockSz) / 2, lockSz, lockSz);
+        }
+        ctx.fillStyle = '#f3d9a4';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          label,
+          startX + (hasLock ? lockSz + gap : 0),
+          pillY + bPillH / 2 + 0.5
+        );
+      }
 
       if (affordable) {
         const bounce = Math.sin(this.elapsed * 5.5) * 4;
@@ -1625,6 +2380,47 @@ export class CastleDioramaEngine {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(m.label, startX + (hasIcon ? iconSize + gap : 0), pillY + mPillH / 2 + 0.5);
+    }
+  }
+
+  private drawDustPuffs(ctx: CanvasRenderingContext2D): void {
+    for (const dp of this.dustPuffs) {
+      const t = Math.max(0, dp.life / dp.maxLife);
+      ctx.save();
+      ctx.globalAlpha = t * 0.55;
+      ctx.fillStyle = '#ebe1cc';
+      ctx.beginPath();
+      ctx.arc(dp.x, dp.y, dp.radius * (1.35 - t * 0.35), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawComicBubbles(ctx: CanvasRenderingContext2D): void {
+    for (const b of this.bubbles) {
+      const p = 1 - b.life / b.maxLife;
+      const alpha = p < 0.2 ? p / 0.2 : Math.max(0, (1 - p) / 0.8);
+      const popScale = p < 0.18 ? 0.7 + (p / 0.18) * 0.42 : 1.0;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(b.x, b.y);
+      ctx.scale(popScale, popScale);
+
+      ctx.fillStyle = '#fff8e7';
+      ctx.strokeStyle = '#2a1d17';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-13, -13, 26, 22, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = b.color;
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.symbol, 0, -1.5);
+      ctx.restore();
     }
   }
 

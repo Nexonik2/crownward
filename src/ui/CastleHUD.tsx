@@ -10,6 +10,7 @@ import {
   getCardStatsAtLevel,
   getCastleBuildingSpriteKey,
   getCheckpointBaselineSummary,
+  isBuildingUnlocked,
   isWorldUnlocked,
   RESOURCE_META,
   ROYAL_BLESSINGS,
@@ -230,11 +231,19 @@ interface CastleHUDProps {
   selectedBuilding: CastleBuildingId | null;
   selectedLockedFaction?: FactionId | null;
   openCardsFactionReq?: { faction: FactionId; nonce: number } | null;
-  audioMuted: boolean;
+  audioMuted?: boolean;
+  musicMuted?: boolean;
+  sfxMuted?: boolean;
   canFullscreen?: boolean;
   isFullscreen?: boolean;
+  startingExpedition?: boolean;
   onToggleFullscreen?: () => void;
-  onToggleAudio: () => void;
+  onToggleAudio?: () => void;
+  onToggleMusicMuted?: () => void;
+  onToggleSfxMuted?: () => void;
+  onDismissCastleHint?: () => void;
+  onOpenCardsModal?: () => void;
+  onOpenArmoryModal?: () => void;
   onToggleGender: (gender: MonarchGender) => void;
   onUpgradeBuilding: (id: CastleBuildingId) => void;
   onSelectKit: (kitId: RoyalKitId) => void;
@@ -420,10 +429,18 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   selectedLockedFaction = null,
   openCardsFactionReq,
   audioMuted,
+  musicMuted,
+  sfxMuted,
   canFullscreen = false,
   isFullscreen = false,
+  startingExpedition = false,
   onToggleFullscreen,
   onToggleAudio,
+  onToggleMusicMuted,
+  onToggleSfxMuted,
+  onDismissCastleHint,
+  onOpenCardsModal,
+  onOpenArmoryModal,
   onToggleGender,
   onUpgradeBuilding,
   onSelectKit,
@@ -439,6 +456,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   onSelectBuilding,
 }) => {
   const [modal, setModal] = useState<'none' | 'armory' | 'cards' | 'expeditions'>('none');
+  const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
+  const audioWrapRef = useRef<HTMLDivElement | null>(null);
   const lastHandledCardsReqNonceRef = useRef<number>(0);
   const [deckFilterTab, setDeckFilterTab] = useState<DeckFilterTab>('all');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
@@ -513,14 +532,37 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   }, [modal, armoryInfo, cardInfoId, showWaveStarsInfo]);
 
   useEffect(() => {
+    if (!audioPopoverOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (audioWrapRef.current && !audioWrapRef.current.contains(e.target as Node)) {
+        setAudioPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAudioPopoverOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [audioPopoverOpen]);
+
+  useEffect(() => {
+    if (modal !== 'none') setAudioPopoverOpen(false);
+  }, [modal]);
+
+  useEffect(() => {
     if (!openCardsFactionReq) return;
     if (openCardsFactionReq.nonce === lastHandledCardsReqNonceRef.current) return;
     lastHandledCardsReqNonceRef.current = openCardsFactionReq.nonce;
     onDismissLockedFaction?.();
     setDeckFilterTab(openCardsFactionReq.faction);
+    onOpenCardsModal?.();
     setModal('cards');
     onConsumeOpenCardsReq?.();
-  }, [openCardsFactionReq, onDismissLockedFaction, onConsumeOpenCardsReq]);
+  }, [openCardsFactionReq, onDismissLockedFaction, onConsumeOpenCardsReq, onOpenCardsModal]);
 
   useEffect(() => {
     if (modal !== 'expeditions' || selectedWorldId !== null) return;
@@ -533,13 +575,72 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
 
   const kingdomScore = computeKingdomScore(save);
   const bDef = selectedBuilding ? CASTLE_BUILDINGS[selectedBuilding] : null;
+  const bUnlocked = selectedBuilding ? isBuildingUnlocked(selectedBuilding, save) : true;
   const bLevel = selectedBuilding ? save.castleLevels[selectedBuilding] : 1;
   const bNextCost =
-    bDef && bLevel < bDef.maxLevel ? bDef.upgradeCosts[bLevel - 1] : null;
+    bDef && bUnlocked && bLevel < bDef.maxLevel ? bDef.upgradeCosts[bLevel - 1] : null;
   const bAffordable = bNextCost ? canAfford(save.resources, bNextCost) : false;
 
+  const forgeUnlocked = isBuildingUnlocked('forge', save);
+  const spireUnlocked = isBuildingUnlocked('spire', save);
   const maxBlessingSlots =
-    save.castleLevels.spire >= 4 ? 3 : save.castleLevels.spire >= 3 ? 2 : save.castleLevels.spire >= 2 ? 1 : 0;
+    !spireUnlocked
+      ? 0
+      : save.castleLevels.spire >= 4
+      ? 3
+      : save.castleLevels.spire >= 3
+      ? 2
+      : save.castleLevels.spire >= 2
+      ? 1
+      : 0;
+
+  const effectiveMusicMuted =
+    musicMuted ?? audioMuted ?? save.userMusicMuted ?? save.userAudioMuted;
+  const effectiveSfxMuted =
+    sfxMuted ?? audioMuted ?? save.userSfxMuted ?? save.userAudioMuted;
+  const anyAudioMuted = effectiveMusicMuted && effectiveSfxMuted;
+  const handleMusicToggle = onToggleMusicMuted ?? onToggleAudio;
+  const handleSfxToggle = onToggleSfxMuted ?? onToggleAudio;
+
+  const hasActionableCard = ALL_CARD_IDS.some((cardId) => {
+    const def = CARD_DEFS[cardId];
+    if (!save.unlockedFactions.includes(def.faction)) return false;
+    const unlocked = save.unlockedCards.includes(cardId);
+    if (!unlocked) {
+      return (
+        Boolean(def.unlockCost) &&
+        save.resources.coins >= def.unlockCost!.coins &&
+        save.resources.gems >= def.unlockCost!.gems
+      );
+    }
+    const lv = save.cardLevels[cardId] ?? 1;
+    if (lv >= 5 || lv >= maxCardLevelByWC) return false;
+    const cost = def.upgradeCosts[lv - 1];
+    return (
+      Boolean(cost) &&
+      save.resources.coins >= cost.coins &&
+      save.resources.gems >= cost.gems
+    );
+  });
+
+  const equippedKitLv = ROYAL_KITS[save.equippedKit].unlockForgeLevel;
+  const hasHigherUnlockedKit =
+    forgeUnlocked &&
+    (Object.keys(ROYAL_KITS) as RoyalKitId[]).some(
+      (k) =>
+        save.castleLevels.forge >= ROYAL_KITS[k].unlockForgeLevel &&
+        ROYAL_KITS[k].unlockForgeLevel > equippedKitLv
+    );
+  const hasEmptyBlessingSlot =
+    spireUnlocked &&
+    save.equippedBlessings.length < maxBlessingSlots &&
+    ROYAL_BLESSINGS.some(
+      (b) =>
+        save.castleLevels.spire >= b.unlockSpireLevel &&
+        !save.equippedBlessings.includes(b.id)
+    );
+  const hasActionableArmory = hasHigherUnlockedKit || hasEmptyBlessingSlot;
+  const isFirstBattle = save.stats.runsCompleted === 0;
 
   return (
     <div className="hud-overlay">
@@ -554,19 +655,56 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           ))}
         </div>
 
-        <div className="pill-group pointer-auto">
+        <div className="pill-group castle-top-right pointer-auto">
           <div className="hud-pill gold" title="Kingdom Leaderboard Score">
             <GameIcon id="trophy" size={18} />
             <span className="score-label">Score</span>
             <span>{kingdomScore}</span>
           </div>
-          <button
-            className="btn btn-icon castle-audio-btn"
-            onClick={onToggleAudio}
-            aria-label={audioMuted ? 'Unmute audio' : 'Mute audio'}
-          >
-            <GameIcon id={audioMuted ? 'audio_off' : 'audio_on'} size={18} />
-          </button>
+          <div className="castle-audio-wrap" ref={audioWrapRef}>
+            <button
+              type="button"
+              className={`btn btn-icon castle-audio-btn ${audioPopoverOpen ? 'is-open' : ''}`}
+              onClick={() => {
+                soundEngine.playUiTap('tab');
+                setAudioPopoverOpen((v) => !v);
+              }}
+              aria-expanded={audioPopoverOpen}
+              aria-label="Audio settings"
+              title="Audio settings"
+            >
+              <GameIcon id={anyAudioMuted ? 'audio_off' : 'audio_on'} size={18} />
+            </button>
+            {audioPopoverOpen && (
+              <div className="castle-audio-popover card-panel" role="dialog" aria-label="Audio settings">
+                <div className="castle-audio-popover-title">Audio Controls</div>
+                <button
+                  type="button"
+                  className={`btn castle-audio-toggle-row ${effectiveMusicMuted ? 'is-muted' : 'btn-primary'}`}
+                  aria-pressed={!effectiveMusicMuted}
+                  onClick={() => handleMusicToggle?.()}
+                >
+                  <span className="castle-audio-toggle-label">
+                    <GameIcon id={effectiveMusicMuted ? 'audio_off' : 'audio_on'} size={15} />
+                    <span>Music</span>
+                  </span>
+                  <span className="castle-audio-state">{effectiveMusicMuted ? 'Muted' : 'On'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn castle-audio-toggle-row ${effectiveSfxMuted ? 'is-muted' : 'btn-primary'}`}
+                  aria-pressed={!effectiveSfxMuted}
+                  onClick={() => handleSfxToggle?.()}
+                >
+                  <span className="castle-audio-toggle-label">
+                    <GameIcon id={effectiveSfxMuted ? 'audio_off' : 'audio_on'} size={15} />
+                    <span>SFX</span>
+                  </span>
+                  <span className="castle-audio-state">{effectiveSfxMuted ? 'Muted' : 'On'}</span>
+                </button>
+              </div>
+            )}
+          </div>
           {canFullscreen && (
             <button
               type="button"
@@ -613,7 +751,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               />
               <div style={{ flex: 1 }}>
                 <h3 className="title-serif" style={{ fontSize: 16 }}>
-                  {bDef.name} · Lv.{bLevel}/{bDef.maxLevel}
+                  {bDef.name} {bUnlocked ? `· Lv.${bLevel}/${bDef.maxLevel}` : '· Locked'}
                 </h3>
                 <div className="muted-text">{bDef.shortRole}</div>
               </div>
@@ -629,132 +767,165 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               </button>
             </div>
 
-            <div className="muted-text" style={{ color: '#f5e8c9', marginBottom: 4 }}>
-              {stripLevelPrefix(bDef.levelDescriptions[bLevel - 1])}
-            </div>
-
-            {bNextCost ? (
+            {!bUnlocked ? (
               <>
-                <div className="muted-text" style={{ color: '#9ee8b5', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <img
-                    src={`./sprites/${getCastleBuildingSpriteKey(selectedBuilding, bLevel + 1)}.webp`}
-                    alt="Next tier preview"
-                    style={{ width: 26, height: 26, objectFit: 'contain', borderRadius: 6, background: 'rgba(255,255,255,0.06)' }}
-                  />
-                  <span>Next: {stripLevelPrefix(bDef.levelDescriptions[bLevel])}</span>
+                <div className="muted-text" style={{ color: '#f5e8c9', marginBottom: 8 }}>
+                  {stripLevelPrefix(bDef.levelDescriptions[0])}
                 </div>
-                <div className="cost-row">
-                  {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
-                    .filter((k) => bNextCost[k] > 0)
-                    .map((k) => {
-                      const enough = save.resources[k] >= bNextCost[k];
-                      return (
-                        <span
-                          key={k}
-                          className={`cost-chip ${enough ? '' : 'missing'}`}
-                        >
-                          <GameIcon id={RESOURCE_META[k].icon} size={15} /> {bNextCost[k]}
-                        </span>
-                      );
-                    })}
-                </div>
-                {bAffordable ? (
-                  <button
-                    className="btn btn-green"
-                    style={{ width: '100%' }}
-                    onClick={() => onUpgradeBuilding(selectedBuilding)}
+                <div className="cost-row" style={{ margin: '0 0 10px' }}>
+                  <span
+                    className="cost-chip"
+                    style={{
+                      color: '#ffe082',
+                      borderColor: 'rgba(255, 213, 79, 0.45)',
+                      background: 'rgba(255, 213, 79, 0.08)',
+                    }}
                   >
-                    Upgrade
-                  </button>
-                ) : (() => {
-                  const missingResources = (['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
-                    .map((k) => ({ key: k, missing: Math.max(0, bNextCost[k] - save.resources[k]) }))
-                    .filter((m) => m.missing > 0);
-                  return (
-                    <button
-                      type="button"
-                      className="btn btn-deficit-cta"
-                      onClick={() => {
-                        onDismissLockedFaction?.();
-                        setSelectedWorldId(null);
-                        setModal('expeditions');
-                      }}
-                    >
-                      <span className="deficit-need-group">
-                        <span>Need</span>
-                        {missingResources.map((m) => (
-                          <span key={m.key} className="deficit-res-item">
-                            <GameIcon id={RESOURCE_META[m.key].icon} size={14} /> {m.missing}
-                          </span>
-                        ))}
-                      </span>
-                      <span className="deficit-play-pill">
-                        <span>Play Battle</span>
-                        <svg
-                          className="cta-arrow-icon"
-                          viewBox="0 0 18 14"
-                          width="16"
-                          height="13"
-                          aria-hidden="true"
-                        >
-                          <path
-                            d="M1.8 3.1 5.4 7l-3.6 3.9M6.2 7h9.2M11.6 2.8 15.8 7l-4.2 4.2"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.1"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      </span>
-                    </button>
-                  );
-                })()}
+                    <GameIcon id="lock" size={14} /> Unlocks at Royal Keep Lv.{bDef.requiredKeepLevel} (Current: Lv.{save.castleLevels.keep})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ width: '100%' }}
+                  onClick={() => {
+                    soundEngine.playUiTap('tab');
+                    onSelectBuilding('keep');
+                  }}
+                >
+                  <GameIcon id="keep" size={16} /> Upgrade Keep to Lv.{bDef.requiredKeepLevel}
+                </button>
               </>
             ) : (
-              <div className="hud-pill gold" style={{ marginTop: 6 }}>
-                ★ Max Citadel Tier Reached
-              </div>
-            )}
+              <>
+                <div className="muted-text" style={{ color: '#f5e8c9', marginBottom: 4 }}>
+                  {stripLevelPrefix(bDef.levelDescriptions[bLevel - 1])}
+                </div>
 
-            <button
-              type="button"
-              className="building-tiers-toggle"
-              onClick={() => setShowAllLevels((prev) => !prev)}
-            >
-              <span>{showAllLevels ? 'Hide All Levels (1–5)' : 'View All Levels (1–5)'}</span>
-              <span>{showAllLevels ? '▴' : '▾'}</span>
-            </button>
-
-            {showAllLevels && (
-              <div className="building-tiers-list">
-                {bDef.levelDescriptions.map((desc, idx) => {
-                  const tier = idx + 1;
-                  const stateClass =
-                    tier === bLevel
-                      ? 'tier-current'
-                      : tier < bLevel
-                      ? 'tier-unlocked'
-                      : 'tier-locked';
-                  const statusIcon =
-                    tier === bLevel ? (
-                      '★'
-                    ) : tier < bLevel ? (
-                      '✓'
-                    ) : (
-                      <GameIcon id="lock" size={11} />
-                    );
-                  const cleanDesc = stripLevelPrefix(desc);
-                  return (
-                    <div key={tier} className={`building-tier-row ${stateClass}`}>
-                      <span className="tier-badge">
-                        {statusIcon} Lv.{tier}
-                      </span>
-                      <span className="tier-text">{cleanDesc}</span>
+                {bNextCost ? (
+                  <>
+                    <div className="muted-text" style={{ color: '#9ee8b5', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <img
+                        src={`./sprites/${getCastleBuildingSpriteKey(selectedBuilding, bLevel + 1)}.webp`}
+                        alt="Next tier preview"
+                        style={{ width: 26, height: 26, objectFit: 'contain', borderRadius: 6, background: 'rgba(255,255,255,0.06)' }}
+                      />
+                      <span>Next: {stripLevelPrefix(bDef.levelDescriptions[bLevel])}</span>
                     </div>
-                  );
-                })}
-              </div>
+                    <div className="cost-row">
+                      {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                        .filter((k) => bNextCost[k] > 0)
+                        .map((k) => {
+                          const enough = save.resources[k] >= bNextCost[k];
+                          return (
+                            <span
+                              key={k}
+                              className={`cost-chip ${enough ? '' : 'missing'}`}
+                            >
+                              <GameIcon id={RESOURCE_META[k].icon} size={15} /> {bNextCost[k]}
+                            </span>
+                          );
+                        })}
+                    </div>
+                    {bAffordable ? (
+                      <button
+                        className="btn btn-green"
+                        style={{ width: '100%' }}
+                        onClick={() => onUpgradeBuilding(selectedBuilding)}
+                      >
+                        Upgrade
+                      </button>
+                    ) : (() => {
+                      const missingResources = (['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                        .map((k) => ({ key: k, missing: Math.max(0, bNextCost[k] - save.resources[k]) }))
+                        .filter((m) => m.missing > 0);
+                      return (
+                        <button
+                          type="button"
+                          className="btn btn-deficit-cta"
+                          onClick={() => {
+                            onDismissLockedFaction?.();
+                            setSelectedWorldId(null);
+                            setModal('expeditions');
+                          }}
+                        >
+                          <span className="deficit-need-group">
+                            <span>Need</span>
+                            {missingResources.map((m) => (
+                              <span key={m.key} className="deficit-res-item">
+                                <GameIcon id={RESOURCE_META[m.key].icon} size={14} /> {m.missing}
+                              </span>
+                            ))}
+                          </span>
+                          <span className="deficit-play-pill">
+                            <span>Play Battle</span>
+                            <svg
+                              className="cta-arrow-icon"
+                              viewBox="0 0 18 14"
+                              width="16"
+                              height="13"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d="M1.8 3.1 5.4 7l-3.6 3.9M6.2 7h9.2M11.6 2.8 15.8 7l-4.2 4.2"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.1"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                          </span>
+                        </button>
+                      );
+                    })()}
+                  </>
+                ) : (
+                  <div className="hud-pill gold" style={{ marginTop: 6 }}>
+                    ★ Max Citadel Tier Reached
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  className="building-tiers-toggle"
+                  onClick={() => setShowAllLevels((prev) => !prev)}
+                >
+                  <span>{showAllLevels ? 'Hide All Levels (1–5)' : 'View All Levels (1–5)'}</span>
+                  <span>{showAllLevels ? '▴' : '▾'}</span>
+                </button>
+
+                {showAllLevels && (
+                  <div className="building-tiers-list">
+                    {bDef.levelDescriptions.map((desc, idx) => {
+                      const tier = idx + 1;
+                      const stateClass =
+                        tier === bLevel
+                          ? 'tier-current'
+                          : tier < bLevel
+                          ? 'tier-unlocked'
+                          : 'tier-locked';
+                      const statusIcon =
+                        tier === bLevel ? (
+                          '★'
+                        ) : tier < bLevel ? (
+                          '✓'
+                        ) : (
+                          <GameIcon id="lock" size={11} />
+                        );
+                      const cleanDesc = stripLevelPrefix(desc);
+                      return (
+                        <div key={tier} className={`building-tier-row ${stateClass}`}>
+                          <span className="tier-badge">
+                            {statusIcon} Lv.{tier}
+                          </span>
+                          <span className="tier-text">{cleanDesc}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
         ) : selectedLockedFaction ? (() => {
@@ -824,36 +995,58 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               </button>
             </div>
           );
-        })() : (
-          <div className="hud-pill pointer-auto">
-            <GameIcon id="keep" size={18} />
-            <span>Tap any Castle building to inspect & upgrade</span>
+        })() : !save.castleHintDismissed ? (
+          <div className="hud-pill castle-hint-pill pointer-auto" role="status">
+            <GameIcon id="keep" size={16} />
+            <span>Tap any Castle building to inspect &amp; upgrade</span>
+            <button
+              type="button"
+              className="castle-hint-dismiss"
+              aria-label="Dismiss hint"
+              onClick={() => {
+                soundEngine.playUiTap('modal_close');
+                onDismissCastleHint?.();
+              }}
+            >
+              ✕
+            </button>
           </div>
-        )}
+        ) : null}
 
         <div className="castle-actions-dock pointer-auto">
           <button
-            className={`btn ${isDeckIncomplete ? 'is-deck-incomplete' : ''}`}
+            className={`btn dock-btn-rel ${isDeckIncomplete ? 'is-deck-incomplete' : ''}`}
+            disabled={Boolean(startingExpedition)}
             onClick={() => {
               soundEngine.playUiTap('modal_open');
               onDismissLockedFaction?.();
+              onOpenCardsModal?.();
               setModal('cards');
             }}
           >
             <GameIcon id="cards" size={18} /> Cards ({save.equippedDeck.length}/8)
+            {hasActionableCard && (
+              <span className="dock-action-pip" aria-label="Actionable card upgrade or unlock" />
+            )}
           </button>
           <button
-            className="btn"
+            className="btn dock-btn-rel"
+            disabled={Boolean(startingExpedition)}
             onClick={() => {
               soundEngine.playUiTap('modal_open');
               onDismissLockedFaction?.();
+              onOpenArmoryModal?.();
               setModal('armory');
             }}
           >
             <GameIcon id="swords" size={18} /> Armory
+            {hasActionableArmory && (
+              <span className="dock-action-pip" aria-label="New armory gear available" />
+            )}
           </button>
           <button
-            className="btn btn-primary"
+            className={`btn btn-primary dock-btn-rel ${isFirstBattle ? 'is-ftue-pulse' : ''}`}
+            disabled={Boolean(startingExpedition)}
             onClick={() => {
               onDismissLockedFaction?.();
               if (isDeckIncomplete) {
@@ -867,6 +1060,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
             }}
           >
             <GameIcon id="map" size={18} /> Battle
+            {isFirstBattle && <span className="ftue-battle-badge">First Battle!</span>}
           </button>
         </div>
       </div>
@@ -929,7 +1123,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               <div className="grid-3" style={{ marginBottom: 16 }}>
                 {(Object.keys(ROYAL_KITS) as RoyalKitId[]).map((kitId) => {
                   const kit = ROYAL_KITS[kitId];
-                  const unlocked = save.castleLevels.forge >= kit.unlockForgeLevel;
+                  const unlocked =
+                    (kit.unlockForgeLevel <= 1 || forgeUnlocked) &&
+                    save.castleLevels.forge >= kit.unlockForgeLevel;
                   const equipped = save.equippedKit === kitId;
                   return (
                     <div
@@ -967,7 +1163,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           </button>
                         ) : (
                           <div className="muted-text armory-lock-badge">
-                            <GameIcon id="lock" size={13} /> Forge Lv.{kit.unlockForgeLevel}
+                            <GameIcon id="lock" size={13} />{' '}
+                            {!forgeUnlocked
+                              ? `Unlocks at Keep Lv.${CASTLE_BUILDINGS.forge.requiredKeepLevel}`
+                              : `Forge Lv.${kit.unlockForgeLevel}`}
                           </div>
                         )}
                       </div>
@@ -981,7 +1180,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               </h4>
               <div className="grid-2">
                 {ROYAL_BLESSINGS.map((b) => {
-                  const unlocked = save.castleLevels.spire >= b.unlockSpireLevel;
+                  const unlocked = spireUnlocked && save.castleLevels.spire >= b.unlockSpireLevel;
                   const active = save.equippedBlessings.includes(b.id);
                   return (
                     <div key={b.id} className={`select-card armory-item-card ${active ? 'active' : ''}`}>
@@ -1013,7 +1212,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           </button>
                         ) : (
                           <div className="muted-text armory-lock-badge">
-                            <GameIcon id="lock" size={13} /> Spire Lv.{b.unlockSpireLevel}
+                            <GameIcon id="lock" size={13} />{' '}
+                            {!spireUnlocked
+                              ? `Unlocks at Keep Lv.${CASTLE_BUILDINGS.spire.requiredKeepLevel}`
+                              : `Spire Lv.${b.unlockSpireLevel}`}
                           </div>
                         )}
                       </div>
@@ -1040,7 +1242,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               >
                 {armoryInfo.kind === 'kit' ? (() => {
                   const kit = ROYAL_KITS[armoryInfo.id];
-                  const unlocked = save.castleLevels.forge >= kit.unlockForgeLevel;
+                  const unlocked =
+                    (kit.unlockForgeLevel <= 1 || forgeUnlocked) &&
+                    save.castleLevels.forge >= kit.unlockForgeLevel;
                   return (
                     <>
                       <div className="modal-header" style={{ marginBottom: 0 }}>
@@ -1059,7 +1263,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       <div className="muted-text">{kit.subtitle}</div>
                       {!unlocked && (
                         <div className="armory-info-lock-badge">
-                          <GameIcon id="lock" size={14} /> Requires Royal Forge Lv.{kit.unlockForgeLevel}
+                          <GameIcon id="lock" size={14} />{' '}
+                          {!forgeUnlocked
+                            ? `Unlocks at Keep Lv.${CASTLE_BUILDINGS.forge.requiredKeepLevel} (Royal Forge)`
+                            : `Requires Royal Forge Lv.${kit.unlockForgeLevel}`}
                         </div>
                       )}
                       <div className="armory-stat-grid">
@@ -1099,7 +1306,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                 })() : (() => {
                   const b = ROYAL_BLESSINGS.find((item) => item.id === armoryInfo.id);
                   if (!b) return null;
-                  const unlocked = save.castleLevels.spire >= b.unlockSpireLevel;
+                  const unlocked = spireUnlocked && save.castleLevels.spire >= b.unlockSpireLevel;
                   return (
                     <>
                       <div className="modal-header" style={{ marginBottom: 0 }}>
@@ -1123,7 +1330,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       </div>
                       <div className="cost-row" style={{ margin: 0 }}>
                         <span className="cost-chip">
-                          <GameIcon id={unlocked ? 'spark' : 'lock'} size={14} /> Unlocks at Arcane Spire Lv.{b.unlockSpireLevel}
+                          <GameIcon id={unlocked ? 'spark' : 'lock'} size={14} />{' '}
+                          {!spireUnlocked
+                            ? `Unlocks at Keep Lv.${CASTLE_BUILDINGS.spire.requiredKeepLevel} (Arcane Spire Lv.${b.unlockSpireLevel})`
+                            : `Unlocks at Arcane Spire Lv.${b.unlockSpireLevel}`}
                         </span>
                       </div>
                     </>
@@ -2529,6 +2739,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           <div
             className="modal-backdrop"
             onClick={() => {
+              if (startingExpedition) return;
               soundEngine.playUiTap('modal_close');
               closeWorlds();
             }}
@@ -2545,7 +2756,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               }
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="modal-header">
+              <div className={`modal-header ${!selectedExp ? 'worlds-modal-header' : ''}`}>
                 {selectedExp ? (
                   <div className="wave-header-left">
                     <div>
@@ -2572,6 +2783,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                 )}
                 <button
                   className="btn btn-icon btn-close"
+                  disabled={Boolean(startingExpedition)}
                   onClick={() => {
                     soundEngine.playUiTap('modal_close');
                     closeWorlds();
@@ -2718,6 +2930,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     <button
                       type="button"
                       className="btn btn-worlds-back"
+                      disabled={Boolean(startingExpedition)}
                       onClick={() => {
                         soundEngine.playUiTap('tab');
                         setShowWaveStarsInfo(false);
@@ -2730,14 +2943,15 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       <button
                         type="button"
                         className="btn btn-primary"
+                        disabled={Boolean(startingExpedition)}
                         onClick={() => {
+                          if (startingExpedition) return;
                           if (isDeckIncomplete) {
                             soundEngine.playDeny();
                             closeWorlds();
                             setShowIncompleteDeckPrompt(true);
                             return;
                           }
-                          closeWorlds();
                           onStartExpedition(
                             selectedWorldId,
                             resumable.waveNumber,
@@ -2745,24 +2959,27 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           );
                         }}
                       >
-                        Resume (Wave: {resumable.waveNumber})
+                        {startingExpedition
+                          ? 'Preparing...'
+                          : `Resume (Wave: ${resumable.waveNumber})`}
                       </button>
                     )}
                     <button
                       type="button"
                       className="btn btn-green"
+                      disabled={Boolean(startingExpedition)}
                       onClick={() => {
+                        if (startingExpedition) return;
                         if (isDeckIncomplete) {
                           soundEngine.playDeny();
                           closeWorlds();
                           setShowIncompleteDeckPrompt(true);
                           return;
                         }
-                        closeWorlds();
                         onStartExpedition(selectedWorldId, chosenWave, null);
                       }}
                     >
-                      Start (Wave: {chosenWave})
+                      {startingExpedition ? 'Preparing...' : `Start (Wave: ${chosenWave})`}
                     </button>
                   </div>
                 </div>
@@ -2876,6 +3093,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                 onClick={() => {
                   soundEngine.playUiTap('modal_open');
                   setShowIncompleteDeckPrompt(false);
+                  onOpenCardsModal?.();
                   setModal('cards');
                 }}
               >

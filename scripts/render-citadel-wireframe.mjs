@@ -5,59 +5,66 @@ import sharp from 'sharp';
 
 const OUT_PATH = path.resolve('raw-spritesheets/wireframes/wireframe_citadel_hub.png');
 const W = 840;
-const H = 1340;
+const H = 1620;
 
 // Pure geometric layout guide — ZERO text so Nano Banana never hallucinates letters onto terrain.
+// Exact plot coordinates matching SPEC.md §2.6 (worldW = 840, worldH = 1620).
 const PADS = {
-  // North Crown Terrace (elevated)
-  keep: { cx: 420, cy: 315, rx: 115, ry: 68 },
-  spire: { cx: 168, cy: 368, rx: 74, ry: 46 },
-  forge: { cx: 672, cy: 368, rx: 74, ry: 46 },
-  // Mid-Town Square
-  warCollege: { cx: 190, cy: 628, rx: 74, ry: 46 },
-  treasury: { cx: 420, cy: 688, rx: 74, ry: 46 },
-  masons: { cx: 650, cy: 628, rx: 74, ry: 46 },
-  // Connected Faction Hall Promenade (5 alcoves)
-  crownward: { cx: 255, cy: 862, rx: 60, ry: 38 },
-  orcs: { cx: 585, cy: 862, rx: 60, ry: 38 },
-  sylvan: { cx: 145, cy: 1032, rx: 60, ry: 38 },
-  solar: { cx: 420, cy: 1052, rx: 60, ry: 38 },
-  pyre: { cx: 695, cy: 1032, rx: 60, ry: 38 },
+  // Upper Terrace (all 3 visible immediately on mobile portrait launch)
+  keep: { cx: 420, cy: 270, rx: 108, ry: 62 },
+  warCollege: { cx: 185, cy: 465, rx: 70, ry: 44 },
+  crownward: { cx: 645, cy: 475, rx: 62, ry: 38 },
+  // Mid-Village
+  treasury: { cx: 240, cy: 745, rx: 70, ry: 44 },
+  forge: { cx: 625, cy: 730, rx: 70, ry: 44 },
+  // Lower-Mid Village
+  masons: { cx: 215, cy: 1005, rx: 70, ry: 44 },
+  spire: { cx: 610, cy: 990, rx: 70, ry: 44 },
+  // South Village & Meadows
+  sylvan: { cx: 165, cy: 1245, rx: 62, ry: 38 },
+  solar: { cx: 445, cy: 1210, rx: 62, ry: 38 },
+  orcs: { cx: 685, cy: 1265, rx: 62, ry: 38 },
+  pyre: { cx: 315, cy: 1415, rx: 62, ry: 38 },
 };
 
+// Organic, asymmetric winding cobblestone boulevard + side footpaths
 const ROADS = [
-  // Upper curved terrace links from Spire & Forge into North Crown Keep terrace
-  'M 168 368 C 235 340, 290 322, 330 322',
-  'M 672 368 C 605 340, 550 322, 510 322',
-  // Upper wing paths gently descending into Mid-Town Square
-  'M 168 408 C 145 480, 152 545, 190 628',
-  'M 672 408 C 695 480, 688 545, 650 628',
-  // Royal boulevard curving down from Keep terrace stairs to Mid-Town Square loop
-  'M 420 380 C 420 445, 340 475, 295 520 C 260 555, 228 590, 190 628',
-  'M 420 380 C 420 445, 500 475, 545 520 C 580 555, 612 590, 650 628',
-  // Mid-Town Square crescent connecting War College -> Treasury -> Masons
-  'M 190 628 C 250 688, 325 702, 420 688',
-  'M 650 628 C 590 688, 515 702, 420 688',
-  // Winding central connector downward from Mid-Town to Faction Promenade
-  'M 420 688 C 365 760, 310 800, 255 862',
-  'M 420 688 C 475 760, 530 800, 585 862',
-  // Mid-Town flanks flowing into Elves & Wizards outer promenade alcoves
-  'M 190 668 C 130 765, 115 900, 145 1032',
-  'M 650 668 C 710 765, 725 900, 695 1032',
-  // Inner connections linking upper & lower Faction Hall alcoves
-  'M 255 862 C 215 940, 185 980, 145 1032',
-  'M 585 862 C 625 940, 655 980, 695 1032',
-  'M 255 862 C 330 915, 390 960, 420 1052',
-  'M 585 862 C 510 915, 450 960, 420 1052',
-  // Graceful southern promenade crescent + south town gate exit
-  'M 145 1032 C 225 1105, 320 1120, 420 1052',
-  'M 695 1032 C 615 1105, 520 1120, 420 1052',
-  'M 420 1085 L 420 1320',
+  // Keep terrace front steps descending to Upper Plaza split
+  'M 420 330 C 420 382, 412 412, 392 440',
+  // Upper Plaza curving west to War College & east to Humans Hall
+  'M 392 440 C 315 442, 245 450, 185 465',
+  'M 392 440 C 480 448, 565 462, 645 475',
+  // Winding western village road: War College -> Treasury -> Masons -> Elves
+  'M 185 505 C 150 585, 188 665, 240 745',
+  'M 240 785 C 215 865, 195 925, 215 1005',
+  'M 215 1045 C 180 1120, 152 1175, 165 1245',
+  // Winding eastern village road: Humans Hall -> Forge -> Spire -> Orcs
+  'M 645 510 C 662 595, 650 658, 625 730',
+  'M 625 770 C 642 848, 634 918, 610 990',
+  'M 610 1030 C 648 1110, 682 1185, 685 1265',
+  // Asymmetric central S-curve boulevard connecting upper terrace to mid & south squares
+  'M 392 440 C 415 530, 445 605, 420 688',
+  // Cross-village connectors through central plaza
+  'M 240 745 C 312 712, 365 696, 420 688',
+  'M 420 688 C 495 688, 560 706, 625 730',
+  // Central lane meandering from mid plaza down around grassy green to Spartans & Lower-Mid
+  'M 420 688 C 392 785, 365 860, 405 945 C 435 1010, 450 1115, 445 1210',
+  'M 215 1005 C 305 970, 355 955, 405 945',
+  'M 610 990 C 530 965, 472 952, 405 945',
+  // Southern village paths linking Elves, Spartans, Orcs, Pyre & South Gate
+  'M 165 1245 C 258 1240, 350 1228, 445 1210',
+  'M 445 1210 C 538 1225, 615 1248, 685 1265',
+  'M 165 1280 C 205 1352, 255 1388, 315 1415',
+  'M 445 1245 C 410 1320, 365 1372, 315 1415',
+  'M 685 1300 C 625 1395, 530 1445, 438 1475',
+  'M 315 1448 C 365 1468, 405 1474, 438 1475',
+  // South Town Gate exit road passing (430, 1565)
+  'M 438 1475 C 434 1515, 430 1542, 430 1620',
 ];
 
 function padSvg(p, strokeColor = '#4a3522', fillColor = '#d4c39e') {
   return `
-    <ellipse cx="${p.cx}" cy="${p.cy + 4}" rx="${p.rx + 8}" ry="${p.ry + 6}" fill="#3b5e2e" opacity="0.55" />
+    <ellipse cx="${p.cx}" cy="${p.cy + 4}" rx="${p.rx + 8}" ry="${p.ry + 6}" fill="#3b5e2e" opacity="0.52" />
     <ellipse cx="${p.cx}" cy="${p.cy}" rx="${p.rx + 4}" ry="${p.ry + 4}" fill="${strokeColor}" />
     <ellipse cx="${p.cx}" cy="${p.cy}" rx="${p.rx}" ry="${p.ry}" fill="${fillColor}" />
     <ellipse cx="${p.cx}" cy="${p.cy}" rx="${Math.round(p.rx * 0.84)}" ry="${Math.round(p.ry * 0.82)}" fill="none" stroke="#9e8a67" stroke-width="2.5" stroke-dasharray="6 5" />
@@ -68,25 +75,41 @@ async function main() {
   await fs.mkdir(path.dirname(OUT_PATH), { recursive: true });
 
   const roadCurbs = ROADS.map(
-    (d) => `<path d="${d}" fill="none" stroke="#4a3522" stroke-width="46" stroke-linecap="round" stroke-linejoin="round" />`
+    (d) => `<path d="${d}" fill="none" stroke="#4a3522" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" />`
   ).join('\n');
   const roadMid = ROADS.map(
-    (d) => `<path d="${d}" fill="none" stroke="#9e8b6b" stroke-width="38" stroke-linecap="round" stroke-linejoin="round" />`
+    (d) => `<path d="${d}" fill="none" stroke="#9e8b6b" stroke-width="36" stroke-linecap="round" stroke-linejoin="round" />`
   ).join('\n');
   const roadFill = ROADS.map(
-    (d) => `<path d="${d}" fill="none" stroke="#cbb892" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" />`
+    (d) => `<path d="${d}" fill="none" stroke="#cbb892" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" />`
   ).join('\n');
 
   const padMarkup = Object.values(PADS)
     .map((p) => padSvg(p))
     .join('\n');
 
+  // Sunny grassy grazing meadows in natural village pockets
+  const meadows = [
+    [545, 585, 88, 52],
+    [95, 620, 62, 75],
+    [295, 865, 68, 56],
+    [525, 850, 74, 58],
+    [102, 1410, 72, 68],
+    [595, 1435, 92, 66],
+  ].map(
+    ([cx, cy, rx, ry]) =>
+      `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="#76ad52" opacity="0.72" />`
+  ).join('\n');
+
+  // Outer perimeter trees only — strictly outside pads & main village pockets
   const trees = [
-    [52, 130, 38], [130, 95, 42], [240, 82, 36], [350, 74, 34], [490, 74, 34], [600, 82, 36], [710, 95, 42], [790, 130, 38],
-    [45, 250, 34], [795, 250, 34],
-    [42, 485, 36], [798, 485, 36],
-    [40, 780, 38], [800, 780, 38],
-    [44, 1135, 36], [140, 1215, 40], [260, 1245, 36], [580, 1245, 36], [700, 1215, 40], [796, 1135, 36],
+    [48, 120, 38], [135, 84, 42], [250, 72, 36], [360, 64, 34], [485, 64, 34], [595, 72, 36], [705, 84, 42], [792, 120, 38],
+    [42, 240, 34], [798, 240, 34],
+    [36, 425, 34], [802, 425, 34],
+    [38, 720, 36], [802, 720, 36],
+    [36, 1020, 34], [802, 1020, 34],
+    [44, 1340, 36], [796, 1375, 36],
+    [76, 1525, 40], [195, 1545, 38], [625, 1545, 38], [755, 1525, 40],
   ].map(([cx, cy, r]) =>
     `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#2e5926" stroke="#1d3818" stroke-width="3" />
      <circle cx="${cx - r * 0.2}" cy="${cy - r * 0.2}" r="${r * 0.55}" fill="#447e34" />`
@@ -94,28 +117,30 @@ async function main() {
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
     <rect width="${W}" height="${H}" fill="#538540" />
-    <!-- Subtle elevated hillside band behind North Crown Terrace -->
-    <ellipse cx="420" cy="240" rx="460" ry="230" fill="#467336" />
-    <ellipse cx="420" cy="285" rx="370" ry="155" fill="#5e9347" />
-    <!-- Soft outer low stone town wall wrapping organically -->
-    <path d="M 105 260 C 120 140, 720 140, 735 260 C 785 450, 795 920, 755 1120 C 705 1210, 560 1218, 470 1215 M 370 1215 C 280 1218, 135 1210, 85 1120 C 45 920, 55 450, 105 260"
-      fill="none" stroke="#3a2a1e" stroke-width="26" stroke-linecap="round" />
-    <path d="M 105 260 C 120 140, 720 140, 735 260 C 785 450, 795 920, 755 1120 C 705 1210, 560 1218, 470 1215 M 370 1215 C 280 1218, 135 1210, 85 1120 C 45 920, 55 450, 105 260"
-      fill="none" stroke="#a69881" stroke-width="18" stroke-linecap="round" />
-    <!-- Winding cobblestone roads -->
+    <!-- Subtle elevated hillside band behind North Upper Terrace -->
+    <ellipse cx="420" cy="215" rx="450" ry="205" fill="#467336" />
+    <ellipse cx="420" cy="255" rx="360" ry="140" fill="#5e9347" />
+    <!-- Sunny grazing meadow pockets -->
+    ${meadows}
+    <!-- Organic asymmetric low stone town perimeter wall wrapping south to South Gate -->
+    <path d="M 92 225 C 125 115, 715 115, 748 225 C 795 430, 795 1020, 768 1340 C 735 1475, 600 1518, 482 1522 M 378 1522 C 250 1518, 118 1475, 78 1340 C 48 1020, 52 430, 92 225"
+      fill="none" stroke="#3a2a1e" stroke-width="24" stroke-linecap="round" />
+    <path d="M 92 225 C 125 115, 715 115, 748 225 C 795 430, 795 1020, 768 1340 C 735 1475, 600 1518, 482 1522 M 378 1522 C 250 1518, 118 1475, 78 1340 C 48 1020, 52 430, 92 225"
+      fill="none" stroke="#a69881" stroke-width="16" stroke-linecap="round" />
+    <!-- Winding organic cobblestone roads -->
     ${roadCurbs}
     ${roadMid}
     ${roadFill}
-    <!-- North Crown Terrace stone retaining ledge & steps -->
-    <path d="M 285 330 Q 420 420 555 330 L 555 362 Q 420 452 285 362 Z" fill="#8f816a" stroke="#3a2a1e" stroke-width="4" />
-    <rect x="392" y="365" width="56" height="40" rx="5" fill="#d8cbb0" stroke="#3a2a1e" stroke-width="3" />
-    <line x1="394" y1="378" x2="446" y2="378" stroke="#6f604a" stroke-width="2" />
-    <line x1="394" y1="391" x2="446" y2="391" stroke="#6f604a" stroke-width="2" />
+    <!-- Upper Keep stone terrace retaining ledge & steps -->
+    <path d="M 285 288 Q 420 375 555 288 L 555 320 Q 420 408 285 320 Z" fill="#8f816a" stroke="#3a2a1e" stroke-width="4" />
+    <rect x="392" y="324" width="56" height="42" rx="5" fill="#d8cbb0" stroke="#3a2a1e" stroke-width="3" />
+    <line x1="394" y1="337" x2="446" y2="337" stroke="#6f604a" stroke-width="2" />
+    <line x1="394" y1="351" x2="446" y2="351" stroke="#6f604a" stroke-width="2" />
     <!-- 11 Empty circular cobblestone building pads -->
     ${padMarkup}
-    <!-- Twin low stone gate piers flanking South Town Gate entrance -->
-    <rect x="348" y="1192" width="32" height="38" rx="6" fill="#c7baa0" stroke="#3a2a1e" stroke-width="4" />
-    <rect x="460" y="1192" width="32" height="38" rx="6" fill="#c7baa0" stroke="#3a2a1e" stroke-width="4" />
+    <!-- Twin low stone gate piers flanking South Village Gate (430, 1565) -->
+    <rect x="364" y="1508" width="32" height="38" rx="6" fill="#c7baa0" stroke="#3a2a1e" stroke-width="4" />
+    <rect x="466" y="1508" width="32" height="38" rx="6" fill="#c7baa0" stroke="#3a2a1e" stroke-width="4" />
     <!-- Outer framing foliage only (zero overlap on any pad) -->
     ${trees}
   </svg>`;

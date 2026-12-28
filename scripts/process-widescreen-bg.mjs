@@ -6,6 +6,8 @@ const WIDE_W = 2380;
 const WIDE_H = 1340;
 const CENTER_W = 840;
 const CENTER_LEFT = Math.round((WIDE_W - CENTER_W) / 2); // 770
+const CITADEL_CENTER_W = 695;
+const CITADEL_CENTER_LEFT = 842; // 842..1537 inside 2380x1340
 const FEATHER_PX = 36;
 
 const BACKUP_DIR = path.resolve('raw-spritesheets/static/portrait_centers');
@@ -38,18 +40,7 @@ async function resolveFirstExisting(paths) {
   return paths[0];
 }
 
-async function processArena(id) {
-  const legacyId = LEGACY_ARENA_ID_MAP[id];
-  const wideSrc = await resolveFirstExisting([
-    path.join(RAW_STATIC_DIR, `bg_${id}_wide.png`),
-    ...(legacyId ? [path.join(RAW_STATIC_DIR, `bg_${legacyId}_wide.png`)] : []),
-  ]);
-  const centerSrc = await resolveFirstExisting([
-    path.join(BACKUP_DIR, `bg_${id}.png`),
-    ...(legacyId ? [path.join(BACKUP_DIR, `bg_${legacyId}.png`)] : []),
-  ]);
-  const outWebp = path.join(OUT_DIR, `bg_${id}.webp`);
-
+async function compositeFeatheredCenter(wideSrc, centerSrc, outWebp, centerW, centerLeft) {
   // Resize Nano Banana widescreen output to exact 2380x1340
   const wideBuf = await sharp(wideSrc)
     .resize(WIDE_W, WIDE_H, { fit: 'fill' })
@@ -58,7 +49,7 @@ async function processArena(id) {
 
   // Load crisp backed-up portrait center and apply 36px horizontal linear alpha feather on left & right edges
   const { data: cData, info: cInfo } = await sharp(centerSrc)
-    .resize(CENTER_W, WIDE_H, { fit: 'fill' })
+    .resize(centerW, WIDE_H, { fit: 'fill' })
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
@@ -87,22 +78,53 @@ async function processArena(id) {
     .toBuffer();
 
   await sharp(wideBuf)
-    .composite([{ input: featheredCenter, left: CENTER_LEFT, top: 0 }])
+    .composite([{ input: featheredCenter, left: centerLeft, top: 0 }])
     .webp({ quality: 82 })
     .toFile(outWebp);
 
   const stat = await fs.stat(outWebp);
   const meta = await sharp(outWebp).metadata();
   console.log(
-    `Processed widescreen bg_${id}.webp (${meta.width}x${meta.height}, ${(stat.size / 1024).toFixed(1)} KB, feather=${FEATHER_PX}px)`
+    `Processed widescreen ${path.basename(outWebp)} (${meta.width}x${meta.height}, ${(stat.size / 1024).toFixed(1)} KB, center=${centerW}x${WIDE_H} @ x=${centerLeft}, feather=${FEATHER_PX}px)`
   );
+}
+
+async function processArena(id) {
+  const legacyId = LEGACY_ARENA_ID_MAP[id];
+  const wideSrc = await resolveFirstExisting([
+    path.join(RAW_STATIC_DIR, `bg_${id}_wide.png`),
+    ...(legacyId ? [path.join(RAW_STATIC_DIR, `bg_${legacyId}_wide.png`)] : []),
+  ]);
+  const centerSrc = await resolveFirstExisting([
+    path.join(BACKUP_DIR, `bg_${id}.png`),
+    ...(legacyId ? [path.join(BACKUP_DIR, `bg_${legacyId}.png`)] : []),
+  ]);
+  const outWebp = path.join(OUT_DIR, `bg_${id}.webp`);
+  await compositeFeatheredCenter(wideSrc, centerSrc, outWebp, CENTER_W, CENTER_LEFT);
+}
+
+async function processCitadel() {
+  const wideSrc = await resolveFirstExisting([
+    path.join(RAW_STATIC_DIR, 'bg_citadel_hub_wide.png'),
+    path.join(RAW_STATIC_DIR, 'bg_citadel_hub_wide.jpg'),
+  ]);
+  const centerSrc = await resolveFirstExisting([
+    path.join(BACKUP_DIR, 'bg_citadel_hub.png'),
+    path.join(RAW_STATIC_DIR, 'bg_citadel_hub_portrait.png'),
+  ]);
+  const outWebp = path.join(OUT_DIR, 'bg_citadel_hub.webp');
+  await compositeFeatheredCenter(wideSrc, centerSrc, outWebp, CITADEL_CENTER_W, CITADEL_CENTER_LEFT);
 }
 
 async function main() {
   const args = process.argv.slice(2);
   const list = args.length > 0 ? args : ALL_ARENAS;
   for (const id of list) {
-    await processArena(id);
+    if (id === 'bg_citadel_hub' || id === 'citadel_hub') {
+      await processCitadel();
+    } else {
+      await processArena(id);
+    }
   }
 }
 

@@ -209,6 +209,9 @@ async function main() {
       const spritesMod = await vite.ssrLoadModule('/src/game/sprites.ts');
 
       const {
+        STARTER_FACTIONS,
+        STARTER_COMMANDERS,
+        STARTER_CARDS,
         createDefaultSave,
         parseAndMigrateSave,
         getRequiredDeckSize,
@@ -228,7 +231,11 @@ async function main() {
         COMMANDER_DEFS,
         ROYAL_BLESSINGS,
         ROYAL_KITS,
+        BIOME_ENEMY_PROFILES,
         BATTLE_KEEP_PLATFORM_ANCHORS,
+        isBuildingUnlocked,
+        getNewBuildingsUnlockedAtKeepLevel,
+        getExpeditionMilestoneUnlocks,
         getBattleKeepSpriteKey,
         getPerkDescAtLevel,
         getCardStatsAtLevel,
@@ -247,9 +254,16 @@ async function main() {
         getCardSummonArchetype,
         getUnitAttackSound,
       } = engineMod;
-      const { SPRITE_KEYS } = spritesMod;
+      const {
+        SPRITE_KEYS,
+        spriteRegistry,
+        getBootCriticalKeys,
+        getWorldSpriteKeys,
+        getFactionSpriteKeys,
+        getBuildingTierKey,
+      } = spritesMod;
       const { tokenizeDecreeDesc, renderHighlightedDecreeDesc } = kwMod;
-      const { soundEngine, BUNDLED_SFX_FILES } = audioMod;
+      const { soundEngine, BUNDLED_SFX_FILES, BUNDLED_MUSIC_FILES } = audioMod;
       const { CastleDioramaEngine } = castleSceneMod;
 
       // =======================================================================
@@ -1196,25 +1210,35 @@ async function main() {
             for (const fn of winListeners.get('pointerup') ?? []) fn({ clientX: x2, clientY: y2 });
           };
 
-          // Tap near edge of affordable forge upgrade badge (+20 CSS px -> 40 world px < 48 world px floor)
+          // Keep Lv.1: forge is locked so tapping outside bodyR at its badge offset must NOT select forge via badge
           const forgeBadge = diorama.getBadgeCenter('forge');
           const badgeEdge = worldToClient(forgeBadge.bx + 40, forgeBadge.by);
           dispatchTap(badgeEdge.clientX, badgeEdge.clientY);
           check(
+            selectedBuildings[selectedBuildings.length - 1] === null,
+            `At Keep Lv.1, tapping 20 CSS px outside locked forge badge must NOT select 'forge' via upgrade badge, got ${selectedBuildings[selectedBuildings.length - 1]}`
+          );
+
+          // Keep Lv.2: forge is unlocked & affordable so tapping 20 CSS px from forge badge selects 'forge'
+          saveR1.castleLevels.keep = 2;
+          diorama.updateSave(saveR1);
+          diorama.render();
+          dispatchTap(badgeEdge.clientX, badgeEdge.clientY);
+          check(
             selectedBuildings[selectedBuildings.length - 1] === 'forge',
-            `Tapping 20 CSS px from forge upgrade badge must select 'forge', got ${selectedBuildings[selectedBuildings.length - 1]}`
+            `At Keep Lv.2, tapping 20 CSS px from forge upgrade badge must select 'forge', got ${selectedBuildings[selectedBuildings.length - 1]}`
           );
 
           // Tap with 15 CSS px finger drift (<= 20 px threshold) must still register selection
-          const keepCenter = worldToClient(420, 276);
+          const keepCenter = worldToClient(420, 270);
           dispatchTap(keepCenter.clientX, keepCenter.clientY, keepCenter.clientX + 15, keepCenter.clientY);
           check(
             selectedBuildings[selectedBuildings.length - 1] === 'keep',
             `Tap with 15 CSS px mobile drift must still select 'keep', got ${selectedBuildings[selectedBuildings.length - 1]}`
           );
 
-          // Tap Crownward monument at calibrated (250, 884)
-          const monPt = worldToClient(250, 884);
+          // Tap Crownward monument at calibrated asymmetric (645, 475)
+          const monPt = worldToClient(645, 475);
           dispatchTap(monPt.clientX, monPt.clientY);
           check(
             selectedMonuments[selectedMonuments.length - 1] === 'crownward',
@@ -1223,10 +1247,10 @@ async function main() {
 
           // Tap locked empty Faction Hall stone pads at 430x860 — must fire onSelectFactionMonument without selecting a building
           const lockedPadCoords = [
-            ['orcs', 591, 883],
-            ['sylvan', 142, 1072],
-            ['solar', 421, 1095],
-            ['pyre', 704, 1072],
+            ['sylvan', 165, 1245],
+            ['solar', 445, 1210],
+            ['orcs', 685, 1265],
+            ['pyre', 315, 1415],
           ];
           for (const [fid, wx, wy] of lockedPadCoords) {
             const prevBldgCount = selectedBuildings.length;
@@ -1410,8 +1434,8 @@ async function main() {
           `parseAndMigrateSave must cap activeRun.waveNumber 150 -> 100, got ${cappedRun.activeRun?.waveNumber}`
         );
 
-        // R3: Battle Keep sprites, SPRITE_KEYS (210), deleted TD sprites, retained turrets & anchors
-        check(SPRITE_KEYS.length === 210, `Expected exact SPRITE_KEYS.length === 210, got ${SPRITE_KEYS.length}`);
+        // R3: Battle Keep sprites, SPRITE_KEYS (212), deleted TD sprites, retained turrets & anchors
+        check(SPRITE_KEYS.length === 212, `Expected exact SPRITE_KEYS.length === 212, got ${SPRITE_KEYS.length}`);
         for (const deadKey of [
           'tower_archer_lv1',
           'tower_bombard_lv1',
@@ -2326,26 +2350,45 @@ async function main() {
             for (const fn of c390Listeners.get('pointerdown') ?? []) fn({ clientX: p.clientX, clientY: p.clientY });
             for (const fn of w390Listeners.get('pointerup') ?? []) fn({ clientX: p.clientX, clientY: p.clientY });
           };
-          for (const [bid, bdef] of Object.entries(CASTLE_BUILDINGS)) {
-            tap(bdef.courtyardPos.x, bdef.courtyardPos.y);
-            check(
-              hitsB[hitsB.length - 1] === bid,
-              `At 390x664 tapping '${bid}' must select '${bid}', got '${hitsB[hitsB.length - 1]}'`
-            );
+          for (const keepLv of [1, 3]) {
+            save390.castleLevels.keep = keepLv;
+            d390.updateSave(save390);
+            d390.render();
+            for (const [bid, bdef] of Object.entries(CASTLE_BUILDINGS)) {
+              tap(bdef.courtyardPos.x, bdef.courtyardPos.y);
+              check(
+                hitsB[hitsB.length - 1] === bid,
+                `At 390x664 (Keep Lv.${keepLv}) tapping '${bid}' must select '${bid}', got '${hitsB[hitsB.length - 1]}'`
+              );
+            }
           }
-          for (const [fid, wx, wy] of [['crownward', 250, 884], ['orcs', 591, 883], ['sylvan', 142, 1072], ['solar', 421, 1095], ['pyre', 704, 1072]]) {
+          for (const [fid, wx, wy] of [
+            ['crownward', 645, 475],
+            ['sylvan', 165, 1245],
+            ['solar', 445, 1210],
+            ['orcs', 685, 1265],
+            ['pyre', 315, 1415],
+          ]) {
             tap(wx, wy);
             check(
               hitsM[hitsM.length - 1] === fid,
               `At 390x664 tapping '${fid}' monument/pad must select '${fid}', got '${hitsM[hitsM.length - 1]}'`
             );
           }
-          // Vertical drag beyond bounds must stay clamped in computeCamera()
+          // Vertical drag beyond bounds must stay clamped in [0, maxCamY - minCamY] for worldH=1620
+          const visH390 = 664 / z390;
+          const expectedMaxPanY = Math.max(0, 1620 - visH390);
           d390.panOffsetY = 9999;
           d390.computeCamera();
           check(
-            Math.abs(d390.panOffsetY) <= 50,
-            `At 390x664 vertical pan must remain clamped, got panOffsetY=${d390.panOffsetY}`
+            Math.abs(d390.panOffsetY - expectedMaxPanY) < 0.05,
+            `At 390x664 upper vertical pan must clamp to maxPanY=${expectedMaxPanY.toFixed(2)}, got panOffsetY=${d390.panOffsetY}`
+          );
+          d390.panOffsetY = -500;
+          d390.computeCamera();
+          check(
+            d390.panOffsetY === 0,
+            `At 390x664 lower vertical pan must clamp to 0, got panOffsetY=${d390.panOffsetY}`
           );
         } finally {
           d390.destroy();
@@ -2424,8 +2467,8 @@ async function main() {
           check(orc && Math.abs(orc.armorPct - 0.09) < 1e-6, `W20 orc armorPct must be 0.09, got ${orc?.armorPct}`);
           check(boss && Math.abs(boss.armorPct - 0.09) < 1e-6, `W20 boss armorPct must be 0.09, got ${boss?.armorPct}`);
           check(
-            gob && Math.abs(gob.speed - ENEMY_DEFS.goblin.speed * 0.82 * engScale.currentWave.speedScale) < 0.01,
-            `W20 goblin speed must scale by speedScale=${engScale.currentWave.speedScale}, got ${gob?.speed}`
+            gob && Math.abs(gob.speed - ENEMY_DEFS.goblin.speed * 0.82 * engScale.currentWave.speedScale * 1.08) < 0.01,
+            `W20 Elven Greatwood goblin speed must scale by speedScale=${engScale.currentWave.speedScale} * Nimble Stride 1.08, got ${gob?.speed}`
           );
         } finally {
           engScale.destroy();
@@ -2855,15 +2898,15 @@ async function main() {
       // Probe R19: SFX Pass Routing, Variety & Jingle Coverage
       // =======================================================================
       await runProbe('Probe R19: SFX Pass Routing, Variety & Jingle Coverage', async () => {
-        // 1. Catalog parity (48 bundled WAVs)
+        // 1. Catalog parity (51 bundled WAVs incl. sheep_baa, chicken_cluck, villager_poke)
         const bundledKeys = Object.keys(BUNDLED_SFX_FILES);
         const catalogSfx = soundEngine.getAudioDebugCatalog().filter((e) => e.kind === 'sfx');
-        check(bundledKeys.length === 48, `Expected 48 BUNDLED_SFX_FILES keys, got ${bundledKeys.length}`);
-        check(catalogSfx.length === 48, `Expected 48 SFX catalog entries, got ${catalogSfx.length}`);
-        for (const newKey of ['card_place', 'scroll_open', 'ko_goblin', 'ko_brute']) {
+        check(bundledKeys.length === 51, `Expected 51 BUNDLED_SFX_FILES keys, got ${bundledKeys.length}`);
+        check(catalogSfx.length === 51, `Expected 51 SFX catalog entries, got ${catalogSfx.length}`);
+        for (const newKey of ['card_place', 'scroll_open', 'ko_goblin', 'ko_brute', 'sheep_baa', 'chicken_cluck', 'villager_poke']) {
           check(
             newKey in BUNDLED_SFX_FILES,
-            `Missing upgraded foley key '${newKey}' in BUNDLED_SFX_FILES`
+            `Missing foley/critter key '${newKey}' in BUNDLED_SFX_FILES`
           );
         }
 
@@ -3363,7 +3406,7 @@ async function main() {
           'getRequiredDeckSize must equal Math.min(8, unlockedCount)'
         );
         const partialSave = createDefaultSave();
-        partialSave.equippedDeck = ['guard', 'crossbow'];
+        partialSave.equippedDeck = ['guard', 'arrow_rain'];
         const parsedPartial = parseAndMigrateSave(JSON.stringify(partialSave));
         check(
           parsedPartial.equippedDeck.length === 2,
@@ -3371,7 +3414,7 @@ async function main() {
         );
         const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
         check(
-          appSrc.includes('getRequiredDeckSize(save.unlockedCards.length)') &&
+          /getRequiredDeckSize\((?:save|curSave)\.unlockedCards\.length\)/.test(appSrc) &&
             appSrc.includes('handleAutoFillDeck'),
           'App.tsx must guard battle entry with getRequiredDeckSize and wire handleAutoFillDeck'
         );
@@ -3380,6 +3423,510 @@ async function main() {
           castleHudSrc2.includes('showIncompleteDeckPrompt') &&
             castleHudSrc2.includes('Open Deckbuilder'),
           'CastleHUD.tsx must render incomplete-deck prompt with Open Deckbuilder CTA'
+        );
+      });
+
+      // =======================================================================
+      // Probe R22: Uplift Epic R1-R5 Invariants
+      // =======================================================================
+      await runProbe('Probe R22: Uplift Epic R1-R5 Invariants', async () => {
+        // 1. R1: Boss Chest non-card UI, compact synergy strip (< 430px), mobile battle card badges & Citadel/Worlds UI
+        const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+        const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+        const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+
+        check(
+          expHudSrc.includes('boss-chest-banner') &&
+            expHudSrc.includes('✓ AUTO-CLAIMED') &&
+            expHudSrc.includes('decree-section-divider') &&
+            expHudSrc.includes('CHOOSE 1 ROYAL DECREE'),
+          'ExpeditionHUD.tsx must render flat .boss-chest-banner with ✓ AUTO-CLAIMED and .decree-section-divider CHOOSE 1 ROYAL DECREE'
+        );
+        const chestBannerCss = cssSrc.match(/\.boss-chest-banner\s*\{([^}]*)\}/)?.[1] ?? '';
+        check(
+          Boolean(chestBannerCss) &&
+            /background:\s*rgba\(\s*14\s*,\s*11\s*,\s*14/.test(chestBannerCss) &&
+            !/linear-gradient/.test(chestBannerCss),
+          '.boss-chest-banner CSS must be a flat, recessed non-card strip (no gradient card styling)'
+        );
+        check(
+          /@media\s*\(\s*max-width:\s*429px\s*\)\s*\{[\s\S]*?\.synergy-full-label\s*\{\s*display:\s*none\s*;[\s\S]*?\.synergy-compact-label\s*\{\s*display:\s*inline\s*;/.test(cssSrc) &&
+            expHudSrc.includes('synergy-full-label') &&
+            expHudSrc.includes('synergy-compact-label') &&
+            expHudSrc.includes('{syn.count}/6'),
+          'ExpeditionHUD.tsx + styles.css must compact synergy strip to crest + {syn.count}/6 below 430px'
+        );
+        check(
+          expHudSrc.includes("def.spawnCount > 1 ? 'is-count' : ''") &&
+            /@media\s*\(\s*max-width:\s*559px\s*\)\s*\{[\s\S]*?\.battle-card-badge:not\(\.is-count\)\s*\{\s*display:\s*none\s*;/.test(cssSrc) &&
+            /@media\s*\(\s*max-width:\s*559px\s*\)\s*\{[\s\S]*?\.battle-card-name\s*\{[^}]*-webkit-line-clamp:\s*2/.test(cssSrc),
+          'Mobile battle hand (< 560px) must hide non-count role badges, keep xN badges, and allow 2-line .battle-card-name'
+        );
+        check(
+          castleHudSrc.includes('castle-audio-popover') &&
+            castleHudSrc.includes('castle-hint-dismiss') &&
+            castleHudSrc.includes('worlds-modal-header') &&
+            cssSrc.includes('.modal-card > .modal-header.worlds-modal-header'),
+          'CastleHUD.tsx + styles.css must expose Citadel audio popover, dismissible bottom hint, and Worlds header divider'
+        );
+
+        // 2. R2: Humans-only starter + legacy parseAndMigrateSave preservation
+        check(
+          JSON.stringify(STARTER_FACTIONS) === JSON.stringify(['crownward']) &&
+            JSON.stringify(STARTER_COMMANDERS) === JSON.stringify(['monarch']) &&
+            JSON.stringify(STARTER_CARDS) === JSON.stringify(['guard', 'squire_trio', 'royal_cleric', 'arrow_rain', 'frost_nova']) &&
+            getRequiredDeckSize(STARTER_CARDS.length) === 5,
+          'Starters must be Humans-only with 5 starter cards and getRequiredDeckSize(5) === 5'
+        );
+        const freshSave = createDefaultSave();
+        check(
+          JSON.stringify(freshSave.unlockedFactions) === JSON.stringify(['crownward']) &&
+            JSON.stringify(freshSave.unlockedCommanders) === JSON.stringify(['monarch']) &&
+            JSON.stringify(freshSave.unlockedCards) === JSON.stringify(STARTER_CARDS) &&
+            freshSave.userMusicMuted === false &&
+            freshSave.userSfxMuted === false &&
+            freshSave.castleHintDismissed === false,
+          'createDefaultSave() must initialize Humans-only progression, unmuted split audio, and castleHintDismissed=false'
+        );
+
+        const legacyRichSave = parseAndMigrateSave(
+          JSON.stringify({
+            version: 1,
+            unlockedFactions: ['crownward', 'orcs', 'sylvan'],
+            unlockedCommanders: ['monarch', 'grimgut', 'lyra'],
+            unlockedCards: ['guard', 'goblin_swarm', 'orc_brute', 'elf_archer'],
+            equippedCommander: 'grimgut',
+            equippedDeck: ['guard', 'goblin_swarm', 'orc_brute', 'elf_archer'],
+            userAudioMuted: true,
+          })
+        );
+        check(
+          legacyRichSave.unlockedFactions.includes('orcs') &&
+            legacyRichSave.unlockedFactions.includes('sylvan') &&
+            legacyRichSave.unlockedCommanders.includes('grimgut') &&
+            legacyRichSave.unlockedCommanders.includes('lyra') &&
+            legacyRichSave.equippedCommander === 'grimgut' &&
+            legacyRichSave.unlockedCards.includes('goblin_swarm') &&
+            legacyRichSave.unlockedCards.includes('orc_brute') &&
+            legacyRichSave.unlockedCards.includes('elf_archer') &&
+            legacyRichSave.unlockedCards.includes('squire_trio'),
+          `parseAndMigrateSave must never strip existing unlocks while ensuring starters: ${JSON.stringify({
+            f: legacyRichSave.unlockedFactions,
+            cmd: legacyRichSave.unlockedCommanders,
+            cards: legacyRichSave.unlockedCards,
+          })}`
+        );
+        check(
+          legacyRichSave.userMusicMuted === true &&
+            legacyRichSave.userSfxMuted === true &&
+            legacyRichSave.userAudioMuted === true,
+          'parseAndMigrateSave must migrate legacy userAudioMuted=true to userMusicMuted=true & userSfxMuted=true'
+        );
+        const splitMuteSave = parseAndMigrateSave(
+          JSON.stringify({ userAudioMuted: true, userMusicMuted: true, userSfxMuted: false, castleHintDismissed: true })
+        );
+        check(
+          splitMuteSave.userMusicMuted === true &&
+            splitMuteSave.userSfxMuted === false &&
+            splitMuteSave.userAudioMuted === false &&
+            splitMuteSave.castleHintDismissed === true,
+          'parseAndMigrateSave must preserve explicit split mute flags and castleHintDismissed=true'
+        );
+
+        // 3. R2: 1-to-1 World Ladder unlocks & Orc card unlockCosts
+        check(
+          Boolean(CARD_DEFS.orc_brute.unlockCost && CARD_DEFS.sapper_duo.unlockCost),
+          'orc_brute and sapper_duo must define unlockCost for War College unlocking'
+        );
+        const ladderExpected = [
+          ['elven_greatwood', 'sylvan', 'lyra', ['elf_sprites', 'elf_archer'], 'oakheart'],
+          ['spartan_sun_gorge', 'solar', 'leos', ['spartan_hoplites', 'spartan_javelin'], 'solon'],
+          ['orc_war_marsh', 'orcs', 'grimgut', ['goblin_swarm', 'crossbow'], 'tinkerspark'],
+          ['wizard_ember_spire', 'pyre', 'ignis', ['wiz_sparks', 'wiz_pyro'], 'vex'],
+        ];
+        for (const [expId, fac, cmd20, cards20, cmd30] of ladderExpected) {
+          check(
+            EXPEDITIONS[expId].unlocksFaction === fac,
+            `EXPEDITIONS.${expId}.unlocksFaction expected '${fac}', got '${EXPEDITIONS[expId].unlocksFaction}'`
+          );
+          const g20 = getExpeditionMilestoneUnlocks(expId, 20);
+          check(
+            g20.factions.includes(fac) &&
+              g20.commanders.includes('aurelia') &&
+              g20.commanders.includes(cmd20) &&
+              !g20.commanders.includes(cmd30) &&
+              cards20.every((cid) => g20.cards.includes(cid)),
+            `${expId} W20 grants mismatch: ${JSON.stringify(g20)}`
+          );
+          const g30 = getExpeditionMilestoneUnlocks(expId, 30);
+          check(
+            g30.commanders.includes(cmd30),
+            `${expId} W30 must unlock '${cmd30}', got ${JSON.stringify(g30.commanders)}`
+          );
+        }
+
+        // 4. R2: Biome-native enemies across all 4 worlds + projectile burn/splash + waveScaling roster
+        for (const expId of WORLD_ORDER) {
+          const profile = BIOME_ENEMY_PROFILES[expId];
+          check(Boolean(profile && profile.traitName && profile.traitDesc), `Missing BIOME_ENEMY_PROFILES.${expId}`);
+          for (const role of ['goblin', 'archer', 'sapper', 'orc', 'boss']) {
+            const slot = profile.units[role];
+            check(Boolean(slot), `Missing ${expId} slot '${role}'`);
+            check(
+              SPRITE_KEYS.includes(slot.walkSpriteKey) && SPRITE_KEYS.includes(slot.attackSpriteKey),
+              `${expId}.${role} sprites not registered in SPRITE_KEYS`
+            );
+          }
+
+          const { engine: engB, getHud: hudB } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), expId, 1);
+          try {
+            engB.units = [];
+            for (const role of ['goblin', 'archer', 'sapper', 'orc', 'boss']) {
+              engB.spawnEnemyUnit(0, role);
+            }
+            const enemies = engB.units.filter((u) => u.team === 'enemy');
+            check(enemies.length === 5, `${expId} expected 5 spawned biome enemy roles`);
+            for (const role of ['goblin', 'archer', 'sapper', 'orc', 'boss']) {
+              const slot = profile.units[role];
+              const u = enemies.find((e) => e.unitKind === role);
+              check(
+                Boolean(u) &&
+                  u.walkSpriteKey === slot.walkSpriteKey &&
+                  u.attackSpriteKey === slot.attackSpriteKey &&
+                  u.fallbackWalkKey === slot.walkSpriteKey &&
+                  u.fallbackAttackKey === slot.attackSpriteKey,
+                `${expId}.${role} unit sprite/fallback mismatch: walk=${u?.walkSpriteKey}/${u?.fallbackWalkKey}, atk=${u?.attackSpriteKey}/${u?.fallbackAttackKey}`
+              );
+            }
+
+            const sapperUnit = enemies.find((e) => e.unitKind === 'sapper');
+            const orcUnit = enemies.find((e) => e.unitKind === 'orc');
+            const archerUnit = enemies.find((e) => e.unitKind === 'archer');
+            const gobUnit = enemies.find((e) => e.unitKind === 'goblin');
+            const bossUnit = enemies.find((e) => e.unitKind === 'boss');
+
+            if (expId === 'elven_greatwood') {
+              check(
+                sapperUnit.isSapper === false &&
+                  sapperUnit.targetGateOnly === false &&
+                  archerUnit.biomeProjectileStyle === 'emerald_arrow',
+                'Elven Greatwood Blade Dancer must not be suicidal sapper and Elf Archer must fire emerald_arrow'
+              );
+            } else if (expId === 'spartan_sun_gorge') {
+              check(
+                sapperUnit.isSapper === false &&
+                  sapperUnit.targetGateOnly === false &&
+                  orcUnit.isRanged === true &&
+                  orcUnit.biomeProjectileStyle === 'sunbolt' &&
+                  archerUnit.biomeProjectileStyle === 'sunbolt' &&
+                  Math.abs(gobUnit.armorPct - 0.1) < 1e-6 &&
+                  Math.abs(sapperUnit.armorPct - 0.1) < 1e-6 &&
+                  Math.abs(bossUnit.armorPct - 0.1) < 1e-6,
+                'Spartan Sun-Gorge Bronze Phalanx armor, Sun Ballista ranged sunbolt, and non-sapper Sun Chariot mismatch'
+              );
+            } else if (expId === 'orc_war_marsh') {
+              check(
+                sapperUnit.isSapper === true && sapperUnit.targetGateOnly === true,
+                'Orc War-Marsh Powder Sapper must retain isSapper=true and targetGateOnly=true'
+              );
+            } else if (expId === 'wizard_ember_spire') {
+              check(
+                sapperUnit.isSapper === false &&
+                  sapperUnit.targetGateOnly === false &&
+                  archerUnit.biomeProjectileStyle === 'ember_bolt',
+                'Wizard Ember-Spire Arcane Prism must not be suicidal sapper and Fire Mage must fire ember_bolt'
+              );
+              // Verify Fire Mage ember_bolt applies splash & burn DoT to player units
+              engB.pendingSpawns = [];
+              engB.units = [archerUnit];
+              archerUnit.x = 230;
+              archerUnit.y = 650;
+              archerUnit.attackCd = 0;
+              archerUnit.stunTimer = 0;
+              const guardStats = getCardStatsAtLevel('guard', 1);
+              engB.spawnPlayerCardUnits('guard', 0, 230, 790, { ...guardStats, spawnCount: 2 }, true);
+              const targets = engB.units.filter((u) => u.team === 'player');
+              for (const t of targets) {
+                t.x = 230;
+                t.y = 790;
+                t.hp = 2000;
+                t.maxHp = 2000;
+                t.shieldHp = 0;
+                t.firstHitShield = false;
+                t.stunTimer = 999;
+              }
+              archerUnit.targetUnitId = targets[0].id;
+              engB.executeUnitAttack(archerUnit);
+              const emberProjs = engB.projectiles.filter((p) => p.team === 'enemy' && p.style === 'ember_bolt');
+              check(
+                emberProjs.length === 1 && emberProjs[0].splashRadius === 36 && emberProjs[0].burnDps > 0,
+                `Fire Mage must fire ember_bolt with 36px splash & burnDps>0, got ${JSON.stringify(emberProjs[0])}`
+              );
+              stepSim(engB, 0.5, 0.05);
+              check(
+                targets[0].burnTimer > 0 && targets.every((t) => t.hp < 2000),
+                `Fire Mage ember_bolt must burn primary target and splash clustered target (burnTimer=${targets[0].burnTimer}, hps=${targets.map((t) => t.hp).join(',')})`
+              );
+            }
+
+            const hud = hudB();
+            check(
+              hud.waveScaling?.biomeTraitName === profile.traitName &&
+                hud.waveScaling?.biomeTraitDesc === profile.traitDesc &&
+                hud.waveScaling?.biomeEnemies?.length === 5,
+              `${expId} HUD waveScaling must expose biomeTraitName, biomeTraitDesc, and 5 biomeEnemies`
+            );
+          } finally {
+            engB.destroy();
+          }
+        }
+
+        // 5. R3: 3-tier sprite preloading
+        const bootKeys = getBootCriticalKeys(createDefaultSave());
+        check(
+          bootKeys.includes('bg_citadel_hub') &&
+            bootKeys.includes('npc_sheep_walk') &&
+            bootKeys.includes('npc_chicken_walk') &&
+            bootKeys.includes('castle_keep_lv1') &&
+            bootKeys.includes('castle_warcollege_lv1') &&
+            bootKeys.includes('bldg_human_shrine') &&
+            bootKeys.includes('icon_coins') &&
+            !bootKeys.includes('castle_forge_lv1') &&
+            !bootKeys.includes('castle_treasury_lv1') &&
+            !bootKeys.includes('castle_masons_lv1') &&
+            !bootKeys.includes('castle_spire_lv1') &&
+            !bootKeys.includes('bldg_orc_hut') &&
+            !bootKeys.includes('bg_elven_greatwood'),
+          `Tier 0 getBootCriticalKeys mismatch: included locked/arena keys or missed boot-critical keys`
+        );
+        const world1Keys = getWorldSpriteKeys('elven_greatwood', createDefaultSave());
+        check(
+          world1Keys.includes('bg_elven_greatwood') &&
+            world1Keys.includes('gate_sylvan') &&
+            world1Keys.includes('gate_sylvan_miniboss') &&
+            world1Keys.includes('gate_sylvan_boss') &&
+            world1Keys.includes('enemy_tower_sylvan') &&
+            world1Keys.includes('elf_treant_walk') &&
+            world1Keys.includes('battle_keep_lv1') &&
+            !world1Keys.includes('bg_orc_war_marsh'),
+          `Tier 1 getWorldSpriteKeys('elven_greatwood') mismatch`
+        );
+        const sylvanKeys = getFactionSpriteKeys('sylvan');
+        check(
+          sylvanKeys.includes('bldg_elf_watchtower') &&
+            sylvanKeys.includes('elf_archer_walk') &&
+            sylvanKeys.includes('cmd_lyra') &&
+            sylvanKeys.includes('cmd_oakheart'),
+          'getFactionSpriteKeys(sylvan) must include hall, cards, and commanders'
+        );
+        check(
+          getBuildingTierKey('forge', 3) === 'castle_forge_lv3' &&
+            typeof spriteRegistry.preloadKeys === 'function' &&
+            typeof spriteRegistry.isWorldPreloaded === 'function' &&
+            typeof spriteRegistry.preloadWorld === 'function' &&
+            typeof spriteRegistry.has === 'function' &&
+            typeof spriteRegistry.preloadAll === 'function',
+          'SpriteRegistry must expose 3-tier preload methods and getBuildingTierKey'
+        );
+        let emptyProgress = 0;
+        await spriteRegistry.preloadKeys([], (r) => {
+          emptyProgress = r;
+        });
+        check(emptyProgress === 1, `preloadKeys([]) should report progress=1, got ${emptyProgress}`);
+
+        // 6. R3 & R5: Split Music/SFX mute & 5 bundled .mp3 music loops (0 .ogg)
+        const prevMusicMuted = soundEngine.isUserMusicMuted();
+        const prevSfxMuted = soundEngine.isUserSfxMuted();
+        try {
+          soundEngine.setUserMusicMuted(true);
+          soundEngine.setUserSfxMuted(false);
+          check(
+            soundEngine.isUserMusicMuted() === true &&
+              soundEngine.isUserSfxMuted() === false &&
+              soundEngine.isMusicMuted() === true &&
+              soundEngine.isUserMuted() === false,
+            'Music mute must remain independent from SFX mute'
+          );
+          soundEngine.setUserMusicMuted(false);
+          soundEngine.setUserSfxMuted(true);
+          check(
+            soundEngine.isUserMusicMuted() === false &&
+              soundEngine.isUserSfxMuted() === true &&
+              soundEngine.isUserMuted() === false,
+            'SFX mute must remain independent from Music mute'
+          );
+          soundEngine.setUserMuted(true);
+          check(
+            soundEngine.isUserMusicMuted() === true && soundEngine.isUserSfxMuted() === true,
+            'Legacy setUserMuted(true) must mute both Music and SFX'
+          );
+        } finally {
+          soundEngine.setUserMusicMuted(prevMusicMuted);
+          soundEngine.setUserSfxMuted(prevSfxMuted);
+        }
+
+        const audioDirFiles = await fs.readdir(path.join(ROOT_DIR, 'public/audio'));
+        check(!audioDirFiles.some((f) => /\.ogg$/i.test(f)), 'public/audio/ must contain 0 .ogg files');
+        const musicEntries = Object.entries(BUNDLED_MUSIC_FILES);
+        check(musicEntries.length === 6, `Expected 6 BUNDLED_MUSIC_FILES entries, got ${musicEntries.length}`);
+        for (const mode of ['castle', 'crownward', 'sylvan', 'solar', 'orcs', 'pyre']) {
+          const rel = BUNDLED_MUSIC_FILES[mode];
+          check(typeof rel === 'string' && /\.mp3$/i.test(rel), `BUNDLED_MUSIC_FILES.${mode} must point to .mp3`);
+          const mp3Buf = await fs.readFile(path.join(ROOT_DIR, 'public', rel.replace(/^\.?\//, '')));
+          const hasMp3Header =
+            mp3Buf.toString('ascii', 0, 3) === 'ID3' ||
+            (mp3Buf[0] === 0xff && (mp3Buf[1] & 0xe0) === 0xe0);
+          check(hasMp3Header && mp3Buf.length > 50000, `${rel} must be a valid non-empty MP3`);
+        }
+
+        // 7. R4: Keep-gated buildings & critter poke/drag
+        const lv1Save = createDefaultSave();
+        check(
+          isBuildingUnlocked('keep', lv1Save) === true &&
+            isBuildingUnlocked('warCollege', lv1Save) === true &&
+            isBuildingUnlocked('treasury', lv1Save) === false &&
+            isBuildingUnlocked('forge', lv1Save) === false &&
+            isBuildingUnlocked('masons', lv1Save) === false &&
+            isBuildingUnlocked('spire', lv1Save) === false,
+          'Keep Lv.1 must unlock only keep & warCollege'
+        );
+        const lv2Save = { ...lv1Save, castleLevels: { ...lv1Save.castleLevels, keep: 2 } };
+        check(
+          isBuildingUnlocked('treasury', lv2Save) === true &&
+            isBuildingUnlocked('forge', lv2Save) === true &&
+            isBuildingUnlocked('masons', lv2Save) === false &&
+            isBuildingUnlocked('spire', lv2Save) === false,
+          'Keep Lv.2 must unlock treasury & forge while keeping masons & spire locked'
+        );
+        const lv3Save = { ...lv1Save, castleLevels: { ...lv1Save.castleLevels, keep: 3 } };
+        check(
+          isBuildingUnlocked('masons', lv3Save) === true && isBuildingUnlocked('spire', lv3Save) === true,
+          'Keep Lv.3 must unlock masons & spire'
+        );
+        const upgradedForgeSave = { ...lv1Save, castleLevels: { ...lv1Save.castleLevels, forge: 2 } };
+        check(
+          isBuildingUnlocked('forge', upgradedForgeSave) === true,
+          'Existing upgraded buildings (castleLevels[id] > 1) must stay unlocked even at Keep Lv.1'
+        );
+        check(
+          JSON.stringify(getNewBuildingsUnlockedAtKeepLevel(1, 2).sort()) === JSON.stringify(['forge', 'treasury']) &&
+            JSON.stringify(getNewBuildingsUnlockedAtKeepLevel(2, 3).sort()) === JSON.stringify(['masons', 'spire']),
+          'getNewBuildingsUnlockedAtKeepLevel must report newly unlocked buildings cleanly'
+        );
+
+        // Critter poke & drag in CastleDioramaEngine + Keep-gated villager routing
+        const cCanvas = createMockCanvas(430, 860);
+        const cListeners = new Map();
+        const wListeners = new Map();
+        const prevWAdd2 = globalThis.window.addEventListener;
+        const prevWRem2 = globalThis.window.removeEventListener;
+        cCanvas.addEventListener = (ev, fn) => {
+          if (!cListeners.has(ev)) cListeners.set(ev, new Set());
+          cListeners.get(ev).add(fn);
+        };
+        cCanvas.removeEventListener = (ev, fn) => { cListeners.get(ev)?.delete(fn); };
+        globalThis.window.addEventListener = (ev, fn) => {
+          if (!wListeners.has(ev)) wListeners.set(ev, new Set());
+          wListeners.get(ev).add(fn);
+        };
+        globalThis.window.removeEventListener = (ev, fn) => { wListeners.get(ev)?.delete(fn); };
+
+        const pokeCalls = [];
+        const origPoke = soundEngine.playCritterPoke;
+        soundEngine.playCritterPoke = (kind) => pokeCalls.push(kind);
+
+        const cDiorama = new CastleDioramaEngine(cCanvas, createDefaultSave(), {
+          onSelectBuilding: () => {},
+          onSelectFactionMonument: () => {},
+        });
+        try {
+          cDiorama.render();
+          const lockedKeepDoors = new Set(['door_treasury', 'door_forge', 'door_masons', 'door_spire']);
+          const initVillagers = cDiorama.getVillagerStates();
+          check(
+            initVillagers.every(
+              (v) =>
+                !lockedKeepDoors.has(v.currentNodeId) &&
+                !lockedKeepDoors.has(v.targetNodeId) &&
+                v.routeNodeIds.every((nid) => !lockedKeepDoors.has(nid))
+            ),
+            'At Keep Lv.1, villagers must never start at or route to locked Keep Lv.2/3 doorways'
+          );
+
+          const critters = cDiorama.getCritterStates();
+          const sheep = critters.find((c) => c.species === 'sheep');
+          const chicken = critters.find((c) => c.species === 'chicken');
+          check(
+            critters.some((c) => c.spriteKey === 'npc_sheep_walk') &&
+              critters.some((c) => c.spriteKey === 'npc_chicken_walk') &&
+              Boolean(sheep && chicken),
+            'CastleDioramaEngine must spawn sheep (npc_sheep_walk) and chicken (npc_chicken_walk) critters'
+          );
+
+          const z = cDiorama.getEffectiveCssZoom();
+          const toClientPt = (wx, wy) => ({
+            clientX: (wx - cDiorama.camX) * z + 430 / 2,
+            clientY: (wy - cDiorama.camY) * z + 860 / 2,
+          });
+
+          // Tap sheep -> hopTimer > 0 + playCritterPoke('sheep')
+          const sheepPt = toClientPt(sheep.x, sheep.y);
+          for (const fn of cListeners.get('pointerdown') ?? []) fn({ clientX: sheepPt.clientX, clientY: sheepPt.clientY, pointerId: 1 });
+          for (const fn of wListeners.get('pointerup') ?? []) fn({ clientX: sheepPt.clientX, clientY: sheepPt.clientY, pointerId: 1 });
+          const sheepAfterTap = cDiorama.getCritterStates().find((c) => c.species === 'sheep');
+          check(
+            sheepAfterTap.hopTimer > 0 && pokeCalls.includes('sheep'),
+            `Tapping sheep must trigger hopTimer > 0 and playCritterPoke('sheep'), got hop=${sheepAfterTap.hopTimer}, pokes=${JSON.stringify(pokeCalls)}`
+          );
+
+          // Drag chicken > 14px -> isHeld === true, release -> isHeld === false & state === 'returning'
+          const chickPt = toClientPt(chicken.x, chicken.y);
+          for (const fn of cListeners.get('pointerdown') ?? []) fn({ clientX: chickPt.clientX, clientY: chickPt.clientY, pointerId: 2 });
+          for (const fn of wListeners.get('pointermove') ?? []) fn({ clientX: chickPt.clientX + 40, clientY: chickPt.clientY + 20, pointerId: 2 });
+          const chickHeld = cDiorama.getCritterStates().find((c) => c.species === 'chicken');
+          check(
+            chickHeld.isHeld === true && pokeCalls.includes('chicken'),
+            `Dragging chicken must set isHeld=true and fire playCritterPoke('chicken')`
+          );
+          for (const fn of wListeners.get('pointerup') ?? []) fn({ clientX: chickPt.clientX + 40, clientY: chickPt.clientY + 20, pointerId: 2 });
+          const chickReleased = cDiorama.getCritterStates().find((c) => c.species === 'chicken');
+          check(
+            chickReleased.isHeld === false && chickReleased.state === 'returning',
+            `Releasing dragged chicken must clear isHeld and transition to 'returning', got state=${chickReleased.state}`
+          );
+        } finally {
+          soundEngine.playCritterPoke = origPoke;
+          cDiorama.destroy();
+          globalThis.window.addEventListener = prevWAdd2;
+          globalThis.window.removeEventListener = prevWRem2;
+        }
+
+        // 8. R3: Zero ctx.filter calls in src/ & ErrorBoundary wrapping <App />
+        async function listSrcFiles(dir) {
+          const out = [];
+          const ents = await fs.readdir(dir, { withFileTypes: true });
+          for (const ent of ents) {
+            const p = path.join(dir, ent.name);
+            if (ent.isDirectory()) out.push(...(await listSrcFiles(p)));
+            else if (ent.isFile() && /\.(ts|tsx|js|jsx)$/.test(ent.name)) out.push(p);
+          }
+          return out;
+        }
+        const allSrc = await listSrcFiles(path.join(ROOT_DIR, 'src'));
+        const filterMatches = [];
+        for (const f of allSrc) {
+          const text = await fs.readFile(f, 'utf8');
+          if (/ctx\.filter\b/.test(text)) filterMatches.push(path.relative(ROOT_DIR, f));
+        }
+        check(filterMatches.length === 0, `Zero ctx.filter allowed in src/, found in: ${filterMatches.join(', ')}`);
+
+        const mainSrc = await fs.readFile(path.join(ROOT_DIR, 'src/main.tsx'), 'utf8');
+        const ebSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ErrorBoundary.tsx'), 'utf8');
+        check(
+          mainSrc.includes('ErrorBoundary') &&
+            /<ErrorBoundary>\s*<App\s*\/>\s*<\/ErrorBoundary>/.test(mainSrc) &&
+            ebSrc.includes('getDerivedStateFromError'),
+          'src/main.tsx must wrap <App /> inside ErrorBoundary'
         );
       });
     } finally {

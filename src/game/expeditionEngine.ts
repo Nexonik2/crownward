@@ -3,9 +3,11 @@ import {
   BOSS_WALK_ANIM,
   drawAnimatedAttackSprite,
   drawAnimatedWalkSprite,
+  drawCompositeFlashMask,
   drawKOUnitSprite,
   ENEMY_WALK_ANIM,
   SOLDIER_WALK_ANIM,
+  SpriteTintOverlay,
   WalkAnimState,
 } from './animator';
 import {
@@ -18,6 +20,8 @@ import {
 import {
   ActiveSynergy,
   BATTLE_KEEP_PLATFORM_ANCHORS,
+  BIOME_ENEMY_PROFILES,
+  BiomeProjectileStyle,
   CARD_DEFS,
   COMMANDER_DEFS,
   computeDeckSynergies,
@@ -109,11 +113,18 @@ export function getUnitAttackSound(u: {
   isSapper: boolean;
   isBoss: boolean;
   faction: FactionId;
+  biomeProjectileStyle?: BiomeProjectileStyle;
 }): { attack: AttackSoundType; damage: DamageSoundType } {
   if (u.isHealer) return { attack: 'heal_orb', damage: 'arcane' };
   if (u.isSapper) return { attack: 'boulder', damage: 'explosive' };
 
   if (u.isRanged) {
+    if (u.team === 'enemy' && u.biomeProjectileStyle) {
+      if (u.biomeProjectileStyle === 'ember_bolt') return { attack: 'fire', damage: 'fire' };
+      if (u.biomeProjectileStyle === 'sunbolt') return { attack: 'javelin', damage: 'pierce' };
+      if (u.biomeProjectileStyle === 'emerald_arrow') return { attack: 'bow', damage: 'pierce' };
+      if (u.biomeProjectileStyle === 'enemy_bolt') return { attack: 'crossbow', damage: 'pierce' };
+    }
     if (u.cardId === 'wiz_pyro' || u.cardId === 'wiz_phoenix') {
       return { attack: 'fire', damage: 'fire' };
     }
@@ -268,6 +279,9 @@ export interface ExpeditionHudSnapshot {
     activeTowerCount: number;
     towerName: string;
     towerTrait: string;
+    biomeTraitName: string;
+    biomeTraitDesc: string;
+    biomeEnemies: Array<{ role: EnemyType; name: string; walkSpriteKey: string }>;
   };
 }
 
@@ -301,6 +315,7 @@ interface BattleUnit {
   id: number;
   team: Team;
   unitKind: EnemyType | 'guard';
+  name?: string;
   cardId?: CardId;
   lane: 0 | 1;
   x: number;
@@ -351,6 +366,9 @@ interface BattleUnit {
   fallbackWalkKey: string;
   fallbackAttackKey: string;
   placeholderTint?: string;
+  biomeProjectileStyle?: BiomeProjectileStyle;
+  projectileBurnDpsPct?: number;
+  projectileBurnDuration?: number;
   state: 'walk' | 'attack';
   attackCd: number;
   attackElapsed: number;
@@ -387,6 +405,7 @@ interface KOUnit {
 
 type ProjectileStyle =
   | 'arrow'
+  | 'emerald_arrow'
   | 'sunbolt'
   | 'boulder'
   | 'heal_orb'
@@ -692,18 +711,6 @@ const GATE_FRAMING_BY_WORLD: Record<ExpeditionId, { flankKey: string; baseKey: s
   spartan_sun_gorge: { flankKey: 'prop_frame_quarry_cliff', baseKey: 'prop_frame_quarry_rubble' },
   orc_war_marsh: { flankKey: 'prop_frame_ivy_ruin', baseKey: 'prop_frame_marsh_fern' },
   wizard_ember_spire: { flankKey: 'prop_frame_crystal_outcrop', baseKey: 'prop_frame_crystal_rubble' },
-};
-
-const UNIT_VISUAL_MAP: Record<
-  EnemyType | 'guard',
-  { walk: string; attack: string; drawSize: number; mass: number }
-> = {
-  guard: { walk: 'unit_guard_walk', attack: 'unit_guard_attack', drawSize: 56, mass: 2.2 },
-  goblin: { walk: 'enemy_goblin_walk', attack: 'enemy_goblin_attack', drawSize: 48, mass: 0.7 },
-  archer: { walk: 'enemy_archer_walk', attack: 'enemy_archer_attack', drawSize: 54, mass: 1.0 },
-  orc: { walk: 'enemy_orc_walk', attack: 'enemy_orc_attack', drawSize: 66, mass: 3.8 },
-  sapper: { walk: 'enemy_sapper_walk', attack: 'enemy_sapper_attack', drawSize: 52, mass: 1.0 },
-  boss: { walk: 'enemy_boss_walk', attack: 'enemy_boss_attack', drawSize: 88, mass: 6.5 },
 };
 
 export class ExpeditionEngine {
@@ -1905,18 +1912,51 @@ export class ExpeditionEngine {
 
   private spawnEnemyUnit(lane: 0 | 1, type: EnemyType): void {
     const def = ENEMY_DEFS[type];
-    const visual = UNIT_VISUAL_MAP[type];
+    const profile = BIOME_ENEMY_PROFILES[this.expeditionId];
+    const slot = profile.units[type];
+    const isSapper = slot.isSapperOverride !== undefined ? slot.isSapperOverride : Boolean(def.isSapper);
+    const targetGateOnly =
+      slot.targetGateOnlyOverride !== undefined ? slot.targetGateOnlyOverride : Boolean(def.isSapper);
+    const isRanged = slot.isRangedOverride !== undefined ? slot.isRangedOverride : Boolean(def.isRanged);
+    const baseAttackRange = isRanged ? 185 : def.isBoss ? 56 : 42;
+    const attackRange =
+      slot.attackRangeOverride !== undefined ? slot.attackRangeOverride : baseAttackRange;
+    const baseSightRange = isRanged ? 225 : 185;
+    const sightRange =
+      slot.sightRangeOverride !== undefined
+        ? Math.max(baseSightRange, slot.sightRangeOverride)
+        : baseSightRange;
+
     const sx = this.getLaneX(lane, ENEMY_GATE_PORTAL_Y + 12) + (Math.random() - 0.5) * 44;
     const sy = ENEMY_GATE_PORTAL_Y + 12 + Math.random() * 14;
     const minibossHpMult = type === 'boss' && !this.currentWave.isBoss ? 0.72 : 1;
     const maxHp = Math.round(def.baseHp * this.currentWave.hpScale * minibossHpMult);
-    const damage = Math.round(def.damage * this.currentWave.dmgScale);
-    const atkCd = Math.max(0.45, def.attackCooldown / this.currentWave.speedScale);
+    const baseDamage = def.isSapper && !isSapper ? 18 : def.damage;
+    const damage = Math.round(baseDamage * this.currentWave.dmgScale);
+    const baseAtkCd = def.isSapper && !isSapper ? 1.0 : def.attackCooldown;
+    const atkCd = Math.max(0.45, baseAtkCd / this.currentWave.speedScale);
+    const baseArmor = type === 'orc' || type === 'boss' ? this.currentWave.heavyArmorPct : 0;
+    const armorPct = Math.min(0.65, baseArmor + (slot.armorBonus ?? 0));
+    const speed = def.speed * 0.82 * this.currentWave.speedScale * (slot.speedMult ?? 1);
+    const splashRadius =
+      slot.splashRadius !== undefined
+        ? slot.splashRadius
+        : isRanged
+        ? 0
+        : def.isBoss
+        ? 78
+        : isSapper
+        ? 72
+        : type === 'orc'
+        ? 48
+        : 0;
+    const knockbackForce = def.isBoss ? 140 : type === 'orc' && !isRanged ? 95 : 35;
 
     this.units.push({
       id: this.nextEntityId++,
       team: 'enemy',
       unitKind: type,
+      name: slot.name,
       lane,
       x: sx,
       y: sy,
@@ -1938,33 +1978,36 @@ export class ExpeditionEngine {
       burnTimer: 0,
       burnDps: 0,
       shatterTimer: 0,
-      faction: 'orcs',
+      faction: this.def.enemyFactionId,
       firstHitShield: false,
-      armorPct: type === 'orc' || type === 'boss' ? this.currentWave.heavyArmorPct : 0,
+      armorPct,
       damage,
-      speed: def.speed * 0.82 * this.currentWave.speedScale,
-      attackRange: def.isRanged ? 185 : def.isBoss ? 56 : 42,
-      sightRange: def.isRanged ? 225 : 185,
+      speed,
+      attackRange,
+      sightRange,
       attackCooldown: atkCd,
-      mass: visual.mass,
+      mass: slot.mass,
       radius: def.radius,
-      drawSize: visual.drawSize,
-      splashRadius: def.isBoss ? 78 : def.isSapper ? 72 : type === 'orc' ? 48 : 0,
-      knockbackForce: def.isBoss ? 140 : type === 'orc' ? 95 : 35,
+      drawSize: slot.drawSize,
+      splashRadius,
+      knockbackForce,
       gateDmgMult: 1,
       stunOnHit: 0,
-      isRanged: Boolean(def.isRanged),
-      isSapper: Boolean(def.isSapper),
+      isRanged,
+      isSapper,
       isBoss: Boolean(def.isBoss),
       isHealer: false,
       isCharger: false,
       ignoresRiver: false,
       isPiercing: false,
-      targetGateOnly: Boolean(def.isSapper),
-      walkSpriteKey: visual.walk,
-      attackSpriteKey: visual.attack,
-      fallbackWalkKey: visual.walk,
-      fallbackAttackKey: visual.attack,
+      targetGateOnly,
+      walkSpriteKey: slot.walkSpriteKey,
+      attackSpriteKey: slot.attackSpriteKey,
+      fallbackWalkKey: slot.walkSpriteKey,
+      fallbackAttackKey: slot.attackSpriteKey,
+      biomeProjectileStyle: slot.projectileStyle,
+      projectileBurnDpsPct: slot.burnDpsPct,
+      projectileBurnDuration: slot.burnDuration,
       state: 'walk',
       attackCd: 0.25,
       attackElapsed: 0,
@@ -3394,9 +3437,11 @@ export class ExpeditionEngine {
       const empoweredWizard = u.team === 'player' && u.faction === 'pyre' && u.arcaneCharges >= 3;
       if (empoweredWizard) u.arcaneCharges = 0;
 
-      const projStyle: ProjectileStyle = u.isPiercing
+      const projStyle: ProjectileStyle = u.biomeProjectileStyle
+        ? u.biomeProjectileStyle
+        : u.isPiercing
         ? 'piercing_bolt'
-        : u.faction === 'pyre' || empoweredWizard
+        : (u.team === 'player' && u.faction === 'pyre') || empoweredWizard
         ? empoweredWizard || u.splashRadius > 0
           ? 'ember_bolt'
           : 'arcane_bolt'
@@ -3406,9 +3451,14 @@ export class ExpeditionEngine {
 
       const baseShotDmg = empoweredWizard ? Math.round(u.damage * 1.8) : u.damage;
       const shotDmg = rangedTower ? Math.round(baseShotDmg * u.gateDmgMult) : baseShotDmg;
-      const projDmgType: DamageSoundType = empoweredWizard ? 'fire' : sfx.damage;
+      const projDmgType: DamageSoundType =
+        empoweredWizard || projStyle === 'ember_bolt' ? 'fire' : sfx.damage;
 
       const fireBolt = (offsetX = 0) => {
+        const burnDps =
+          u.projectileBurnDpsPct && u.projectileBurnDpsPct > 0
+            ? Math.round(shotDmg * u.projectileBurnDpsPct)
+            : undefined;
         this.projectiles.push({
           team: u.team,
           x: u.x,
@@ -3428,7 +3478,12 @@ export class ExpeditionEngine {
           targetTowerId: rangedTower?.id,
           attackerId: u.id,
           isPiercing: u.isPiercing,
-          kind: u.faction === 'pyre' || empoweredWizard ? 'arcane' : u.team === 'player' ? 'arrow' : 'enemy_bolt',
+          kind:
+            projStyle === 'ember_bolt' || (u.team === 'player' && u.faction === 'pyre') || empoweredWizard
+              ? 'arcane'
+              : u.team === 'player'
+              ? 'arrow'
+              : 'enemy_bolt',
           style: projStyle,
           damageType: projDmgType,
           progress: 0,
@@ -3437,6 +3492,8 @@ export class ExpeditionEngine {
           slowFactor: 0,
           slowDuration: 0,
           splashRadius: empoweredWizard ? 85 : u.splashRadius,
+          burnDps,
+          burnDuration: burnDps ? u.projectileBurnDuration : undefined,
         });
       };
       fireBolt(0);
@@ -4161,7 +4218,7 @@ export class ExpeditionEngine {
                     }
                   }
                 }
-                if (empowered && this.getSynergyTier('pyre') >= 4) {
+                if (p.team === 'player' && empowered && this.getSynergyTier('pyre') >= 4) {
                   this.bannerZones.push({
                     x: t.x,
                     y: t.y,
@@ -5187,9 +5244,21 @@ export class ExpeditionEngine {
       const bDrawSize = b.drawSize * bScale;
       const img = spriteRegistry.get(b.spriteKey) ?? spriteRegistry.get(b.fallbackSpriteKey);
       if (img && img.width > 0) {
-        if (b.hitFlash > 0) ctx.filter = 'brightness(1.6)';
         ctx.drawImage(img, b.x - bDrawSize / 2, b.y - bDrawSize * 0.78, bDrawSize, bDrawSize);
-        ctx.filter = 'none';
+        if (b.hitFlash > 0) {
+          drawCompositeFlashMask(
+            ctx,
+            img,
+            b.x - bDrawSize / 2,
+            b.y - bDrawSize * 0.78,
+            bDrawSize,
+            bDrawSize,
+            '#ffffff',
+            0.55,
+            'lighter',
+            b.spriteKey
+          );
+        }
       } else {
         ctx.fillStyle = '#5a6378';
         ctx.beginPath();
@@ -5223,9 +5292,21 @@ export class ExpeditionEngine {
       const img = spriteRegistry.get(spriteKey);
 
       if (img && img.width > 0) {
-        if (c.hitFlash > 0) ctx.filter = 'brightness(1.7)';
         ctx.drawImage(img, c.x - 32, c.y - 50, 64, 64);
-        ctx.filter = 'none';
+        if (c.hitFlash > 0) {
+          drawCompositeFlashMask(
+            ctx,
+            img,
+            c.x - 32,
+            c.y - 50,
+            64,
+            64,
+            '#ffffff',
+            0.6,
+            'lighter',
+            spriteKey
+          );
+        }
         this.drawHpBar(ctx, c.x, c.y - 56, 46, Math.max(0, c.hp / c.maxHp), '#ffd54f');
       } else {
         const flash = c.hitFlash > 0;
@@ -5628,7 +5709,13 @@ export class ExpeditionEngine {
               false,
               { phase: 0, isMoving: false },
               SOLDIER_WALK_ANIM,
-              { filter: usingFallback ? def.placeholderTint : undefined }
+              {
+                spriteKey: usingFallback ? def.fallbackWalkKey : def.walkSpriteKey,
+                overlayTint:
+                  usingFallback && def.placeholderTint
+                    ? { color: '#ffe082', alpha: 0.25, composite: 'source-over' }
+                    : undefined,
+              }
             );
           }
           ctx.globalAlpha = 1;
@@ -5953,9 +6040,21 @@ export class ExpeditionEngine {
       }
 
       // Layer 3: Gate sprite (aspect-preserving, zero squash)
-      if (this.gateHitFlash > 0) ctx.filter = 'brightness(1.5)';
       ctx.drawImage(gateImg, drawX, drawY, targetW, targetH);
-      ctx.filter = 'none';
+      if (this.gateHitFlash > 0) {
+        drawCompositeFlashMask(
+          ctx,
+          gateImg,
+          drawX,
+          drawY,
+          targetW,
+          targetH,
+          '#ffffff',
+          0.48,
+          'lighter',
+          tieredImg && tieredImg.width > 0 ? tieredKey : fallbackKey
+        );
+      }
 
       // Layer 4: Foreground masking props strictly outside both spawn arches ([185..295] & [545..655])
       if (framing) {
@@ -6205,9 +6304,21 @@ export class ExpeditionEngine {
       const sz = this.viewportW < 560 ? Math.round(98 * 1.2) : 98;
       const img = spriteRegistry.get(t.spriteKey);
       if (img && img.width > 0) {
-        if (t.hitFlash > 0) ctx.filter = 'brightness(1.65)';
         ctx.drawImage(img, t.x - sz / 2, t.y - sz * 0.76, sz, sz);
-        ctx.filter = 'none';
+        if (t.hitFlash > 0) {
+          drawCompositeFlashMask(
+            ctx,
+            img,
+            t.x - sz / 2,
+            t.y - sz * 0.76,
+            sz,
+            sz,
+            '#ffffff',
+            0.55,
+            'lighter',
+            t.spriteKey
+          );
+        }
       } else {
         ctx.fillStyle = '#5c4b47';
         ctx.strokeStyle = '#22150f';
@@ -6272,8 +6383,21 @@ export class ExpeditionEngine {
       const drawX = KEEP_X - drawW / 2;
       const drawY = box.drawY + box.drawH - drawH;
       ctx.save();
-      if (this.keepHitFlash > 0) ctx.filter = 'brightness(1.5)';
       ctx.drawImage(keepImg, drawX, drawY, drawW, drawH);
+      if (this.keepHitFlash > 0) {
+        drawCompositeFlashMask(
+          ctx,
+          keepImg,
+          drawX,
+          drawY,
+          drawW,
+          drawH,
+          '#ffffff',
+          0.48,
+          'lighter',
+          battleImg && battleImg.width > 0 ? battleKeepKey : fallbackKeepKey
+        );
+      }
       ctx.restore();
     } else {
       ctx.fillStyle = '#3b6db0';
@@ -6414,12 +6538,16 @@ export class ExpeditionEngine {
       const primaryAtk = spriteRegistry.get(u.attackSpriteKey);
       const primaryWalk = spriteRegistry.get(u.walkSpriteKey);
       const usingFallback = u.state === 'attack' ? !primaryAtk : !primaryWalk;
-      const tint = usingFallback && u.placeholderTint ? u.placeholderTint : '';
 
-      let statusFilter = '';
-      if (u.hitFlash > 0) statusFilter = 'brightness(1.85)';
-      else if (u.stunTimer > 0) statusFilter = 'hue-rotate(155deg) brightness(1.2)';
-      const filter = [tint, statusFilter].filter(Boolean).join(' ') || undefined;
+      let overlayTint: SpriteTintOverlay | undefined;
+      if (u.hitFlash > 0) {
+        const hf = Math.min(1, u.hitFlash / 0.12);
+        overlayTint = { color: '#ffffff', alpha: 0.45 + 0.3 * hf, composite: 'lighter' };
+      } else if (u.stunTimer > 0) {
+        overlayTint = { color: '#5ce1ff', alpha: 0.44, composite: 'source-over' };
+      } else if (usingFallback && u.placeholderTint) {
+        overlayTint = { color: '#ffe082', alpha: 0.25, composite: 'source-over' };
+      }
 
       let slapScaleX = 1;
       let slapScaleY = 1;
@@ -6481,7 +6609,7 @@ export class ExpeditionEngine {
             u.facingLeft,
             u.attackElapsed / Math.max(0.12, u.attackDuration),
             {
-              filter,
+              overlayTint,
               shadowScale: u.isBoss ? 1.65 : 1,
               spriteKey: primaryAtk ? u.attackSpriteKey : u.fallbackAttackKey,
               teamOutline: u.team,
@@ -6505,7 +6633,7 @@ export class ExpeditionEngine {
               u.anim,
               cfg,
               {
-                filter,
+                overlayTint,
                 shadowScale: u.isBoss ? 1.65 : 1,
                 spriteKey: primaryWalk ? u.walkSpriteKey : u.fallbackWalkKey,
                 teamOutline: u.team,
@@ -6531,7 +6659,7 @@ export class ExpeditionEngine {
             u.anim,
             cfg,
             {
-              filter,
+              overlayTint,
               shadowScale: u.isBoss ? 1.65 : 1,
               spriteKey: primaryWalk ? u.walkSpriteKey : u.fallbackWalkKey,
               teamOutline: u.team,
@@ -6795,6 +6923,41 @@ export class ExpeditionEngine {
         ctx.fillStyle = '#e8fbff';
         ctx.beginPath();
         ctx.arc(1, 0, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (style === 'emerald_arrow') {
+        // Sylvan emerald-fletched arrow
+        ctx.strokeStyle = 'rgba(88, 240, 148, 0.5)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(-25, 0);
+        ctx.lineTo(-9, 0);
+        ctx.stroke();
+
+        ctx.fillStyle = '#3aa865';
+        ctx.strokeStyle = '#22150f';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.rect(-10, -2, 18, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#b9ffd6';
+        ctx.beginPath();
+        ctx.moveTo(13, 0);
+        ctx.lineTo(5, -4.5);
+        ctx.lineTo(5, 4.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#43e884';
+        ctx.beginPath();
+        ctx.moveTo(-9, -1.5);
+        ctx.lineTo(-15, -5.5);
+        ctx.lineTo(-11, -1.5);
+        ctx.moveTo(-9, 1.5);
+        ctx.lineTo(-15, 5.5);
+        ctx.lineTo(-11, 1.5);
         ctx.fill();
       } else {
         // Feathered arrow ('arrow' or 'enemy_bolt')
@@ -7212,6 +7375,16 @@ export class ExpeditionEngine {
         activeTowerCount: this.enemyTowers.filter((t) => t.hp > 0).length,
         towerName: ENEMY_TOWER_DEFS[this.expeditionId].name,
         towerTrait: ENEMY_TOWER_DEFS[this.expeditionId].traitSummary,
+        biomeTraitName: BIOME_ENEMY_PROFILES[this.expeditionId].traitName,
+        biomeTraitDesc: BIOME_ENEMY_PROFILES[this.expeditionId].traitDesc,
+        biomeEnemies: (['goblin', 'archer', 'sapper', 'orc', 'boss'] as EnemyType[]).map((role) => {
+          const slot = BIOME_ENEMY_PROFILES[this.expeditionId].units[role];
+          return {
+            role,
+            name: slot.name,
+            walkSpriteKey: slot.walkSpriteKey,
+          };
+        }),
       },
     });
   }

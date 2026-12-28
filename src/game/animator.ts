@@ -64,8 +64,14 @@ export interface WalkAnimState {
   isMoving?: boolean;
 }
 
+export interface SpriteTintOverlay {
+  color: string;
+  alpha: number;
+  composite?: GlobalCompositeOperation;
+}
+
 export interface DrawWalkSpriteOptions {
-  filter?: string;
+  overlayTint?: SpriteTintOverlay;
   shadowScale?: number;
   isMoving?: boolean;
   spriteKey?: string;
@@ -84,9 +90,99 @@ interface OutlinedSheetEntry {
 }
 
 const OUTLINE_PAD = 8;
+const MAX_TINT_CACHE_ENTRIES = 64;
 const outlinedSheetCache = new Map<string, OutlinedSheetEntry>();
+const tintSheetCache = new Map<string, HTMLCanvasElement>();
 let scratchInkCanvas: HTMLCanvasElement | null = null;
 let scratchRimCanvas: HTMLCanvasElement | null = null;
+
+function getSolidTintedSheet(
+  sheet: HTMLImageElement,
+  spriteKey: string,
+  color: string
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || !sheet.complete || sheet.width <= 0 || sheet.height <= 0) {
+    return null;
+  }
+  const cacheKey = `sheet:${spriteKey}:${sheet.width}x${sheet.height}:${color}`;
+  const existing = tintSheetCache.get(cacheKey);
+  if (existing) return existing;
+
+  if (tintSheetCache.size >= MAX_TINT_CACHE_ENTRIES) {
+    const oldestKey = tintSheetCache.keys().next().value;
+    if (oldestKey !== undefined) tintSheetCache.delete(oldestKey);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = sheet.width;
+  canvas.height = sheet.height;
+  const tctx = canvas.getContext('2d');
+  if (!tctx) return null;
+
+  tctx.globalCompositeOperation = 'source-over';
+  tctx.drawImage(sheet, 0, 0, sheet.width, sheet.height);
+  tctx.globalCompositeOperation = 'source-in';
+  tctx.fillStyle = color;
+  tctx.fillRect(0, 0, canvas.width, canvas.height);
+  tctx.globalCompositeOperation = 'source-over';
+
+  tintSheetCache.set(cacheKey, canvas);
+  return canvas;
+}
+
+export function drawCompositeFlashMask(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  color = '#ffffff',
+  alpha = 0.55,
+  composite: GlobalCompositeOperation = 'lighter',
+  cacheKey?: string
+): void {
+  if (
+    alpha <= 0 ||
+    typeof document === 'undefined' ||
+    !img.complete ||
+    img.width <= 0 ||
+    img.height <= 0
+  ) {
+    return;
+  }
+
+  const maxDim = 256;
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const mw = Math.max(1, Math.round(img.width * scale));
+  const mh = Math.max(1, Math.round(img.height * scale));
+  const key = `static:${cacheKey ?? img.src}:${mw}x${mh}:${color}`;
+  let mask = tintSheetCache.get(key);
+  if (!mask) {
+    if (tintSheetCache.size >= MAX_TINT_CACHE_ENTRIES) {
+      const oldestKey = tintSheetCache.keys().next().value;
+      if (oldestKey !== undefined) tintSheetCache.delete(oldestKey);
+    }
+    mask = document.createElement('canvas');
+    mask.width = mw;
+    mask.height = mh;
+    const mctx = mask.getContext('2d');
+    if (!mctx) return;
+    mctx.globalCompositeOperation = 'source-over';
+    mctx.drawImage(img, 0, 0, mw, mh);
+    mctx.globalCompositeOperation = 'source-in';
+    mctx.fillStyle = color;
+    mctx.fillRect(0, 0, mw, mh);
+    mctx.globalCompositeOperation = 'source-over';
+    tintSheetCache.set(key, mask);
+  }
+
+  ctx.save();
+  ctx.globalAlpha *= Math.max(0, Math.min(1, alpha));
+  ctx.globalCompositeOperation = composite;
+  ctx.drawImage(mask, 0, 0, mask.width, mask.height, dx, dy, dw, dh);
+  ctx.restore();
+}
 
 function ensureScratchCanvas(existing: HTMLCanvasElement | null, w: number, h: number): HTMLCanvasElement {
   const canvas = existing ?? document.createElement('canvas');
@@ -336,7 +432,6 @@ export function drawAnimatedWalkSprite(
       : null;
 
   ctx.save();
-  if (options?.filter) ctx.filter = options.filter;
   ctx.translate(x, y - bounce);
   if (facingLeft) ctx.scale(-1, 1);
   ctx.rotate(sway);
@@ -358,11 +453,27 @@ export function drawAnimatedWalkSprite(
   } else {
     ctx.drawImage(sheet, frameIdx * cellW, 0, cellW, cellH, drawLeft, drawTop, dw, dh);
   }
+  if (options?.overlayTint && options.overlayTint.alpha > 0) {
+    const tinted = getSolidTintedSheet(
+      sheet,
+      options.spriteKey ?? sheet.src ?? 'walk',
+      options.overlayTint.color
+    );
+    if (tinted) {
+      ctx.save();
+      ctx.globalAlpha *= Math.max(0, Math.min(1, options.overlayTint.alpha));
+      if (options.overlayTint.composite) {
+        ctx.globalCompositeOperation = options.overlayTint.composite;
+      }
+      ctx.drawImage(tinted, frameIdx * cellW, 0, cellW, cellH, drawLeft, drawTop, dw, dh);
+      ctx.restore();
+    }
+  }
   ctx.restore();
 }
 
 export interface DrawAttackSpriteOptions {
-  filter?: string;
+  overlayTint?: SpriteTintOverlay;
   shadowScale?: number;
   frameCount?: number;
   teamRingColor?: string;
@@ -467,7 +578,6 @@ export function drawAnimatedAttackSprite(
       : null;
 
   ctx.save();
-  if (options?.filter) ctx.filter = options.filter;
   ctx.translate(x + (facingLeft ? -lungeX : lungeX), footY);
   if (facingLeft) ctx.scale(-1, 1);
   ctx.rotate(tiltRad);
@@ -488,6 +598,22 @@ export function drawAnimatedAttackSprite(
     );
   } else {
     ctx.drawImage(sheet, frameIdx * cellW, 0, cellW, cellH, drawLeft, drawTop, dw, dh);
+  }
+  if (options?.overlayTint && options.overlayTint.alpha > 0) {
+    const tinted = getSolidTintedSheet(
+      sheet,
+      options.spriteKey ?? sheet.src ?? 'attack',
+      options.overlayTint.color
+    );
+    if (tinted) {
+      ctx.save();
+      ctx.globalAlpha *= Math.max(0, Math.min(1, options.overlayTint.alpha));
+      if (options.overlayTint.composite) {
+        ctx.globalCompositeOperation = options.overlayTint.composite;
+      }
+      ctx.drawImage(tinted, frameIdx * cellW, 0, cellW, cellH, drawLeft, drawTop, dw, dh);
+      ctx.restore();
+    }
   }
   ctx.restore();
 }

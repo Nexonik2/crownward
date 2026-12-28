@@ -2,7 +2,7 @@
 
 All bundled sound effects in `public/audio/` are genuine open-source assets dedicated to the public domain under **Creative Commons CC0 1.0 Universal** (`https://creativecommons.org/publicdomain/zero/1.0/`), allowing free commercial and non-commercial use, modification, and redistribution without mandatory attribution.
 
-All bundled `.wav` clips were trimmed of excess leading/trailing silence and standardized to **16-bit PCM, mono, 22050 Hz** so `AudioContext.decodeAudioData()` works reliably across desktop browsers and iOS Safari / WKWebView (YouTube Playables) within a compact `~734 KiB` footprint (48 `.wav` files).
+All bundled `.wav` clips were trimmed of excess leading/trailing silence and standardized to **16-bit PCM, mono, 22050 Hz** so `AudioContext.decodeAudioData()` works reliably across desktop browsers and iOS Safari / WKWebView (YouTube Playables) within a compact `~785 KiB` footprint (51 `.wav` files).
 
 ---
 
@@ -72,6 +72,25 @@ All bundled `.wav` clips were trimmed of excess leading/trailing silence and sta
 | `public/audio/sfx_jingle_boon.wav` | `jingle_boon` | Progression Chime | Interface Sounds | `confirmation_003.ogg` | CC0 1.0 |
 | `public/audio/sfx_jingle_upgrade.wav` | `jingle_upgrade` | Progression Fanfare | Music Jingles | `jingles_PIZZI10.ogg` | CC0 1.0 |
 | `public/audio/sfx_coin_plunder.wav` | `coin_plunder` | Loot / Plunder | RPG Audio | `handleCoins.ogg` | CC0 1.0 |
+| `public/audio/sfx_sheep_baa.wav` | `sheep_baa` | Critters & Villagers (Sheep Poke) | Project-Original Web Audio Synthesis | `OfflineAudioContext` glottal-formant sheep bleat | CC0 1.0 (Project Original) |
+| `public/audio/sfx_chicken_cluck.wav` | `chicken_cluck` | Critters & Villagers (Chicken Poke) | Project-Original Web Audio Synthesis | `OfflineAudioContext` glottal-formant chicken cluck | CC0 1.0 (Project Original) |
+| `public/audio/sfx_villager_poke.wav` | `villager_poke` | Critters & Villagers (Villager Poke) | Project-Original Gemini TTS (`Puck`) | `gemini-3.8-flash-tts` normalized via `OfflineAudioContext` | Project Asset |
+
+---
+
+## Bundled Instrumental Music Loops (`public/audio/music_*.mp3`)
+
+All 5 bespoke instrumental music loops were generated as a unified *Kingdom Rush / Clash Royale* cartoon-fantasy soundtrack using **Google Gemini API — `lyria-4`** (Paid Tier, 44.1 kHz stereo MP3, zero vocals/lyrics/choir, `~11.23 MiB` total across all 5 tracks; zero `.ogg` files). At runtime, `prepareSeamlessMusicBuffer()` in `src/game/audio.ts` trims leading/trailing MP3 silence padding (`|s| < 0.008`), applies an equal-power tail-to-intro loop crossfade (up to `2.0s` / `8%`), and applies gentle uniform RMS loudness leveling (`targetRms = 0.17`, gain `[0.55, 1.85]`, peak `<= 0.94`) so every track loops cleanly at matched volume.
+
+| Bundled File | Mode (`BUNDLED_MUSIC_FILES`) | Model & Style | Size / Duration | Format |
+|---|---|---|---|---|
+| `public/audio/music_castle.mp3` | `castle` / `crownward` | `lyria-4` — Castle Hub (116 BPM, D major: lute, mandolin, flute, strings, French horn) | `2090.6 KiB` / `88.87s` | 44.1 kHz stereo MP3 |
+| `public/audio/music_sylvan.mp3` | `sylvan` | `lyria-4` — Elven Greatwood (134 BPM, G major: Celtic fiddle, harp, flute, marching snare, bodhrán) | `2356.6 KiB` / `100.22s` | 44.1 kHz stereo MP3 |
+| `public/audio/music_solar.mp3` | `solar` | `lyria-4` — Spartan Sun-Gorge (130 BPM, C major: brass fanfare, frame drums, war-toms, soaring strings) | `2348.8 KiB` / `99.89s` | 44.1 kHz stereo MP3 |
+| `public/audio/music_orcs.mp3` | `orcs` | `lyria-4` — Orc War-Marsh (136 BPM, A minor→C major: tribal war drums, cheeky staccato bassoon, racing fiddle) | `2352.7 KiB` / `100.06s` | 44.1 kHz stereo MP3 |
+| `public/audio/music_pyre.mp3` | `pyre` | `lyria-4` — Wizard Ember-Spire (138 BPM, E minor→G major: sparkling pizzicato, celesta, heroic brass, clockwork percussion) | `2349.9 KiB` / `99.94s` | 44.1 kHz stereo MP3 |
+
+*(Note: Previous OpenGameArt CC0 1.0 placeholder tracks were replaced after Paid Tier `lyria-4` access was enabled on the user's Google AI Ultra-backed Gemini API project. Procedural Web Audio synth fallback remains intact if any `.mp3` is removed.)*
 
 ## License Text Summary (CC0 1.0 Universal)
 

@@ -9,6 +9,7 @@ import {
   ResourceKey,
   Resources,
   RoyalKitId,
+  SaveDataV1,
 } from './saveSchema';
 
 export type EnemyType = 'goblin' | 'orc' | 'sapper' | 'archer' | 'boss';
@@ -130,6 +131,7 @@ export interface CastleBuildingDef {
   spriteKey: string;
   shortRole: string;
   maxLevel: number;
+  requiredKeepLevel: 1 | 2 | 3;
   courtyardPos: { x: number; y: number };
   levelDescriptions: string[];
   upgradeCosts: Resources[]; // index 0 = Lv 1->2, index 3 = Lv 4->5
@@ -142,7 +144,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     spriteKey: 'castle_keep',
     shortRole: 'Keep HP & Starting Mana',
     maxLevel: 5,
-    courtyardPos: { x: 420, y: 276 },
+    requiredKeepLevel: 1,
+    courtyardPos: { x: 420, y: 270 },
     levelDescriptions: [
       'Stone-and-timber Royal Watchtower. Standard Keep HP & 5 starting Mana.',
       'Lv 2: +0.5 starting Mana & +15% Keep Max HP.',
@@ -163,7 +166,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     spriteKey: 'castle_forge',
     shortRole: 'Commander Kits & Volley Power',
     maxLevel: 5,
-    courtyardPos: { x: 680, y: 334 },
+    requiredKeepLevel: 2,
+    courtyardPos: { x: 625, y: 730 },
     levelDescriptions: [
       'Arms your Keep Commander with the Heavy Royal Crossbow.',
       'Lv 2: Unlocks Sovereign Longbow! +12% Commander volley damage.',
@@ -184,7 +188,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     spriteKey: 'castle_masons',
     shortRole: 'Keep Armor & Flanking Turrets',
     maxLevel: 5,
-    courtyardPos: { x: 658, y: 622 },
+    requiredKeepLevel: 3,
+    courtyardPos: { x: 215, y: 1005 },
     levelDescriptions: [
       'Reinforces Keep battlements with standard masonry.',
       'Lv 2: Unlocks 2 Keep flanking turrets! +8% Keep damage reduction.',
@@ -205,7 +210,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     spriteKey: 'castle_warcollege',
     shortRole: 'Card Shop & Deck Mastery',
     maxLevel: 5,
-    courtyardPos: { x: 182, y: 622 },
+    requiredKeepLevel: 1,
+    courtyardPos: { x: 185, y: 465 },
     levelDescriptions: [
       'Houses your Card Deck & enables Lv 1–2 card upgrades.',
       'Lv 2: Unlocks Lv 3 Card Upgrades & +10% all troop HP/DMG.',
@@ -226,7 +232,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     spriteKey: 'castle_treasury',
     shortRole: 'Wave Payouts & Boss War Chests',
     maxLevel: 5,
-    courtyardPos: { x: 420, y: 688 },
+    requiredKeepLevel: 2,
+    courtyardPos: { x: 240, y: 745 },
     levelDescriptions: [
       'Tracks expedition taxes and Castle coffers.',
       'Lv 2: +15% wave payouts, Gate-Breaker & War Chest loot.',
@@ -247,7 +254,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     spriteKey: 'castle_spire',
     shortRole: 'Blessing Slots & Skill Cooldowns',
     maxLevel: 5,
-    courtyardPos: { x: 160, y: 334 },
+    requiredKeepLevel: 3,
+    courtyardPos: { x: 610, y: 990 },
     levelDescriptions: [
       'Awakens dormant ley lines beneath the Castle.',
       'Lv 2: Unlocks 1st Royal Blessing slot & -8% Skill Cooldowns.',
@@ -263,6 +271,32 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     ],
   },
 };
+
+export const FACTION_MONUMENT_POSITIONS: Record<FactionId, { x: number; y: number }> = {
+  crownward: { x: 645, y: 475 },
+  sylvan: { x: 165, y: 1245 },
+  solar: { x: 445, y: 1210 },
+  orcs: { x: 685, y: 1265 },
+  pyre: { x: 315, y: 1415 },
+};
+
+export const CITADEL_SOUTH_GATE_POS = { x: 430, y: 1565 } as const;
+
+export function isBuildingUnlocked(id: CastleBuildingId, save: SaveDataV1): boolean {
+  const req = CASTLE_BUILDINGS[id]?.requiredKeepLevel ?? 1;
+  return save.castleLevels.keep >= req || (save.castleLevels[id] ?? 1) > 1;
+}
+
+export function getNewBuildingsUnlockedAtKeepLevel(
+  prevLv: number,
+  nextLv: number
+): CastleBuildingId[] {
+  if (nextLv <= prevLv) return [];
+  return (Object.keys(CASTLE_BUILDINGS) as CastleBuildingId[]).filter((id) => {
+    const req = CASTLE_BUILDINGS[id].requiredKeepLevel;
+    return req > prevLv && req <= nextLv;
+  });
+}
 
 export function getCastleBuildingSpriteKey(
   id: CastleBuildingId,
@@ -379,6 +413,258 @@ export const ENEMY_DEFS: Record<EnemyType, EnemyDef> = {
     radius: 32,
     color: '#d9483b',
     isBoss: true,
+  },
+};
+
+export type BiomeProjectileStyle =
+  | 'arrow'
+  | 'emerald_arrow'
+  | 'sunbolt'
+  | 'enemy_bolt'
+  | 'ember_bolt';
+
+export interface BiomeEnemySlotDef {
+  role: EnemyType;
+  name: string;
+  walkSpriteKey: string;
+  attackSpriteKey: string;
+  drawSize: number;
+  mass: number;
+  speedMult?: number;
+  armorBonus?: number;
+  isRangedOverride?: boolean;
+  attackRangeOverride?: number;
+  sightRangeOverride?: number;
+  isSapperOverride?: boolean;
+  targetGateOnlyOverride?: boolean;
+  projectileStyle?: BiomeProjectileStyle;
+  splashRadius?: number;
+  burnDpsPct?: number;
+  burnDuration?: number;
+}
+
+export interface BiomeEnemyProfile {
+  expeditionId: ExpeditionId;
+  traitName: string;
+  traitDesc: string;
+  units: Record<EnemyType, BiomeEnemySlotDef>;
+}
+
+export const BIOME_ENEMY_PROFILES: Record<ExpeditionId, BiomeEnemyProfile> = {
+  elven_greatwood: {
+    expeditionId: 'elven_greatwood',
+    traitName: 'Nimble Stride',
+    traitDesc: '+8% Move Speed on all enemies; Emerald Arrow volleys.',
+    units: {
+      goblin: {
+        role: 'goblin',
+        name: 'Forest Sprite',
+        walkSpriteKey: 'elf_sprite_walk',
+        attackSpriteKey: 'elf_sprite_attack',
+        drawSize: 44,
+        mass: 0.65,
+        speedMult: 1.08,
+      },
+      archer: {
+        role: 'archer',
+        name: 'Elf Archer',
+        walkSpriteKey: 'elf_archer_walk',
+        attackSpriteKey: 'elf_archer_attack',
+        drawSize: 54,
+        mass: 0.9,
+        speedMult: 1.08,
+        projectileStyle: 'emerald_arrow',
+      },
+      sapper: {
+        role: 'sapper',
+        name: 'Blade Dancer',
+        walkSpriteKey: 'elf_dancer_walk',
+        attackSpriteKey: 'elf_dancer_attack',
+        drawSize: 54,
+        mass: 1.0,
+        speedMult: 1.08,
+        isSapperOverride: false,
+        targetGateOnlyOverride: false,
+      },
+      orc: {
+        role: 'orc',
+        name: 'Stag Rider',
+        walkSpriteKey: 'elf_stag_walk',
+        attackSpriteKey: 'elf_stag_attack',
+        drawSize: 62,
+        mass: 2.6,
+        speedMult: 1.08,
+      },
+      boss: {
+        role: 'boss',
+        name: 'Moss Treant',
+        walkSpriteKey: 'elf_treant_walk',
+        attackSpriteKey: 'elf_treant_attack',
+        drawSize: 78,
+        mass: 5.5,
+        speedMult: 1.08,
+      },
+    },
+  },
+  spartan_sun_gorge: {
+    expeditionId: 'spartan_sun_gorge',
+    traitName: 'Bronze Phalanx',
+    traitDesc: '+10% Frontliner Armor; Solar Javelins & Ballista sunbolts.',
+    units: {
+      goblin: {
+        role: 'goblin',
+        name: 'Hoplite',
+        walkSpriteKey: 'spartan_hoplite_walk',
+        attackSpriteKey: 'spartan_hoplite_attack',
+        drawSize: 54,
+        mass: 2.5,
+        armorBonus: 0.10,
+      },
+      archer: {
+        role: 'archer',
+        name: 'Javelin Thrower',
+        walkSpriteKey: 'spartan_javelin_walk',
+        attackSpriteKey: 'spartan_javelin_attack',
+        drawSize: 50,
+        mass: 1.0,
+        projectileStyle: 'sunbolt',
+      },
+      sapper: {
+        role: 'sapper',
+        name: 'Sun Chariot',
+        walkSpriteKey: 'spartan_chariot_walk',
+        attackSpriteKey: 'spartan_chariot_attack',
+        drawSize: 70,
+        mass: 4.8,
+        armorBonus: 0.10,
+        isSapperOverride: false,
+        targetGateOnlyOverride: false,
+      },
+      orc: {
+        role: 'orc',
+        name: 'Sun Ballista',
+        walkSpriteKey: 'spartan_ballista_walk',
+        attackSpriteKey: 'spartan_ballista_attack',
+        drawSize: 60,
+        mass: 3.0,
+        isRangedOverride: true,
+        attackRangeOverride: 190,
+        sightRangeOverride: 240,
+        projectileStyle: 'sunbolt',
+      },
+      boss: {
+        role: 'boss',
+        name: 'Golden Captain',
+        walkSpriteKey: 'spartan_captain_walk',
+        attackSpriteKey: 'spartan_captain_attack',
+        drawSize: 72,
+        mass: 4.5,
+        armorBonus: 0.10,
+      },
+    },
+  },
+  orc_war_marsh: {
+    expeditionId: 'orc_war_marsh',
+    traitName: 'Demolition Sappers',
+    traitDesc: 'Keep-rushing Powder Sappers & heavy Orc vanguard.',
+    units: {
+      goblin: {
+        role: 'goblin',
+        name: 'Goblin Raider',
+        walkSpriteKey: 'enemy_goblin_walk',
+        attackSpriteKey: 'enemy_goblin_attack',
+        drawSize: 48,
+        mass: 0.7,
+      },
+      archer: {
+        role: 'archer',
+        name: 'Shadow Crossbow',
+        walkSpriteKey: 'enemy_archer_walk',
+        attackSpriteKey: 'enemy_archer_attack',
+        drawSize: 54,
+        mass: 1.0,
+        projectileStyle: 'enemy_bolt',
+      },
+      sapper: {
+        role: 'sapper',
+        name: 'Powder Sapper',
+        walkSpriteKey: 'enemy_sapper_walk',
+        attackSpriteKey: 'enemy_sapper_attack',
+        drawSize: 52,
+        mass: 1.0,
+        isSapperOverride: true,
+        targetGateOnlyOverride: true,
+      },
+      orc: {
+        role: 'orc',
+        name: 'Iron Orc Brute',
+        walkSpriteKey: 'enemy_orc_walk',
+        attackSpriteKey: 'enemy_orc_attack',
+        drawSize: 66,
+        mass: 3.8,
+      },
+      boss: {
+        role: 'boss',
+        name: 'Siege Warlord',
+        walkSpriteKey: 'enemy_boss_walk',
+        attackSpriteKey: 'enemy_boss_attack',
+        drawSize: 88,
+        mass: 6.5,
+      },
+    },
+  },
+  wizard_ember_spire: {
+    expeditionId: 'wizard_ember_spire',
+    traitName: 'Arcane Ember Bolts',
+    traitDesc: 'Fiery caster bolts deal light 36px splash & 15% burn (1.5s).',
+    units: {
+      goblin: {
+        role: 'goblin',
+        name: 'Fire Imp',
+        walkSpriteKey: 'wiz_imp_walk',
+        attackSpriteKey: 'wiz_imp_attack',
+        drawSize: 44,
+        mass: 0.7,
+      },
+      archer: {
+        role: 'archer',
+        name: 'Fire Mage',
+        walkSpriteKey: 'wiz_mage_walk',
+        attackSpriteKey: 'wiz_mage_attack',
+        drawSize: 54,
+        mass: 0.95,
+        projectileStyle: 'ember_bolt',
+        splashRadius: 36,
+        burnDpsPct: 0.15,
+        burnDuration: 1.5,
+      },
+      sapper: {
+        role: 'sapper',
+        name: 'Arcane Prism',
+        walkSpriteKey: 'wiz_prism_walk',
+        attackSpriteKey: 'wiz_prism_attack',
+        drawSize: 52,
+        mass: 1.3,
+        isSapperOverride: false,
+        targetGateOnlyOverride: false,
+      },
+      orc: {
+        role: 'orc',
+        name: 'Ember Golem',
+        walkSpriteKey: 'wiz_golem_walk',
+        attackSpriteKey: 'wiz_golem_attack',
+        drawSize: 70,
+        mass: 4.8,
+      },
+      boss: {
+        role: 'boss',
+        name: 'Phoenix Automaton',
+        walkSpriteKey: 'wiz_phoenix_walk',
+        attackSpriteKey: 'wiz_phoenix_attack',
+        drawSize: 82,
+        mass: 5.2,
+      },
+    },
   },
 };
 
@@ -1126,7 +1412,7 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     tier2Desc: 'Orcs (On Defeat): Nearby allies gain +12% Move Speed and Attack Speed for 3.5s (max 3 stacks)',
     tier4Desc: 'Orcs (On Defeat): Nearby allies gain +20% Move Speed and Attack Speed per Rampage stack (max 3 stacks)',
     tier6Desc: 'Orcs (On Defeat): +30% Move Speed and Attack Speed per stack · At 3 Stacks: Melee attacks cleave 56px',
-    unlockHint: 'Starter Faction',
+    unlockHint: 'Reach Wave 20 ★ on Orc War-Marsh',
     comingSoon: false,
   },
   sylvan: {
@@ -1168,7 +1454,7 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     tier2Desc: 'Spells (On Cast): Grant +1 Ember Charge to Wizards and refund 0.5 Mana',
     tier4Desc: 'Spells (On Cast): Refund 1.0 Mana · At 3 Ember Charges: Attacks leave burning Ember Patches',
     tier6Desc: 'Wizards (At 3 Ember Charges): Blast burning enemies and discount your next card -1 Mana',
-    unlockHint: 'Reach Wave 20 ★ on Orc War-Marsh',
+    unlockHint: 'Reach Wave 20 ★ on Wizard Ember-Spire',
     comingSoon: false,
   },
 };
@@ -1240,7 +1526,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Horn',
     activeDesc: 'All Your Units (On Cast): Gain +30% Move Speed and Attack Speed for 5s',
     activeCooldown: 11.0,
-    unlockHint: 'Starter Commander (MVP)',
+    unlockHint: 'Reach Wave 20 ★ on Orc War-Marsh (Unlocks Orcs)',
     implemented: true,
   },
   tinkerspark: {
@@ -1257,7 +1543,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Kegs',
     activeDesc: 'Powder Kegs (On Cast): Lob 3 bouncing powder kegs onto the densest enemy pack',
     activeCooldown: 9.5,
-    unlockHint: 'Break 25 Enemy Gates or reach W2 Wave 30',
+    unlockHint: 'Break 25 Enemy Gates or reach Orc War-Marsh Wave 30',
     implemented: true,
   },
   lyra: {
@@ -1291,7 +1577,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Canopy',
     activeDesc: 'Allied Units (On Cast): Heal allies in a lane and grant a protective Royal Shield',
     activeCooldown: 12.0,
-    unlockHint: 'Trigger 400 Crits or reach W3 Wave 30',
+    unlockHint: 'Trigger 400 Crits or reach Elven Greatwood Wave 30',
     implemented: true,
   },
   leos: {
@@ -1325,7 +1611,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Beam',
     activeDesc: 'Solar Mirror Beam (On Cast): Sweep a golden sunbeam down the busiest lane',
     activeCooldown: 10.5,
-    unlockHint: 'Cast 150 Spells or reach W4 Wave 30',
+    unlockHint: 'Cast 150 Spells or reach Spartan Sun-Gorge Wave 30',
     implemented: true,
   },
   ignis: {
@@ -1342,7 +1628,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Meteors',
     activeDesc: 'Meteor Shower (On Cast): Drop 3 giant meteors onto the densest enemy cluster',
     activeCooldown: 10.0,
-    unlockHint: 'Reach Wave 20 ★ on Orc War-Marsh (Unlocks Wizards)',
+    unlockHint: 'Reach Wave 20 ★ on Wizard Ember-Spire (Unlocks Wizards)',
     implemented: true,
   },
   vex: {
@@ -1359,7 +1645,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Warp',
     activeDesc: 'Time Warp (On Cast): Freeze enemies and enemy bolts for 3s while Mana charges at 2× speed',
     activeCooldown: 14.0,
-    unlockHint: 'Cast 150 Spells or reach W4 Wave 30',
+    unlockHint: 'Cast 150 Spells or reach Wizard Ember-Spire Wave 30',
     implemented: true,
   },
 };
@@ -1580,6 +1866,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     drawSize: 66,
     splashRadius: 62,
     knockbackForce: 135,
+    unlockCost: { coins: 155, gems: 3 },
     upgradeCosts: [
       { coins: 60, gems: 0 },
       { coins: 115, gems: 1 },
@@ -1617,6 +1904,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     knockbackForce: 120,
     isSapper: true,
     targetGateOnly: true,
+    unlockCost: { coins: 115, gems: 2 },
     upgradeCosts: [
       { coins: 50, gems: 0 },
       { coins: 100, gems: 1 },
@@ -2889,6 +3177,76 @@ export function getWorldUnlockRequirement(expId: ExpeditionId): string | null {
   return `Beat World ${idx} (${EXPEDITIONS[prevId].name}) Wave 20 ★`;
 }
 
+export interface ExpeditionUnlockGrants {
+  factions: FactionId[];
+  commanders: CommanderId[];
+  cards: CardId[];
+}
+
+export function getExpeditionMilestoneUnlocks(
+  expeditionId: ExpeditionId,
+  bestWave: number,
+  stats?: { gatesBroken?: number; critsTriggered?: number; spellsCast?: number }
+): ExpeditionUnlockGrants {
+  const factions: FactionId[] = [];
+  const commanders: CommanderId[] = [];
+  const cards: CardId[] = [];
+
+  if (bestWave >= 20) {
+    commanders.push('aurelia');
+  }
+  if (expeditionId === 'elven_greatwood') {
+    if (bestWave >= 20) {
+      factions.push('sylvan');
+      commanders.push('lyra');
+      cards.push('elf_sprites', 'elf_archer');
+    }
+    if (bestWave >= 30) {
+      commanders.push('oakheart');
+    }
+  } else if (expeditionId === 'spartan_sun_gorge') {
+    if (bestWave >= 20) {
+      factions.push('solar');
+      commanders.push('leos');
+      cards.push('spartan_hoplites', 'spartan_javelin');
+    }
+    if (bestWave >= 30) {
+      commanders.push('solon');
+    }
+  } else if (expeditionId === 'orc_war_marsh') {
+    if (bestWave >= 20) {
+      factions.push('orcs');
+      commanders.push('grimgut');
+      cards.push('goblin_swarm', 'crossbow');
+    }
+    if (bestWave >= 30) {
+      commanders.push('tinkerspark');
+    }
+  } else if (expeditionId === 'wizard_ember_spire') {
+    if (bestWave >= 20) {
+      factions.push('pyre');
+      commanders.push('ignis');
+      cards.push('wiz_sparks', 'wiz_pyro');
+    }
+    if (bestWave >= 30) {
+      commanders.push('vex');
+    }
+  }
+
+  if ((stats?.gatesBroken ?? 0) >= 25 && !commanders.includes('tinkerspark')) {
+    commanders.push('tinkerspark');
+  }
+  if ((stats?.critsTriggered ?? 0) >= 400 && !commanders.includes('oakheart')) {
+    commanders.push('oakheart');
+  }
+  if ((stats?.spellsCast ?? 0) >= 150) {
+    if (!commanders.includes('solon')) commanders.push('solon');
+    if (!commanders.includes('vex')) commanders.push('vex');
+  }
+
+  return { factions, commanders, cards };
+}
+
 export type WaveTier = 'standard' | 'miniboss' | 'boss';
 
 export function getWaveTier(waveNumber: number): WaveTier {
@@ -3415,7 +3773,7 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     subtitle: 'Smash the Orcish War-Palisade Gate.',
     worldNumber: 3,
     lootMultiplier: 1.65,
-    unlocksFaction: 'pyre',
+    unlocksFaction: 'orcs',
     enemyFactionId: 'orcs',
     spriteKey: 'icon_axe',
     enemyGateSpriteKey: 'gate_orcs',
@@ -3552,6 +3910,7 @@ export const EXPEDITIONS: Record<ExpeditionId, ExpeditionDef> = {
     subtitle: 'Storm the Wizard Ember-Spire Gate.',
     worldNumber: 4,
     lootMultiplier: 2.05,
+    unlocksFaction: 'pyre',
     enemyFactionId: 'pyre',
     spriteKey: 'icon_flame',
     enemyGateSpriteKey: 'gate_pyre',
