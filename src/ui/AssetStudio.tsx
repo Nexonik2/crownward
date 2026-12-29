@@ -113,6 +113,10 @@ const PROP_SPRITE_LIST: ReadonlyArray<{ key: string; label: string; note: string
   { key: 'prop_frame_quarry_rubble', label: 'Frame: Quarry Rubble', note: 'Spartan Sun-Gorge gate/keep base prop' },
   { key: 'prop_frame_crystal_outcrop', label: 'Frame: Crystal Outcrop', note: 'Wizard Ember-Spire gate flank prop' },
   { key: 'prop_frame_crystal_rubble', label: 'Frame: Crystal Rubble', note: 'Wizard Ember-Spire gate/keep base prop' },
+  { key: 'prop_barricade_sylvan', label: 'Barricade: Sylvan Logs', note: 'Elven Greatwood W1–2 locked bridge barricade' },
+  { key: 'prop_barricade_solar', label: 'Barricade: Spartan Shields', note: 'Spartan Sun-Gorge W1 locked bridge barricade' },
+  { key: 'prop_marsh_mire', label: 'Hazard: Marsh Mire', note: 'Orc War-Marsh slow mud patch decal' },
+  { key: 'prop_leyline_rune', label: 'Rune: Arcane Leyline', note: 'Wizard Ember-Spire Haste/Ward rune pad' },
 ];
 
 const CITADEL_NPC_LIST: ReadonlyArray<{

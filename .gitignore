@@ -3,6 +3,7 @@ dist/
 dist-playable/
 raw-sprites/
 raw-spritesheets/
+asset-archive/
 tsconfig.tsbuildinfo
 .DS_Store
 *.log

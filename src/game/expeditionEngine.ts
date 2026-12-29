@@ -1,6 +1,7 @@
 import {
   advanceWalkState,
   BOSS_WALK_ANIM,
+  clearTintedSheetCache,
   drawAnimatedAttackSprite,
   drawAnimatedWalkSprite,
   drawCompositeFlashMask,
@@ -779,8 +780,9 @@ export class ExpeditionEngine {
   private keepMaxHp = 1000;
   private keepHitFlash = 0;
 
-  private mana = 5;
-  private readonly maxMana = 10;
+  private mana = 0;
+  private hasStartedFirstWave = false;
+  private readonly maxMana: number;
   private cardsPlayedForFrenzy = 0;
   private frenzySurgeTimer = 0;
   private cardsPlayedForDiscount = 0;
@@ -930,6 +932,7 @@ export class ExpeditionEngine {
     const cmdDef = COMMANDER_DEFS[this.activeCommander];
     const kit = ROYAL_KITS[save.equippedKit];
     const spireLv = save.castleLevels.spire;
+    this.maxMana = 10 + (spireLv >= 5 ? 2 : spireLv >= 3 ? 1 : 0);
     const cdMult = spireLv >= 5 ? 0.7 : spireLv === 4 ? 0.78 : spireLv === 3 ? 0.85 : spireLv === 2 ? 0.92 : 1;
     const blessingCdMult = save.equippedBlessings.includes('windstride_crest') ? 0.85 : 1;
     const baseCd = this.activeCommander === 'monarch' ? kit.skillCooldown : cmdDef.activeCooldown;
@@ -1042,7 +1045,7 @@ export class ExpeditionEngine {
     const keepLv = this.save.castleLevels.keep;
     const bonus = (keepLv - 1) * 0.5;
     const purseBonus = this.save.equippedBlessings.includes('royal_purse') ? 1.5 : 0;
-    return Math.min(this.maxMana, 5 + bonus + purseBonus);
+    return Math.min(this.maxMana, 3 + bonus + purseBonus);
   }
 
   private prewarmArenaSheets(): void {
@@ -1357,7 +1360,15 @@ export class ExpeditionEngine {
     this.wasManaFull = false;
     this.waveClearTransitionTimer = 0;
 
-    this.mana = Math.max(this.mana, this.getStartingMana());
+    const startingMana = this.getStartingMana();
+    if (!this.hasStartedFirstWave) {
+      this.mana = startingMana;
+      this.hasStartedFirstWave = true;
+    } else {
+      const surplus = Math.max(0, this.mana - startingMana);
+      const nextMana = startingMana + surplus * 0.5;
+      this.mana = Math.min(this.maxMana, Math.round(nextMana * 100) / 100);
+    }
     this.selectedHandIndex = null;
     this.draggingHandIndex = null;
     this.phase = 'wave';
@@ -2750,6 +2761,7 @@ export class ExpeditionEngine {
     this.canvas.removeEventListener('pointerdown', this.onPointerDownBound);
     this.canvas.removeEventListener('pointermove', this.onPointerMoveBound);
     this.canvas.removeEventListener('pointerleave', this.onPointerLeaveBound);
+    clearTintedSheetCache();
   }
 
   // ===== Main Loop =====
@@ -6175,13 +6187,27 @@ export class ExpeditionEngine {
 
     ctx.save();
     // Dim closed bridge span
-    ctx.fillStyle = 'rgba(18, 14, 12, 0.34)';
+    ctx.fillStyle = 'rgba(18, 14, 12, 0.28)';
     ctx.beginPath();
     ctx.roundRect(bx - halfW, RIVER_TOP - 8, halfW * 2, RIVER_BOTTOM - RIVER_TOP + 16, 10);
     ctx.fill();
 
-    if (this.expeditionId === 'elven_greatwood') {
-      // Fallen mossy timber & vines barricade
+    const spriteKey =
+      this.expeditionId === 'elven_greatwood'
+        ? 'prop_barricade_sylvan'
+        : 'prop_barricade_solar';
+    const img = spriteRegistry.get(spriteKey);
+    if (img && img.width > 0) {
+      const drawW = Math.max(halfW * 2.15, 178);
+      const rawH = drawW * (img.height / img.width);
+      const drawH = Math.max(96, Math.min(128, rawH));
+      ctx.fillStyle = 'rgba(14, 10, 8, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(bx, RIVER_CENTER_Y + 14, drawW * 0.45, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.drawImage(img, bx - drawW * 0.5, RIVER_CENTER_Y - 2 - drawH * 0.5, drawW, drawH);
+    } else if (this.expeditionId === 'elven_greatwood') {
+      // Fallback: Fallen mossy timber & vines barricade
       ctx.fillStyle = '#5b3f28';
       ctx.strokeStyle = '#22150f';
       ctx.lineWidth = 3;
@@ -6212,7 +6238,7 @@ export class ExpeditionEngine {
       ctx.quadraticCurveTo(bx + 26, RIVER_CENTER_Y + 14, bx + halfW - 12, RIVER_CENTER_Y - 2);
       ctx.stroke();
     } else {
-      // Bronze phalanx barrier (World 2 Spartan Sun-Gorge)
+      // Fallback: Bronze phalanx barrier (World 2 Spartan Sun-Gorge)
       ctx.strokeStyle = '#22150f';
       ctx.lineWidth = 2.8;
       // Crossed bronze spear shafts
@@ -6252,14 +6278,14 @@ export class ExpeditionEngine {
     ctx.strokeStyle = '#ffd54f';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(bx - 52, RIVER_CENTER_Y + 20, 104, 22, 11);
+    ctx.roundRect(bx - 52, RIVER_CENTER_Y + 23, 104, 22, 11);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#ffe8a3';
     ctx.font = 'bold 11.5px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(unlockLabel, bx, RIVER_CENTER_Y + 31.5);
+    ctx.fillText(unlockLabel, bx, RIVER_CENTER_Y + 34.5);
     ctx.restore();
   }
 
@@ -6353,40 +6379,61 @@ export class ExpeditionEngine {
         ctx.restore();
       }
     } else if (mechId === 'marsh_mire') {
+      const mireImg = spriteRegistry.get('prop_marsh_mire');
       ctx.save();
       for (const lane of [0, 1] as const) {
         const mx = this.getLaneX(lane, 670);
         const my = 670;
         const r = 68;
-        const grad = ctx.createRadialGradient(mx, my, 10, mx, my, r);
-        grad.addColorStop(0, 'rgba(54, 42, 28, 0.56)');
-        grad.addColorStop(0.7, 'rgba(66, 52, 34, 0.38)');
-        grad.addColorStop(1, 'rgba(66, 52, 34, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.ellipse(mx, my, r, r * 0.72, 0, 0, Math.PI * 2);
-        ctx.fill();
+        if (mireImg && mireImg.width > 0) {
+          const drawW = 166;
+          const drawH = drawW * (mireImg.height / mireImg.width);
+          ctx.globalAlpha = 0.94;
+          ctx.drawImage(mireImg, mx - drawW * 0.5, my - drawH * 0.5, drawW, drawH);
+          ctx.globalAlpha = 1;
+          // Subtle animated glossy mud bubble glints
+          for (let b = 0; b < 3; b++) {
+            const phase = (this.elapsed * 0.75 + lane * 0.42 + b * 0.33) % 1;
+            const bx = mx + (b - 1) * 34 + Math.sin(lane * 2 + b * 1.9) * 8;
+            const by = my - 4 + (b % 2 === 0 ? -10 : 8);
+            const br = 2.5 + Math.sin(phase * Math.PI) * 3.8;
+            ctx.fillStyle = `rgba(182, 162, 114, ${(0.52 * Math.sin(phase * Math.PI)).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(bx, by, br, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else {
+          const grad = ctx.createRadialGradient(mx, my, 10, mx, my, r);
+          grad.addColorStop(0, 'rgba(54, 42, 28, 0.56)');
+          grad.addColorStop(0.7, 'rgba(66, 52, 34, 0.38)');
+          grad.addColorStop(1, 'rgba(66, 52, 34, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.ellipse(mx, my, r, r * 0.72, 0, 0, Math.PI * 2);
+          ctx.fill();
 
-        ctx.strokeStyle = 'rgba(136, 112, 74, 0.52)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([8, 6]);
-        ctx.beginPath();
-        ctx.ellipse(mx, my, r * 0.9, r * 0.65, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
+          ctx.strokeStyle = 'rgba(136, 112, 74, 0.52)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 6]);
+          ctx.beginPath();
+          ctx.ellipse(mx, my, r * 0.9, r * 0.65, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
 
-        ctx.fillStyle = 'rgba(24, 18, 12, 0.72)';
+        ctx.fillStyle = 'rgba(24, 18, 12, 0.78)';
         ctx.beginPath();
-        ctx.roundRect(mx - 44, my + 24, 88, 18, 9);
+        ctx.roundRect(mx - 44, my + 27, 88, 18, 9);
         ctx.fill();
         ctx.fillStyle = '#e0c99e';
         ctx.font = 'bold 10px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('MIRE -22% SPD', mx, my + 33.5);
+        ctx.fillText('MIRE -22% SPD', mx, my + 36.5);
       }
       ctx.restore();
     } else if (mechId === 'arcane_leyline') {
+      const runeImg = spriteRegistry.get('prop_leyline_rune');
       ctx.save();
       for (const lane of [0, 1] as const) {
         const lx = this.getLaneX(lane, 740);
@@ -6400,25 +6447,54 @@ export class ExpeditionEngine {
           ? `rgba(126, 238, 255, ${(isSurged ? 0.95 : 0.45) * pulse})`
           : `rgba(255, 224, 130, ${(isSurged ? 0.95 : 0.45) * pulse})`;
 
-        ctx.fillStyle = isHaste
-          ? `rgba(86, 194, 240, ${baseAlpha * pulse})`
-          : `rgba(255, 195, 64, ${baseAlpha * pulse})`;
-        ctx.beginPath();
-        ctx.arc(lx, ly, r, 0, Math.PI * 2);
-        ctx.fill();
+        if (runeImg && runeImg.width > 0) {
+          const size = 158;
+          ctx.globalAlpha = isSurged ? 0.96 : 0.78;
+          ctx.drawImage(runeImg, lx - size * 0.5, ly - size * 0.5, size, size);
+          ctx.globalAlpha = 1;
+          if (isSurged) {
+            drawCompositeFlashMask(
+              ctx,
+              runeImg,
+              lx - size * 0.5,
+              ly - size * 0.5,
+              size,
+              size,
+              isHaste ? '#7eeeff' : '#ffe082',
+              0.24 + 0.22 * pulse,
+              'lighter',
+              'prop_leyline_rune'
+            );
+          }
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = isSurged ? 3.5 : 2;
+          ctx.setLineDash(isSurged ? [14, 6] : [8, 8]);
+          ctx.lineDashOffset = (isHaste ? -1 : 1) * this.elapsed * (isSurged ? 32 : 12);
+          ctx.beginPath();
+          ctx.arc(lx, ly, r * 0.96, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          ctx.fillStyle = isHaste
+            ? `rgba(86, 194, 240, ${baseAlpha * pulse})`
+            : `rgba(255, 195, 64, ${baseAlpha * pulse})`;
+          ctx.beginPath();
+          ctx.arc(lx, ly, r, 0, Math.PI * 2);
+          ctx.fill();
 
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = isSurged ? 3.5 : 2;
-        ctx.setLineDash(isSurged ? [14, 6] : [8, 8]);
-        ctx.lineDashOffset = (isHaste ? -1 : 1) * this.elapsed * (isSurged ? 32 : 12);
-        ctx.beginPath();
-        ctx.arc(lx, ly, r * 0.95, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = isSurged ? 3.5 : 2;
+          ctx.setLineDash(isSurged ? [14, 6] : [8, 8]);
+          ctx.lineDashOffset = (isHaste ? -1 : 1) * this.elapsed * (isSurged ? 32 : 12);
+          ctx.beginPath();
+          ctx.arc(lx, ly, r * 0.95, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
 
         ctx.fillStyle = 'rgba(16, 20, 32, 0.84)';
         ctx.beginPath();
-        ctx.roundRect(lx - 48, ly - 11, 96, 20, 10);
+        ctx.roundRect(lx - 48, ly + 42, 96, 20, 10);
         ctx.fill();
         ctx.fillStyle = isHaste ? '#8ceeff' : '#ffe082';
         ctx.font = 'bold 10.5px system-ui, sans-serif';
@@ -6427,7 +6503,7 @@ export class ExpeditionEngine {
         ctx.fillText(
           isSurged ? (isHaste ? 'HASTE +35%!' : 'WARD +35%!') : isHaste ? 'HASTE RUNE' : 'WARD RUNE',
           lx,
-          ly - 0.5
+          ly + 52.5
         );
       }
       ctx.restore();

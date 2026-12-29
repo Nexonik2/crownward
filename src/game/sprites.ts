@@ -181,6 +181,10 @@ export const SPRITE_KEYS = [
   'prop_frame_quarry_rubble',
   'prop_frame_crystal_outcrop',
   'prop_frame_crystal_rubble',
+  'prop_barricade_sylvan',
+  'prop_barricade_solar',
+  'prop_marsh_mire',
+  'prop_leyline_rune',
   'icon_coins',
   'icon_wood',
   'icon_stone',
@@ -251,6 +255,47 @@ const WORLD_FRAME_PROP_KEYS: Record<ExpeditionId, readonly [SpriteKey, SpriteKey
   orc_war_marsh: ['prop_frame_ivy_ruin', 'prop_frame_marsh_fern'],
   wizard_ember_spire: ['prop_frame_crystal_outcrop', 'prop_frame_crystal_rubble'],
 };
+
+const WORLD_FIXTURE_PROP_KEYS: Record<ExpeditionId, SpriteKey> = {
+  elven_greatwood: 'prop_barricade_sylvan',
+  spartan_sun_gorge: 'prop_barricade_solar',
+  orc_war_marsh: 'prop_marsh_mire',
+  wizard_ember_spire: 'prop_leyline_rune',
+};
+
+const WORLD_BG_KEYS: Record<ExpeditionId, SpriteKey> = {
+  elven_greatwood: 'bg_elven_greatwood',
+  spartan_sun_gorge: 'bg_spartan_sun_gorge',
+  orc_war_marsh: 'bg_orc_war_marsh',
+  wizard_ember_spire: 'bg_wizard_ember_spire',
+};
+
+const BOOT_CRITICAL_ICONS: readonly SpriteKey[] = [
+  'icon_coins',
+  'icon_wood',
+  'icon_stone',
+  'icon_gems',
+  'icon_gear',
+  'icon_cards',
+  'icon_swords',
+  'icon_map',
+  'icon_crown',
+  'icon_trophy',
+  'icon_lock',
+  'icon_unlock',
+  'icon_keep',
+  'icon_shield',
+  'icon_mana',
+  'icon_wave',
+];
+
+const BOOT_CRITICAL_ICON_SET = new Set<string>(BOOT_CRITICAL_ICONS);
+
+export function getDeferredUiIconKeys(): SpriteKey[] {
+  return SPRITE_KEYS.filter(
+    (key) => key.startsWith('icon_') && !BOOT_CRITICAL_ICON_SET.has(key)
+  );
+}
 
 function toUniqueSpriteKeys(candidates: readonly (string | undefined | null)[]): SpriteKey[] {
   const out: SpriteKey[] = [];
@@ -328,10 +373,8 @@ export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
     keys.push(cmd.portraitSpriteKey);
   }
 
-  for (const key of SPRITE_KEYS) {
-    if (key.startsWith('icon_')) {
-      keys.push(key);
-    }
+  for (const key of BOOT_CRITICAL_ICONS) {
+    keys.push(key);
   }
 
   return toUniqueSpriteKeys(keys);
@@ -347,6 +390,7 @@ export function getWorldSpriteKeys(expeditionId: ExpeditionId, save: SaveDataV1)
     getEnemyGateSpriteKey(expeditionId, 10),
     `enemy_tower_${enemyFactionId}`,
     ...WORLD_FRAME_PROP_KEYS[expeditionId],
+    WORLD_FIXTURE_PROP_KEYS[expeditionId],
     getBattleKeepSpriteKey(save.castleLevels.keep ?? 1),
     'prop_cache_mana',
     'prop_cache_crate',
@@ -373,7 +417,7 @@ class SpriteRegistry {
   private inFlight = new Map<string, Promise<void>>();
   private lazyAttempts = new Map<string, number>();
 
-  private loadKey(key: string, maxRetries = 2): Promise<void> {
+  private loadKey(key: string, maxRetries = 2, decodeOnLoad = false): Promise<void> {
     if (this.images.has(key)) return Promise.resolve();
     const existing = this.inFlight.get(key);
     if (existing) return existing;
@@ -385,8 +429,15 @@ class SpriteRegistry {
           const img = new Image();
           img.onload = () => {
             if (img.naturalWidth > 0) {
-              this.images.set(key, img);
-              resolve(true);
+              const finish = () => {
+                this.images.set(key, img);
+                resolve(true);
+              };
+              if (decodeOnLoad && typeof img.decode === 'function') {
+                void img.decode().catch(() => {}).finally(finish);
+              } else {
+                finish();
+              }
             } else {
               resolve(false);
             }
@@ -412,9 +463,23 @@ class SpriteRegistry {
     return this.images.has(key);
   }
 
+  public evictInactiveWorldBgs(activeExpeditionId?: ExpeditionId | null): number {
+    const keepKey = activeExpeditionId ? WORLD_BG_KEYS[activeExpeditionId] : null;
+    let evicted = 0;
+    for (const bgKey of Object.values(WORLD_BG_KEYS)) {
+      if (bgKey !== keepKey && this.images.has(bgKey)) {
+        this.images.delete(bgKey);
+        this.lazyAttempts.delete(bgKey);
+        evicted++;
+      }
+    }
+    return evicted;
+  }
+
   public preloadKeys(
     keys: readonly string[],
-    onProgress?: (ratio: number) => void
+    onProgress?: (ratio: number) => void,
+    options?: { concurrency?: number; decode?: boolean }
   ): Promise<void> {
     const pendingSet = new Set<string>();
     for (const k of keys) {
@@ -431,12 +496,14 @@ class SpriteRegistry {
 
     let done = 0;
     let nextIdx = 0;
-    const workerCount = Math.min(PRELOAD_CONCURRENCY, pendingCount);
+    const workerLimit = Math.max(1, options?.concurrency ?? PRELOAD_CONCURRENCY);
+    const decode = Boolean(options?.decode);
+    const workerCount = Math.min(workerLimit, pendingCount);
 
     const runWorker = async () => {
       while (nextIdx < pendingCount) {
         const key = pending[nextIdx++];
-        await this.loadKey(key, 2);
+        await this.loadKey(key, 2, decode);
         done++;
         onProgress?.(done / pendingCount);
       }
@@ -454,9 +521,10 @@ class SpriteRegistry {
   public preloadWorld(
     expeditionId: ExpeditionId,
     save: SaveDataV1,
-    onProgress?: (ratio: number) => void
+    onProgress?: (ratio: number) => void,
+    options?: { concurrency?: number; decode?: boolean }
   ): Promise<void> {
-    return this.preloadKeys(getWorldSpriteKeys(expeditionId, save), onProgress);
+    return this.preloadKeys(getWorldSpriteKeys(expeditionId, save), onProgress, options);
   }
 
   public preloadAll(onProgress?: (ratio: number) => void): Promise<void> {

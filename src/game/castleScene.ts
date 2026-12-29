@@ -64,6 +64,90 @@ const FACTION_MONUMENTS: Record<FactionId, FactionMonumentDef> = {
 };
 
 const SHADOW_PAD = 10;
+const SHARED_BASE_SHADOW_CACHE = new Map<string, HTMLCanvasElement>();
+
+function buildOrGetBaseShadowCanvas(
+  sprite: HTMLImageElement,
+  spriteKey: string
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || sprite.width <= 0 || sprite.height <= 0) {
+    return null;
+  }
+  const cached = SHARED_BASE_SHADOW_CACHE.get(spriteKey);
+  if (cached) return cached;
+
+  const cutoffY = Math.round(sprite.height * 0.66);
+  const sliceH = Math.max(1, sprite.height - cutoffY);
+
+  const sliceCanvas = document.createElement('canvas');
+  sliceCanvas.width = sprite.width;
+  sliceCanvas.height = sliceH;
+  const sCtx = sliceCanvas.getContext('2d');
+  if (!sCtx) return null;
+
+  sCtx.drawImage(sprite, 0, cutoffY, sprite.width, sliceH, 0, 0, sprite.width, sliceH);
+
+  // Feather out any horizontal cut seam along the top 14px of the base slice
+  const fadeH = Math.min(14, sliceH);
+  sCtx.globalCompositeOperation = 'destination-in';
+  const fadeGrad = sCtx.createLinearGradient(0, 0, 0, fadeH);
+  fadeGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  fadeGrad.addColorStop(1, 'rgba(0, 0, 0, 1)');
+  sCtx.fillStyle = fadeGrad;
+  sCtx.fillRect(0, 0, sprite.width, sliceH);
+
+  // Fill with warm espresso shadow hue
+  sCtx.globalCompositeOperation = 'source-in';
+  sCtx.fillStyle = '#140d08';
+  sCtx.fillRect(0, 0, sprite.width, sliceH);
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = sprite.width + SHADOW_PAD * 2;
+  outCanvas.height = sprite.height + SHADOW_PAD * 2;
+  const oCtx = outCanvas.getContext('2d');
+  if (!oCtx) return null;
+
+  const dstX = SHADOW_PAD;
+  const dstY = SHADOW_PAD + cutoffY;
+
+  // Deterministic multi-pass radial soft-drawing (8 directions x 2 rings + center)
+  const rings = [
+    { r: 3.2, alpha: 0.08 },
+    { r: 1.5, alpha: 0.14 },
+  ];
+  for (const ring of rings) {
+    oCtx.globalAlpha = ring.alpha;
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4;
+      oCtx.drawImage(
+        sliceCanvas,
+        dstX + Math.cos(ang) * ring.r,
+        dstY + Math.sin(ang) * ring.r
+      );
+    }
+  }
+  oCtx.globalAlpha = 0.45;
+  oCtx.drawImage(sliceCanvas, dstX, dstY);
+
+  SHARED_BASE_SHADOW_CACHE.set(spriteKey, outCanvas);
+  return outCanvas;
+}
+
+export function prewarmCastleBaseShadows(save: SaveDataV1): void {
+  if (typeof document === 'undefined') return;
+  for (const id of Object.keys(CASTLE_BUILDINGS) as CastleBuildingId[]) {
+    if (!isBuildingUnlocked(id, save)) continue;
+    const key = getCastleBuildingSpriteKey(id, save.castleLevels[id] ?? 1);
+    const sprite = spriteRegistry.get(key);
+    if (sprite) buildOrGetBaseShadowCanvas(sprite, key);
+  }
+  for (const factionId of save.unlockedFactions) {
+    const monument = FACTION_MONUMENTS[factionId];
+    if (!monument) continue;
+    const sprite = spriteRegistry.get(monument.spriteKey);
+    if (sprite) buildOrGetBaseShadowCanvas(sprite, monument.spriteKey);
+  }
+}
 
 export type RoadNodeId =
   | 'keep_steps'
@@ -550,7 +634,6 @@ export class CastleDioramaEngine {
   private hoveredBuilding: CastleBuildingId | null = null;
   private hoveredMonument: FactionId | null = null;
   private glowMaskCache = new Map<string, HTMLCanvasElement>();
-  private baseShadowCache = new Map<string, HTMLCanvasElement>();
   private rafId = 0;
   private lastTime = 0;
   private elapsed = 0;
@@ -2190,67 +2273,7 @@ export class CastleDioramaEngine {
     sprite: HTMLImageElement,
     spriteKey: string
   ): HTMLCanvasElement | null {
-    if (typeof document === 'undefined' || sprite.width <= 0 || sprite.height <= 0) {
-      return null;
-    }
-    const cached = this.baseShadowCache.get(spriteKey);
-    if (cached) return cached;
-
-    const cutoffY = Math.round(sprite.height * 0.66);
-    const sliceH = Math.max(1, sprite.height - cutoffY);
-
-    const sliceCanvas = document.createElement('canvas');
-    sliceCanvas.width = sprite.width;
-    sliceCanvas.height = sliceH;
-    const sCtx = sliceCanvas.getContext('2d');
-    if (!sCtx) return null;
-
-    sCtx.drawImage(sprite, 0, cutoffY, sprite.width, sliceH, 0, 0, sprite.width, sliceH);
-
-    // Feather out any horizontal cut seam along the top 14px of the base slice
-    const fadeH = Math.min(14, sliceH);
-    sCtx.globalCompositeOperation = 'destination-in';
-    const fadeGrad = sCtx.createLinearGradient(0, 0, 0, fadeH);
-    fadeGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    fadeGrad.addColorStop(1, 'rgba(0, 0, 0, 1)');
-    sCtx.fillStyle = fadeGrad;
-    sCtx.fillRect(0, 0, sprite.width, sliceH);
-
-    // Fill with warm espresso shadow hue
-    sCtx.globalCompositeOperation = 'source-in';
-    sCtx.fillStyle = '#140d08';
-    sCtx.fillRect(0, 0, sprite.width, sliceH);
-
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = sprite.width + SHADOW_PAD * 2;
-    outCanvas.height = sprite.height + SHADOW_PAD * 2;
-    const oCtx = outCanvas.getContext('2d');
-    if (!oCtx) return null;
-
-    const dstX = SHADOW_PAD;
-    const dstY = SHADOW_PAD + cutoffY;
-
-    // Deterministic multi-pass radial soft-drawing (8 directions x 2 rings + center)
-    const rings = [
-      { r: 3.2, alpha: 0.08 },
-      { r: 1.5, alpha: 0.14 },
-    ];
-    for (const ring of rings) {
-      oCtx.globalAlpha = ring.alpha;
-      for (let i = 0; i < 8; i++) {
-        const ang = (i * Math.PI) / 4;
-        oCtx.drawImage(
-          sliceCanvas,
-          dstX + Math.cos(ang) * ring.r,
-          dstY + Math.sin(ang) * ring.r
-        );
-      }
-    }
-    oCtx.globalAlpha = 0.45;
-    oCtx.drawImage(sliceCanvas, dstX, dstY);
-
-    this.baseShadowCache.set(spriteKey, outCanvas);
-    return outCanvas;
+    return buildOrGetBaseShadowCanvas(sprite, spriteKey);
   }
 
   private getBuildingPillY(id: CastleBuildingId, lv: number): number {

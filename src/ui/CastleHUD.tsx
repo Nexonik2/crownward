@@ -605,7 +605,6 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
     musicMuted ?? audioMuted ?? save.userMusicMuted ?? save.userAudioMuted;
   const effectiveSfxMuted =
     sfxMuted ?? audioMuted ?? save.userSfxMuted ?? save.userAudioMuted;
-  const anyAudioMuted = effectiveMusicMuted && effectiveSfxMuted;
   const handleMusicToggle = onToggleMusicMuted ?? onToggleAudio;
   const handleSfxToggle = onToggleSfxMuted ?? onToggleAudio;
 
@@ -684,10 +683,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                 setAudioPopoverOpen((v) => !v);
               }}
               aria-expanded={audioPopoverOpen}
-              aria-label="Audio settings"
-              title="Audio settings"
+              aria-label="Settings & Guide"
+              title="Settings & Guide"
             >
-              <GameIcon id={anyAudioMuted ? 'audio_off' : 'audio_on'} size={18} />
+              <GameIcon id="gear" size={18} />
             </button>
             {audioPopoverOpen && (
               <>
@@ -696,13 +695,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => setAudioPopoverOpen(false)}
                 />
-                <div className="castle-audio-popover card-panel" role="dialog" aria-label="Audio settings">
+                <div className="castle-audio-popover card-panel" role="dialog" aria-label="Settings & Guide">
                   <div className="castle-audio-popover-header">
-                    <div className="castle-audio-popover-title">Audio &amp; Guide</div>
+                    <div className="castle-audio-popover-title">Settings &amp; Guide</div>
                     <button
                       type="button"
                       className="btn btn-icon btn-close castle-audio-close"
-                      aria-label="Close audio settings"
+                      aria-label="Close settings"
                       onClick={() => {
                         soundEngine.playUiTap('modal_close');
                         setAudioPopoverOpen(false);

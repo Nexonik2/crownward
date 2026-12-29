@@ -888,8 +888,11 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
             </div>
           )}
           {/* Mana Bar Row */}
-          <div className={`mana-bar-wrap ${hud.mana >= hud.maxMana - 0.01 ? 'is-full' : ''}`}>
-            <div className="mana-orb">
+          <div
+            className={`mana-bar-wrap ${hud.mana >= hud.maxMana - 0.01 ? 'is-full' : ''}`}
+            data-max-mana={hud.maxMana}
+          >
+            <div className="mana-orb" title={`Mana: ${hud.mana.toFixed(1)} / ${hud.maxMana}`}>
               <GameIcon id="mana" size={16} />
               <strong>{manaInt}</strong>
             </div>
@@ -899,7 +902,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 style={{ width: `${manaPct}%` }}
               />
               <div className="mana-segments">
-                {Array.from({ length: 10 }, (_, i) => (
+                {Array.from({ length: Math.max(1, Math.round(hud.maxMana)) }, (_, i) => (
                   <span key={i} className="mana-seg" />
                 ))}
               </div>
@@ -987,6 +990,10 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 onCooldown && hud.skill1MaxCd > 0
                   ? Math.max(0, Math.min(100, (hud.skill1Cd / hud.skill1MaxCd) * 100))
                   : 0;
+              const chargePct =
+                onCooldown && hud.skill1MaxCd > 0
+                  ? Math.max(0, Math.min(100, (1 - hud.skill1Cd / hud.skill1MaxCd) * 100))
+                  : 100;
               const clearHoldTimer = () => {
                 if (skillHoldTimerRef.current !== null) {
                   window.clearTimeout(skillHoldTimerRef.current);
@@ -1020,7 +1027,12 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     }`}
                     aria-disabled={onCooldown}
                     aria-label={`${hud.commanderName}: ${hud.skill1Name} — Auto-aims, 0 Mana`}
-                    style={{ '--cd-pct': `${cdPct.toFixed(1)}%` } as React.CSSProperties}
+                    style={
+                      {
+                        '--cd-pct': `${cdPct.toFixed(1)}%`,
+                        '--charge-pct': `${chargePct.toFixed(1)}%`,
+                      } as React.CSSProperties
+                    }
                     onPointerEnter={(e) => {
                       if (e.pointerType !== 'touch') setSkillHoverOpen(true);
                     }}
@@ -1028,18 +1040,26 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       clearHoldTimer();
                       if (e.pointerType !== 'touch') setSkillHoverOpen(false);
                     }}
-                    onFocus={() => setSkillHoverOpen(true)}
+                    onFocus={(e) => {
+                      if (e.currentTarget.matches(':focus-visible')) {
+                        setSkillHoverOpen(true);
+                      }
+                    }}
                     onBlur={() => setSkillHoverOpen(false)}
                     onPointerDown={(e) => {
                       if (e.isPrimary === false) return;
                       clearHoldTimer();
-                      skillHoldRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
                       suppressNextSkillClickRef.current = false;
-                      skillHoldTimerRef.current = window.setTimeout(() => {
-                        suppressNextSkillClickRef.current = true;
-                        setSkillTouchTipOpen(true);
-                        skillHoldTimerRef.current = null;
-                      }, 350);
+                      if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+                        skillHoldRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+                        skillHoldTimerRef.current = window.setTimeout(() => {
+                          suppressNextSkillClickRef.current = true;
+                          setSkillTouchTipOpen(true);
+                          skillHoldTimerRef.current = null;
+                        }, 450);
+                      } else {
+                        skillHoldRef.current = null;
+                      }
                     }}
                     onPointerMove={(e) => {
                       const hold = skillHoldRef.current;
@@ -1067,9 +1087,13 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                         return;
                       }
                       setSkillTouchTipOpen(false);
+                      setSkillHoverOpen(false);
                       if (!onCooldown) onSkill1();
                     }}
                   >
+                    <div className="skill-charge-bg" aria-hidden="true">
+                      <div className="skill-charge-fill" />
+                    </div>
                     <span className="skill-free-pill">FREE · AUTO</span>
                     <div className="skill-portrait-box">
                       <CommanderPortrait commanderId={hud.commanderId} size={30} />

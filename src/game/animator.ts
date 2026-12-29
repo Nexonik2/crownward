@@ -97,6 +97,11 @@ const tintSheetCache = new Map<string, HTMLCanvasElement>();
 let scratchInkCanvas: HTMLCanvasElement | null = null;
 let scratchRimCanvas: HTMLCanvasElement | null = null;
 
+export function clearTintedSheetCache(): void {
+  tintSheetCache.clear();
+  outlinedSheetCache.clear();
+}
+
 function getSolidTintedSheet(
   sheet: HTMLImageElement,
   spriteKey: string,

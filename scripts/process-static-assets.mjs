@@ -179,8 +179,8 @@ async function processGate(srcPath, outPath) {
 
   await sharp(buf, { raw: { width, height, channels } })
     .extract({ left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 })
-    .resize({ width: 640, withoutEnlargement: true })
-    .webp({ quality: 90 })
+    .resize({ width: 512, withoutEnlargement: true })
+    .webp({ quality: 86, alphaQuality: 100, effort: 6 })
     .toFile(outPath);
 
   const stat = await fs.stat(outPath);
@@ -193,11 +193,11 @@ async function processGate(srcPath, outPath) {
 async function processBackground(srcPath, outPath) {
   const srcMeta = await sharp(srcPath).metadata();
   const isWide = (srcMeta.width ?? 0) > (srcMeta.height ?? 0);
-  const targetW = isWide ? 2380 : 840;
-  const targetH = 1340;
+  const targetW = isWide ? 1600 : 840;
+  const targetH = isWide ? 900 : 1340;
   await sharp(srcPath)
     .resize(targetW, targetH, { fit: 'fill' })
-    .webp({ quality: isWide ? 82 : 86 })
+    .webp({ quality: isWide ? 84 : 86, effort: 6 })
     .toFile(outPath);
   const stat = await fs.stat(outPath);
   console.log(`Processed bg ${path.basename(outPath)} (${(stat.size / 1024).toFixed(1)} KB, ${targetW}x${targetH})`);
@@ -261,7 +261,19 @@ async function processBuilding(srcPath, outPath) {
   console.log(`Processed building ${path.basename(outPath)} (${(stat.size / 1024).toFixed(1)} KB, 256x256)`);
 }
 
+const FIXTURE_PROP_DIMS = {
+  prop_barricade_sylvan: [256, 160],
+  prop_barricade_solar: [256, 160],
+  prop_marsh_mire: [256, 192],
+  prop_leyline_rune: [224, 224],
+};
+
 async function processProp(srcPath, outPath) {
+  const key = path.basename(outPath, '.webp');
+  const fixtureDims = FIXTURE_PROP_DIMS[key];
+  const targetW = fixtureDims ? fixtureDims[0] : 128;
+  const targetH = fixtureDims ? fixtureDims[1] : 128;
+
   const { data, info } = await sharp(srcPath)
     .ensureAlpha()
     .raw()
@@ -296,17 +308,27 @@ async function processProp(srcPath, outPath) {
   maxX = Math.min(width - 1, maxX + pad);
   maxY = Math.min(height - 1, maxY + pad);
 
-  await sharp(buf, { raw: { width, height, channels } })
+  const resized = await sharp(buf, { raw: { width, height, channels } })
     .extract({ left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 })
-    .resize(128, 128, {
+    .resize(targetW, targetH, {
       fit: 'contain',
       background: { r: 0, g: 0, b: 0, alpha: 0 },
     })
-    .webp({ quality: 90 })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const cleanBuf = Buffer.from(resized.data);
+  cleanPostResizeFringe(cleanBuf, resized.info.width, resized.info.height, resized.info.channels);
+
+  await sharp(cleanBuf, {
+    raw: { width: resized.info.width, height: resized.info.height, channels: resized.info.channels },
+  })
+    .webp({ quality: fixtureDims ? 86 : 90, alphaQuality: 100, effort: 6 })
     .toFile(outPath);
 
   const stat = await fs.stat(outPath);
-  console.log(`Processed prop ${path.basename(outPath)} (${(stat.size / 1024).toFixed(1)} KB, 128x128)`);
+  console.log(`Processed prop ${path.basename(outPath)} (${(stat.size / 1024).toFixed(1)} KB, ${targetW}x${targetH})`);
 }
 
 async function main() {

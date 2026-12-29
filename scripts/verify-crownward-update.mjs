@@ -1184,7 +1184,10 @@ async function main() {
       );
 
       // Sprite count, deleted TD sprites absence, retained turret/bldg sprites, enemy towers, critters, and Battle Keep checks
-      softAssert(SPRITE_KEYS.length === 212, `Expected exact SPRITE_KEYS.length === 212, got ${SPRITE_KEYS.length}`);
+      softAssert(SPRITE_KEYS.length === 216, `Expected exact SPRITE_KEYS.length === 216, got ${SPRITE_KEYS.length}`);
+      for (const fixKey of ['prop_barricade_sylvan', 'prop_barricade_solar', 'prop_marsh_mire', 'prop_leyline_rune']) {
+        softAssert(SPRITE_KEYS.includes(fixKey), `SPRITE_KEYS missing map fixture sprite ${fixKey}`);
+      }
       for (const critterKey of ['npc_sheep_walk', 'npc_chicken_walk']) {
         softAssert(SPRITE_KEYS.includes(critterKey), `SPRITE_KEYS missing ${critterKey}`);
         const cPath = path.join(ROOT_DIR, 'public/sprites', `${critterKey}.webp`);
@@ -1733,11 +1736,11 @@ async function main() {
       softAssert(SPRITE_KEYS.includes('bg_citadel_hub'), 'SPRITE_KEYS must include bg_citadel_hub');
       const hubPath = path.join(ROOT_DIR, 'public/sprites/bg_citadel_hub.webp');
       const hubStat = await fs.stat(hubPath).catch(() => null);
-      if (softAssert(Boolean(hubStat && hubStat.size > 80 * 1024), `bg_citadel_hub.webp missing or <= 80KB (${hubStat?.size ?? 0}B)`)) {
+      if (softAssert(Boolean(hubStat && hubStat.size > 60 * 1024), `bg_citadel_hub.webp missing or <= 60KB (${hubStat?.size ?? 0}B)`)) {
         const hubMeta = await sharp(hubPath).metadata();
         softAssert(
-          hubMeta.width === 2380 && hubMeta.height === 1340,
-          `bg_citadel_hub.webp expected 2380x1340, got ${hubMeta.width}x${hubMeta.height}`
+          hubMeta.width === 1600 && hubMeta.height === 900,
+          `bg_citadel_hub.webp expected 1600x900, got ${hubMeta.width}x${hubMeta.height}`
         );
       }
 
@@ -1858,11 +1861,12 @@ async function main() {
         'castleScene.ts must implement offscreen source-in glowMaskCache and drawSilhouetteGlow'
       );
       softAssert(
-        castleSceneSrc.includes('baseShadowCache') &&
+        (castleSceneSrc.includes('baseShadowCache') ||
+          castleSceneSrc.includes('SHARED_BASE_SHADOW_CACHE')) &&
           castleSceneSrc.includes('getBaseShadowCanvas') &&
           castleSceneSrc.includes('#140d08') &&
           /0\.66/.test(castleSceneSrc),
-        'castleScene.ts must implement shape-matched baseShadowCache/getBaseShadowCanvas using #140d08 and bottom-34% cutoff (0.66)'
+        'castleScene.ts must implement shape-matched SHARED_BASE_SHADOW_CACHE/getBaseShadowCanvas using #140d08 and bottom-34% cutoff (0.66)'
       );
       const drawSingleMatch = castleSceneSrc.match(/private drawSingleBuilding[\s\S]*?(?=\n  private drawUpgradeSparks)/);
       const drawSingleSrc = drawSingleMatch ? drawSingleMatch[0] : '';

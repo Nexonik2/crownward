@@ -1437,8 +1437,8 @@ async function main() {
           `parseAndMigrateSave must cap activeRun.waveNumber 150 -> 100, got ${cappedRun.activeRun?.waveNumber}`
         );
 
-        // R3: Battle Keep sprites, SPRITE_KEYS (212), deleted TD sprites, retained turrets & anchors
-        check(SPRITE_KEYS.length === 212, `Expected exact SPRITE_KEYS.length === 212, got ${SPRITE_KEYS.length}`);
+        // R3: Battle Keep sprites, SPRITE_KEYS (216), deleted TD sprites, retained turrets & anchors
+        check(SPRITE_KEYS.length === 216, `Expected exact SPRITE_KEYS.length === 216, got ${SPRITE_KEYS.length}`);
         for (const deadKey of [
           'tower_archer_lv1',
           'tower_bombard_lv1',
@@ -1538,9 +1538,9 @@ async function main() {
         purseSave.equippedBlessings = ['royal_purse'];
         const { engine: engPurse, getHud: hudPurse } = createHeadlessEngine(ExpeditionEngine, purseSave, 'elven_greatwood', 1);
         try {
-          check(Math.abs(engBase.getStartingMana() - 5.0) < 0.001, `Baseline getStartingMana() expected 5.0, got ${engBase.getStartingMana()}`);
-          check(Math.abs(engPurse.getStartingMana() - 6.5) < 0.001, `Royal Purse getStartingMana() expected 6.5, got ${engPurse.getStartingMana()}`);
-          check(Math.abs(hudPurse().mana - 6.5) < 0.01, `Royal Purse Wave 1 initial mana expected 6.5, got ${hudPurse().mana}`);
+          check(Math.abs(engBase.getStartingMana() - 3.0) < 0.001, `Baseline getStartingMana() expected 3.0, got ${engBase.getStartingMana()}`);
+          check(Math.abs(engPurse.getStartingMana() - 4.5) < 0.001, `Royal Purse getStartingMana() expected 4.5, got ${engPurse.getStartingMana()}`);
+          check(Math.abs(hudPurse().mana - 4.5) < 0.01, `Royal Purse Wave 1 initial mana expected 4.5, got ${hudPurse().mana}`);
         } finally {
           engBase.destroy();
           engPurse.destroy();
@@ -1704,7 +1704,7 @@ async function main() {
         check(Boolean(hubStat && hubStat.size > 80 * 1024), `bg_citadel_hub.webp missing or <= 80KB`);
         if (hubStat) {
           const meta = await sharp(hubPath).metadata();
-          check(meta.width === 2380 && meta.height === 1340, `bg_citadel_hub.webp expected 2380x1340, got ${meta.width}x${meta.height}`);
+          check(meta.width === 1600 && meta.height === 900, `bg_citadel_hub.webp expected 1600x900, got ${meta.width}x${meta.height}`);
         }
 
         const metricsRaw = await fs.readFile(path.join(ROOT_DIR, 'src/game/buildingMetrics.json'), 'utf8');
@@ -1774,7 +1774,7 @@ async function main() {
           check(opaqueCount >= 40, `${key}.webp opaque pixel count too low (${opaqueCount})`);
           check(magentaCount === 0, `${key}.webp leaked ${magentaCount} magenta-like pixels`);
         }
-        advise(`Validated bg_citadel_hub.webp (2380x1340), buildingMetrics.json (35 entries), 35 building .webp sprites (0 magenta), and retired SVG cleanup`);
+        advise(`Validated bg_citadel_hub.webp (1600x900), buildingMetrics.json (35 entries), 35 building .webp sprites (0 magenta), and retired SVG cleanup`);
         const extraIcons = [
           'icon_spyglass', 'icon_paw', 'icon_heal_gold', 'icon_heal_green',
           'icon_feast', 'icon_hammer', 'icon_dawn_cross', 'icon_gear',
@@ -3979,7 +3979,7 @@ async function main() {
         check(
           castleHudSrc.includes('castle-audio-backdrop') &&
             castleHudSrc.includes('castle-audio-close') &&
-            castleHudSrc.includes('aria-label="Close audio settings"') &&
+            castleHudSrc.includes('aria-label="Close settings"') &&
             castleHudSrc.includes('onPointerDown={(e) => e.stopPropagation()}'),
           'CastleHUD.tsx must render .castle-audio-backdrop and explicit ✕ close button in .castle-audio-popover'
         );
@@ -5193,6 +5193,233 @@ async function main() {
             appSrc.includes('Reset Save'),
           'App.tsx must wire showResetConfirm, handleResetProgress preserving audio mute settings, and Reset Save button'
         );
+      });
+
+      await runProbe('Probe R25: Settings Cog, Smooth Boot Preload + Cloud Reveal, Monarch Cooldowns & Skill Recharge UX', async () => {
+        const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+        const spritesSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/sprites.ts'), 'utf8');
+        const castleSceneSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/castleScene.ts'), 'utf8');
+        const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+        const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+        const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+
+        // 1. Settings cog wheel icon + Settings & Guide label
+        check(
+          castleHudSrc.includes('castle-audio-btn') &&
+            castleHudSrc.includes('<GameIcon id="gear" size={18} />') &&
+            castleHudSrc.includes('Settings &amp; Guide') &&
+            castleHudSrc.includes('aria-label="Settings & Guide"'),
+          'CastleHUD.tsx must display gear icon on .castle-audio-btn and label popover Settings & Guide'
+        );
+
+        // 2. Boot decode + shadow prewarm + delayed serialized Tier 1 world preload + CSS cloud reveal
+        check(
+          spritesSrc.includes('decodeOnLoad') &&
+            spritesSrc.includes('img.decode()') &&
+            spritesSrc.includes('concurrency?: number; decode?: boolean'),
+          'sprites.ts must support decode and concurrency options on preloadKeys/preloadWorld'
+        );
+        check(
+          castleSceneSrc.includes('export function prewarmCastleBaseShadows') &&
+            castleSceneSrc.includes('SHARED_BASE_SHADOW_CACHE'),
+          'castleScene.ts must export prewarmCastleBaseShadows backed by SHARED_BASE_SHADOW_CACHE'
+        );
+        check(
+          appSrc.includes('decode: true') &&
+            appSrc.includes('prewarmCastleBaseShadows(loadedSave)') &&
+            appSrc.includes('concurrency: 3') &&
+            appSrc.includes('1500') &&
+            appSrc.includes('cloud-reveal-overlay'),
+          'App.tsx must decode boot sprites, prewarm shadows, delay/serialize Tier 1 world preloads (concurrency 3, 1500ms), and render .cloud-reveal-overlay'
+        );
+        check(
+          cssSrc.includes('.cloud-reveal-overlay') &&
+            cssSrc.includes('cloudPartLeft') &&
+            cssSrc.includes('cloudPartRight') &&
+            /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.cloud-reveal-overlay\s*\{\s*display:\s*none;/.test(
+              cssSrc
+            ),
+          'styles.css must define GPU-composited .cloud-reveal-overlay with prefers-reduced-motion guard'
+        );
+
+        // 3. Monarch weapon kit & commander cooldown rebalance
+        check(
+          ROYAL_KITS.crossbow.skillCooldown === 11.0 &&
+            ROYAL_KITS.longbow.skillCooldown === 11.5 &&
+            ROYAL_KITS.warstaff.skillCooldown === 12.5 &&
+            COMMANDER_DEFS.monarch.activeCooldown === 11.0,
+          `Monarch cooldowns must be 11.0/11.5/12.5 and monarch.activeCooldown 11.0 (got ${ROYAL_KITS.crossbow.skillCooldown}/${ROYAL_KITS.longbow.skillCooldown}/${ROYAL_KITS.warstaff.skillCooldown}/${COMMANDER_DEFS.monarch.activeCooldown})`
+        );
+
+        // 4. Yellow fill-up recharge visual, :focus-visible tooltip fix, 450ms touch hold & Battle Pause summary
+        check(
+          expHudSrc.includes("'--charge-pct'") &&
+            expHudSrc.includes('skill-charge-bg') &&
+            expHudSrc.includes('skill-charge-fill') &&
+            expHudSrc.includes('skill-cd-sweep') &&
+            expHudSrc.includes('skill-tooltip-popover') &&
+            expHudSrc.includes("matches(':focus-visible')") &&
+            expHudSrc.includes('}, 450);'),
+          'ExpeditionHUD.tsx must drive --charge-pct fill-up, gate onFocus on :focus-visible, use 450ms touch hold, and keep .skill-cd-sweep/.skill-tooltip-popover'
+        );
+        check(
+          appSrc.includes('pause-skill-summary') && cssSrc.includes('.pause-skill-summary'),
+          'App.tsx and styles.css must render .pause-skill-summary in the Battle Pause modal'
+        );
+      });
+
+      await runProbe('Probe R26: Starting Mana 3 + 50% Surplus, Spire Max Mana Cap, 4 Map Fixture Sprites & Asset/VRAM Optimizations', async () => {
+        const expEngineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+        const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+        const gitignoreSrc = await fs.readFile(path.join(ROOT_DIR, '.gitignore'), 'utf8');
+        const animSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/animator.ts'), 'utf8');
+        const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+
+        // 1. Starting mana = 3 + Keep bonus + Royal Purse & 50% surplus carryover across waves
+        const s1 = createDefaultSave();
+        const s5 = createDefaultSave();
+        s5.castleLevels.keep = 5;
+        const s5Purse = createDefaultSave();
+        s5Purse.castleLevels.keep = 5;
+        s5Purse.equippedBlessings = ['royal_purse'];
+        const { engine: e1 } = createHeadlessEngine(ExpeditionEngine, s1, 'elven_greatwood', 1);
+        const { engine: e5 } = createHeadlessEngine(ExpeditionEngine, s5, 'elven_greatwood', 1);
+        const { engine: e5p } = createHeadlessEngine(ExpeditionEngine, s5Purse, 'elven_greatwood', 1);
+        try {
+          check(Math.abs(e1.getStartingMana() - 3.0) < 0.001, `Keep Lv.1 starting mana expected 3.0, got ${e1.getStartingMana()}`);
+          check(Math.abs(e5.getStartingMana() - 5.0) < 0.001, `Keep Lv.5 starting mana expected 5.0, got ${e5.getStartingMana()}`);
+          check(Math.abs(e5p.getStartingMana() - 6.5) < 0.001, `Keep Lv.5 + Royal Purse starting mana expected 6.5, got ${e5p.getStartingMana()}`);
+          check(Math.abs(e1.mana - 3.0) < 0.001, `Wave 1 initial mana expected 3.0, got ${e1.mana}`);
+
+          e1.mana = 7.0;
+          e1.beginWave(2);
+          check(Math.abs(e1.mana - 5.0) < 0.001, `Carryover from 7.0 (base 3.0) expected 5.0, got ${e1.mana}`);
+
+          e1.mana = 6.0;
+          e1.beginWave(3);
+          check(Math.abs(e1.mana - 4.5) < 0.001, `Carryover from 6.0 (base 3.0) expected 4.5, got ${e1.mana}`);
+
+          e1.mana = 1.2;
+          e1.beginWave(4);
+          check(Math.abs(e1.mana - 3.0) < 0.001, `Floor carryover from 1.2 (base 3.0) expected 3.0, got ${e1.mana}`);
+        } finally {
+          e1.destroy();
+          e5.destroy();
+          e5p.destroy();
+        }
+
+        // 2. Arcane Spire maxMana cap (Lv.1-2 -> 10, Lv.3-4 -> 11, Lv.5 -> 12) + HUD segments + descriptions
+        for (const [lv, expected] of [
+          [1, 10],
+          [2, 10],
+          [3, 11],
+          [4, 11],
+          [5, 12],
+        ]) {
+          const spSave = createDefaultSave();
+          spSave.castleLevels.spire = lv;
+          const { engine: eSp, getHud: hudSp } = createHeadlessEngine(ExpeditionEngine, spSave, 'elven_greatwood', 1);
+          try {
+            check(hudSp().maxMana === expected, `Spire Lv.${lv} maxMana expected ${expected}, got ${hudSp().maxMana}`);
+          } finally {
+            eSp.destroy();
+          }
+        }
+        check(
+          expHudSrc.includes('Math.round(hud.maxMana)') && expHudSrc.includes('data-max-mana={hud.maxMana}'),
+          'ExpeditionHUD.tsx must render dynamic mana segments using Math.round(hud.maxMana)'
+        );
+        check(
+          CASTLE_BUILDINGS.keep.levelDescriptions[0].includes('3 starting Mana') &&
+            CASTLE_BUILDINGS.spire.levelDescriptions[2].includes('+1 Max Mana (11)') &&
+            CASTLE_BUILDINGS.spire.levelDescriptions[4].includes('+2 Max Mana (12)'),
+          'CASTLE_BUILDINGS keep & spire descriptions must reflect 3 starting Mana and +1/+2 Max Mana'
+        );
+
+        // 3. 4 Nano Banana map fixture sprites registered, world-gated, pixel-clean & rendered
+        const fixtures = [
+          ['elven_greatwood', 'prop_barricade_sylvan'],
+          ['spartan_sun_gorge', 'prop_barricade_solar'],
+          ['orc_war_marsh', 'prop_marsh_mire'],
+          ['wizard_ember_spire', 'prop_leyline_rune'],
+        ];
+        for (const [expId, key] of fixtures) {
+          check(SPRITE_KEYS.includes(key), `SPRITE_KEYS missing ${key}`);
+          check(getWorldSpriteKeys(expId, createDefaultSave()).includes(key), `getWorldSpriteKeys('${expId}') missing ${key}`);
+          check(expEngineSrc.includes(`'${key}'`), `expeditionEngine.ts must reference '${key}'`);
+          const fp = path.join(ROOT_DIR, 'public/sprites', `${key}.webp`);
+          const { data, info } = await sharp(fp).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+          let magenta = 0;
+          let opaque = 0;
+          for (let i = 0; i < info.width * info.height; i++) {
+            const r = data[i * 4];
+            const g = data[i * 4 + 1];
+            const b = data[i * 4 + 2];
+            const a = data[i * 4 + 3];
+            if (a > 20) opaque++;
+            if (a > 32 && r > 150 && b > 150 && g < Math.min(r, b) - 45) magenta++;
+          }
+          check(opaque > 1000 && magenta === 0, `${key}.webp opaque=${opaque} magenta=${magenta}`);
+        }
+
+        // 4. Asset/VRAM optimizations & archive hygiene
+        const spriteFiles = (await fs.readdir(path.join(ROOT_DIR, 'public/sprites'))).filter((f) => f.endsWith('.webp'));
+        let vp8lCount = 0;
+        for (const f of spriteFiles) {
+          const buf = await fs.readFile(path.join(ROOT_DIR, 'public/sprites', f));
+          if (buf.toString('ascii', 12, 16) === 'VP8L') vp8lCount++;
+          if (f.startsWith('bg_')) {
+            const m = await sharp(buf).metadata();
+            check(m.width === 1600 && m.height === 900, `${f} expected 1600x900, got ${m.width}x${m.height}`);
+          }
+          if (f.startsWith('gate_')) {
+            const m = await sharp(buf).metadata();
+            check((m.width ?? 9999) <= 512, `${f} expected width <= 512, got ${m.width}`);
+          }
+        }
+        check(vp8lCount === 0, `Expected 0 lossless VP8L WebPs in public/sprites/, found ${vp8lCount}`);
+        check(/asset-archive\/?/m.test(gitignoreSrc), '.gitignore must ignore asset-archive/');
+
+        const bootIcons = getBootCriticalKeys(createDefaultSave()).filter((k) => k.startsWith('icon_'));
+        const deferredIcons = spritesMod.getDeferredUiIconKeys();
+        check(
+          bootIcons.includes('icon_coins') &&
+            bootIcons.includes('icon_gear') &&
+            deferredIcons.length >= 25 &&
+            !deferredIcons.includes('icon_coins') &&
+            !bootIcons.includes('icon_dawn_cross'),
+          `Boot icon split mismatch: boot=${bootIcons.length} deferred=${deferredIcons.length}`
+        );
+
+        check(
+          animSrc.includes('export function clearTintedSheetCache') &&
+            expEngineSrc.includes('clearTintedSheetCache()') &&
+            appSrc.includes('evictInactiveWorldBgs') &&
+            appSrc.includes('getDeferredUiIconKeys'),
+          'clearTintedSheetCache, evictInactiveWorldBgs, and getDeferredUiIconKeys must be wired in animator/expeditionEngine/App'
+        );
+
+        // Behavioral check for evictInactiveWorldBgs
+        const savedImages = spriteRegistry.images;
+        try {
+          spriteRegistry.images = new Map([
+            ['bg_citadel_hub', {}],
+            ['bg_elven_greatwood', {}],
+            ['bg_spartan_sun_gorge', {}],
+            ['bg_orc_war_marsh', {}],
+          ]);
+          const evicted = spriteRegistry.evictInactiveWorldBgs('elven_greatwood');
+          check(
+            evicted === 2 &&
+              spriteRegistry.has('bg_citadel_hub') &&
+              spriteRegistry.has('bg_elven_greatwood') &&
+              !spriteRegistry.has('bg_spartan_sun_gorge') &&
+              !spriteRegistry.has('bg_orc_war_marsh'),
+            `evictInactiveWorldBgs('elven_greatwood') expected to evict 2 inactive world BGs and retain hub+active, evicted=${evicted}`
+          );
+        } finally {
+          spriteRegistry.images = savedImages;
+        }
       });
     } finally {
       restoreGlobals();

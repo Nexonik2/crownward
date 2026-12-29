@@ -1,6 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './game/audio';
-import { CastleDioramaEngine } from './game/castleScene';
+import { CastleDioramaEngine, prewarmCastleBaseShadows } from './game/castleScene';
 import {
   CARD_DEFS,
   CASTLE_BUILDINGS,
@@ -43,6 +43,7 @@ import {
 import {
   getBootCriticalKeys,
   getBuildingTierKey,
+  getDeferredUiIconKeys,
   getFactionSpriteKeys,
   spriteRegistry,
 } from './game/sprites';
@@ -50,6 +51,7 @@ import { ytPlayables } from './platform/ytPlayables';
 import { CastleHUD } from './ui/CastleHUD';
 import { CardPortrait, CommanderPortrait, ExpeditionHUD } from './ui/ExpeditionHUD';
 import { HowToPlayModal } from './ui/HowToPlayModal';
+import { renderHighlightedDecreeDesc } from './ui/decreeKeywords';
 import { GameIcon, GameIconId } from './ui/GameIcon';
 
 interface RunUnlockAccum {
@@ -227,6 +229,7 @@ const StudioRouteShell: React.FC = () => {
 const GameApp: React.FC = () => {
   const [bootReady, setBootReady] = useState(false);
   const [bootProgress, setBootProgress] = useState(0);
+  const [cloudRevealActive, setCloudRevealActive] = useState(false);
   const [save, setSave] = useState<SaveDataV1>(() => createDefaultSave());
   const [ytAudioEnabled, setYtAudioEnabled] = useState(true);
   const [systemPaused, setSystemPaused] = useState(false);
@@ -297,14 +300,21 @@ const GameApp: React.FC = () => {
     });
 
     let cancelled = false;
+    let tier1TimerId: number | null = null;
     void (async () => {
       const loadedSave = await ytPlayables.initAndLoadSave();
       if (cancelled) return;
 
-      await spriteRegistry.preloadKeys(getBootCriticalKeys(loadedSave), (ratio) => {
-        if (!cancelled) setBootProgress(Math.round(ratio * 100));
-      });
+      await spriteRegistry.preloadKeys(
+        getBootCriticalKeys(loadedSave),
+        (ratio) => {
+          if (!cancelled) setBootProgress(Math.round(ratio * 90));
+        },
+        { decode: true }
+      );
       if (cancelled) return;
+      prewarmCastleBaseShadows(loadedSave);
+      if (!cancelled) setBootProgress(100);
 
       const audioOn = ytPlayables.isAudioEnabled();
       setYtAudioEnabled(audioOn);
@@ -313,23 +323,50 @@ const GameApp: React.FC = () => {
       soundEngine.setUserSfxMuted(loadedSave.userSfxMuted);
       setSave(loadedSave);
       ytPlayables.sendScore(computeKingdomScore(loadedSave));
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!prefersReducedMotion) {
+        setCloudRevealActive(true);
+      }
       setBootReady(true);
       ytPlayables.signalGameReady();
 
-      // Tier 1: silent background preload of unlocked worlds only
-      for (const expId of WORLD_ORDER) {
-        if (isWorldUnlocked(expId, loadedSave.expeditionBestWave)) {
-          void spriteRegistry.preloadWorld(expId, loadedSave);
-        }
-      }
+      // Tier 1: defer & serialize background preload of deferred UI icons & unlocked worlds so startup stays smooth
+      tier1TimerId = window.setTimeout(() => {
+        void (async () => {
+          await spriteRegistry.preloadKeys(getDeferredUiIconKeys(), undefined, {
+            concurrency: 3,
+            decode: false,
+          });
+          const unlockedWorlds = WORLD_ORDER.filter((expId) =>
+            isWorldUnlocked(expId, loadedSave.expeditionBestWave)
+          ).reverse();
+          for (const expId of unlockedWorlds) {
+            if (cancelled) return;
+            await spriteRegistry.preloadWorld(expId, loadedSave, undefined, {
+              concurrency: 3,
+              decode: false,
+            });
+          }
+        })();
+      }, 1500);
     })();
 
     return () => {
       cancelled = true;
+      if (tier1TimerId !== null) window.clearTimeout(tier1TimerId);
       unsubAudio();
       unsubPause();
     };
   }, []);
+
+  useEffect(() => {
+    if (!cloudRevealActive) return;
+    const t = window.setTimeout(() => setCloudRevealActive(false), 820);
+    return () => window.clearTimeout(t);
+  }, [cloudRevealActive]);
 
   // Keep split Music & SFX mute state synced to soundEngine on save changes
   useEffect(() => {
@@ -477,6 +514,7 @@ const GameApp: React.FC = () => {
       return;
     }
 
+    spriteRegistry.evictInactiveWorldBgs(activeExpedition.id);
     setExpeditionResult(null);
     const engine = new ExpeditionEngine(
       expCanvasRef.current,
@@ -1235,6 +1273,14 @@ const GameApp: React.FC = () => {
         </>
       )}
 
+      {/* Zero-asset CSS cloud-parting reveal after initial boot */}
+      {cloudRevealActive && (
+        <div className="cloud-reveal-overlay" aria-hidden="true">
+          <div className="cloud-bank cloud-bank-left" />
+          <div className="cloud-bank cloud-bank-right" />
+        </div>
+      )}
+
       {/* Celebratory "New Unlock!" Modal */}
       {unlockModalData && (
         <div
@@ -1424,6 +1470,24 @@ const GameApp: React.FC = () => {
               </p>
               {!systemPaused && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {scene === 'expedition' && expeditionHud && (
+                    <div className="pause-skill-summary">
+                      <CommanderPortrait commanderId={expeditionHud.commanderId} size={36} />
+                      <div className="pause-skill-summary-copy">
+                        <div className="pause-skill-summary-top">
+                          <strong>
+                            {expeditionHud.commanderName} · {expeditionHud.skill1Name}
+                          </strong>
+                          <span className="pause-skill-cd-pill">
+                            {expeditionHud.skill1MaxCd.toFixed(1)}s CD · Free
+                          </span>
+                        </div>
+                        <div className="pause-skill-summary-desc">
+                          {renderHighlightedDecreeDesc(expeditionHud.skill1Desc)}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                     <button
                       type="button"
