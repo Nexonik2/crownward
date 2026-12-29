@@ -1050,17 +1050,35 @@ export class CastleDioramaEngine {
     return { cssW, cssH, dpr };
   }
 
+  private isCompactViewport(): boolean {
+    const { cssW, cssH } = this.getCssViewport();
+    return cssW < 640 || cssH < 560;
+  }
+
   private getMobileBuildingScale(): number {
-    return this.getCssViewport().cssW < 640 ? 1.14 : 1.0;
+    return this.isCompactViewport() ? 1.14 : 1.0;
   }
 
   private computeCamera(): void {
     const vw = this.canvas.width;
     const vh = this.canvas.height;
-    const { cssW } = this.getCssViewport();
+    const { cssW, cssH } = this.getCssViewport();
 
     if (cssW < 640) {
       this.zoom = Math.min(vw / 740, vh / 1060);
+      const visH = vh / Math.max(0.001, this.zoom);
+      const minCamY = visH * 0.5;
+      const maxCamY = Math.max(minCamY, this.worldH - visH * 0.5);
+      const maxPanY = Math.max(0, maxCamY - minCamY);
+      this.panOffsetX = 0;
+      this.panOffsetY = Math.max(0, Math.min(maxPanY, this.panOffsetY));
+      this.camX = this.worldW / 2;
+      this.camY = minCamY + this.panOffsetY;
+      return;
+    }
+
+    if (cssH < 560) {
+      this.zoom = Math.min(vw / 820, vh / 620);
       const visH = vh / Math.max(0.001, this.zoom);
       const minCamY = visH * 0.5;
       const maxCamY = Math.max(minCamY, this.worldH - visH * 0.5);
@@ -1354,8 +1372,8 @@ export class CastleDioramaEngine {
 
     if (dragDist > 20) {
       this.dragMoved = true;
-      const { cssW, dpr } = this.getCssViewport();
-      if (cssW < 640) {
+      const { dpr } = this.getCssViewport();
+      if (this.isCompactViewport()) {
         const visH = this.canvas.height / Math.max(0.001, this.zoom);
         const minCamY = visH * 0.5;
         const maxCamY = Math.max(minCamY, this.worldH - visH * 0.5);

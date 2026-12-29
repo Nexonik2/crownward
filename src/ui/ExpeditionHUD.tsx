@@ -353,6 +353,8 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   const [skillHoverOpen, setSkillHoverOpen] = useState(false);
   const [skillTouchTipOpen, setSkillTouchTipOpen] = useState(false);
   const skillWrapRef = useRef<HTMLDivElement | null>(null);
+  const layoutModeRef = useRef(hud.layoutMode);
+  layoutModeRef.current = hud.layoutMode;
   const skillHoldTimerRef = useRef<number | null>(null);
   const skillHoldRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const suppressNextSkillClickRef = useRef(false);
@@ -472,18 +474,25 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   // Global pointer tracking for crisp drag-to-lane card placement with tap fallback
   useEffect(() => {
     const TOUCH_AIM_OFFSET_Y = 44;
-    const getAimY = (e: PointerEvent, pointerType: string) =>
-      pointerType === 'touch' ? e.clientY - TOUCH_AIM_OFFSET_Y : e.clientY;
+    const getAimCoords = (e: PointerEvent, pointerType: string): { x: number; y: number } => {
+      if (pointerType === 'touch') {
+        if (layoutModeRef.current === 'landscape-dock') {
+          return { x: e.clientX - 24, y: e.clientY - 18 };
+        }
+        return { x: e.clientX, y: e.clientY - TOUCH_AIM_OFFSET_Y };
+      }
+      return { x: e.clientX, y: e.clientY };
+    };
     const onMove = (e: PointerEvent) => {
       const state = dragRef.current;
       if (!state || e.pointerId !== state.pointerId) return;
       const dist = Math.hypot(e.clientX - state.startX, e.clientY - state.startY);
-      const aimY = getAimY(e, state.pointerType);
+      const aim = getAimCoords(e, state.pointerType);
       if (!state.isDragging && dist >= 10) {
         state.isDragging = true;
-        onBeginCardDrag(state.idx, e.clientX, aimY);
+        onBeginCardDrag(state.idx, aim.x, aim.y);
       } else if (state.isDragging) {
-        onUpdateCardDrag(e.clientX, aimY);
+        onUpdateCardDrag(aim.x, aim.y);
       }
     };
     const onUp = (e: PointerEvent) => {
@@ -491,7 +500,8 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
       if (!state || e.pointerId !== state.pointerId) return;
       dragRef.current = null;
       if (state.isDragging) {
-        onEndCardDrag(e.clientX, getAimY(e, state.pointerType));
+        const aim = getAimCoords(e, state.pointerType);
+        onEndCardDrag(aim.x, aim.y);
       } else {
         onSelectHandCard(state.idx);
       }
@@ -575,7 +585,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
     : null;
 
   return (
-    <div className="hud-overlay expedition-hud">
+    <div className="hud-overlay expedition-hud" data-layout={hud.layoutMode}>
       <div className="hud-top-area">
         {/* Top Status Bar */}
         <div className="top-bar battle-top-bar">
@@ -598,8 +608,14 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
               onClick={() => {
                 setWaveIntelHover(false);
                 setWaveIntelOpen((v) => {
-                  soundEngine.playUiTap(v ? 'modal_close' : 'modal_open');
-                  return !v;
+                  const next = !v;
+                  soundEngine.playUiTap(next ? 'modal_open' : 'modal_close');
+                  if (next) {
+                    setDecreesOpen(false);
+                    setOpenSynergyFaction(null);
+                    setHoverSynergyFaction(null);
+                  }
+                  return next;
                 });
               }}
             >
@@ -639,8 +655,15 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
               className={`btn btn-icon ${decreesOpen ? 'btn-primary' : ''}`}
               onClick={() =>
                 setDecreesOpen((v) => {
-                  soundEngine.playUiTap(v ? 'modal_close' : 'modal_open');
-                  return !v;
+                  const next = !v;
+                  soundEngine.playUiTap(next ? 'modal_open' : 'modal_close');
+                  if (next) {
+                    setWaveIntelOpen(false);
+                    setWaveIntelHover(false);
+                    setOpenSynergyFaction(null);
+                    setHoverSynergyFaction(null);
+                  }
+                  return next;
                 })
               }
               title="View Active Decrees"
@@ -686,9 +709,15 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   }
                   onClick={() => {
                     setHoverSynergyFaction(null);
-                    setOpenSynergyFaction((cur) =>
-                      cur === syn.factionId ? null : syn.factionId
-                    );
+                    setOpenSynergyFaction((cur) => {
+                      const next = cur === syn.factionId ? null : syn.factionId;
+                      if (next !== null) {
+                        setWaveIntelOpen(false);
+                        setWaveIntelHover(false);
+                        setDecreesOpen(false);
+                      }
+                      return next;
+                    });
                   }}
                 >
                   <GameIcon id={fd.icon} size={14} />
@@ -955,8 +984,12 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 ))}
               </div>
               {hud.frenzyActive && (
-                <div className="mana-frenzy-tag">
-                  <GameIcon id="bolt" size={12} /> {hud.frenzyReason.toUpperCase()}
+                <div className="mana-frenzy-tag" title={hud.frenzyReason}>
+                  <GameIcon id="bolt" size={12} />
+                  <span className="mana-frenzy-full">{hud.frenzyReason.toUpperCase()}</span>
+                  <span className="mana-frenzy-short">
+                    {hud.frenzyReason.toLowerCase().includes('surge') ? 'SURGE' : 'FRENZY'}
+                  </span>
                 </div>
               )}
             </div>

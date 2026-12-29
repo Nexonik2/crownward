@@ -259,6 +259,9 @@ async function main() {
         computeUnitSpawnPositions,
         computeMobileUnitVisualScale,
         computeMobileStructureVisualScale,
+        getBattleLayoutMode,
+        isCompactBattleViewport,
+        getRampageDmgPerStack,
         getCommanderAnchorPos,
         getCardSummonArchetype,
         getUnitAttackSound,
@@ -6744,6 +6747,907 @@ async function main() {
         advise(`Mode B W20 headstart: ${JSON.stringify(r20)}; W30 headstart: ${JSON.stringify(r30)}`);
         check(r20.cleared && r20.keepHp > 0, `W20 checkpoint headstart must survive & clear under Mode B, got ${JSON.stringify(r20)}`);
         check(r30.cleared && r30.keepHp > 0, `W30 checkpoint headstart must survive & clear under Mode B, got ${JSON.stringify(r30)}`);
+      });
+
+      // =======================================================================
+      // Probe R36: Pass 2 — Layout Mode Matrix, Scale Helpers & Corridor Bounds
+      // =======================================================================
+      await runProbe('Probe R36: Pass 2 Layout Mode Matrix, Scale Helpers & Corridor Bounds', async () => {
+        // 1. getBattleLayoutMode matrix & boundary checks
+        const layoutCases = [
+          [390, 664, 'portrait'],
+          [844, 390, 'landscape-dock'],
+          [664, 390, 'landscape-dock'],
+          [500, 420, 'compact-square'],
+          [1280, 900, 'desktop'],
+          [580, 540, 'compact-square'],
+          [729, 540, 'landscape-dock'],
+          [844, 541, 'desktop'],
+          [559, 541, 'portrait'],
+        ];
+        for (const [w, h, expected] of layoutCases) {
+          const got = getBattleLayoutMode(w, h);
+          check(
+            got === expected,
+            `getBattleLayoutMode(${w}, ${h}) expected '${expected}', got '${got}'`
+          );
+        }
+
+        // 2. Backward-compatible 1/2-arg scale helpers + optional viewportH <= 540
+        check(
+          isCompactBattleViewport(390) === true &&
+            isCompactBattleViewport(560) === false &&
+            isCompactBattleViewport(844) === false &&
+            isCompactBattleViewport(844, 390) === true &&
+            isCompactBattleViewport(844, 540) === true &&
+            isCompactBattleViewport(844, 541) === false &&
+            isCompactBattleViewport(500, 420) === true &&
+            isCompactBattleViewport(1280, 900) === false,
+          'isCompactBattleViewport backward-compatible 1-arg & viewportH <= 540 checks failed'
+        );
+        check(
+          computeMobileStructureVisualScale(1280) === 1.0 &&
+            computeMobileStructureVisualScale(390) === 1.24 &&
+            computeMobileStructureVisualScale(844, 390) === 1.24 &&
+            computeMobileStructureVisualScale(844, 600) === 1.0 &&
+            computeMobileUnitVisualScale(1280, 44) === 1.0 &&
+            computeMobileUnitVisualScale(390, 44) === 1.45 &&
+            computeMobileUnitVisualScale(844, 44, 390) === 1.45 &&
+            computeMobileUnitVisualScale(844, 66, 390) === 1.38 &&
+            computeMobileUnitVisualScale(844, 88, 390) === 1.42 &&
+            computeMobileUnitVisualScale(844, 44, 600) === 1.0,
+          'computeMobileStructureVisualScale / computeMobileUnitVisualScale viewportH behavior mismatch'
+        );
+
+        // 3. Headless ExpeditionEngine at 844x390 and 664x390 (zero dock/corridor overlap)
+        for (const [vw, vh] of [
+          [844, 390],
+          [664, 390],
+        ]) {
+          let latestHud = null;
+          const eng = new ExpeditionEngine(
+            createMockCanvas(vw, vh),
+            'elven_greatwood',
+            1,
+            createDefaultSave(),
+            {
+              onHudUpdate: (s) => {
+                latestHud = s;
+              },
+              onWaveCheckpoint: () => {},
+              onRunComplete: () => {},
+            }
+          );
+          try {
+            eng.resizeCanvas();
+            eng.pushHudSnapshot();
+            check(
+              latestHud?.layoutMode === 'landscape-dock',
+              `ExpeditionEngine at ${vw}x${vh} expected hud.layoutMode='landscape-dock', got '${latestHud?.layoutMode}'`
+            );
+            check(
+              eng.viewScale >= 0.28,
+              `ExpeditionEngine at ${vw}x${vh} viewScale must be >= 0.28, got ${eng.viewScale}`
+            );
+            const leftDockW = Math.max(138, Math.min(178, vw * 0.19));
+            const rightDockW = Math.max(192, Math.min(238, vw * 0.26));
+            const corridorLeft = eng.viewOffsetX + (420 - 353) * eng.viewScale;
+            const corridorRight = eng.viewOffsetX + (420 + 353) * eng.viewScale;
+            check(
+              corridorLeft >= leftDockW + 6 - 0.01 &&
+                corridorRight <= vw - rightDockW - 6 + 0.01,
+              `Playable corridor [${corridorLeft.toFixed(1)}, ${corridorRight.toFixed(1)}] overlaps docks [${(leftDockW + 6).toFixed(1)}, ${(vw - rightDockW - 6).toFixed(1)}] at ${vw}x${vh}`
+            );
+          } finally {
+            eng.destroy();
+          }
+        }
+
+        // Live viewport flip 390x664 -> 844x390 & compact-square / desktop layoutMode checks
+        {
+          let curW = 390;
+          let curH = 664;
+          const dynCanvas = createMockCanvas(curW, curH);
+          dynCanvas.getBoundingClientRect = () => ({
+            left: 0,
+            top: 0,
+            width: curW,
+            height: curH,
+            right: curW,
+            bottom: curH,
+          });
+          let flipHud = null;
+          const engFlip = new ExpeditionEngine(
+            dynCanvas,
+            'elven_greatwood',
+            1,
+            createDefaultSave(),
+            {
+              onHudUpdate: (s) => {
+                flipHud = s;
+              },
+              onWaveCheckpoint: () => {},
+              onRunComplete: () => {},
+            }
+          );
+          try {
+            engFlip.pushHudSnapshot();
+            check(flipHud?.layoutMode === 'portrait', `Expected initial 390x664 layoutMode='portrait', got '${flipHud?.layoutMode}'`);
+            curW = 844;
+            curH = 390;
+            engFlip.resizeCanvas();
+            check(flipHud?.layoutMode === 'landscape-dock', `Live flip 390x664->844x390 must push layoutMode='landscape-dock', got '${flipHud?.layoutMode}'`);
+            curW = 500;
+            curH = 420;
+            engFlip.resizeCanvas();
+            check(flipHud?.layoutMode === 'compact-square', `500x420 must push layoutMode='compact-square', got '${flipHud?.layoutMode}'`);
+            curW = 1280;
+            curH = 900;
+            engFlip.resizeCanvas();
+            check(flipHud?.layoutMode === 'desktop', `1280x900 must push layoutMode='desktop', got '${flipHud?.layoutMode}'`);
+          } finally {
+            engFlip.destroy();
+          }
+        }
+
+        // 4. Headless CastleDioramaEngine at 844x390: zoomed short-landscape camera + vertical pan clamp
+        {
+          const cLand = createMockCanvas(844, 390);
+          const dioramaLand = new CastleDioramaEngine(cLand, createDefaultSave(), {
+            onSelectBuilding: () => {},
+            onSelectFactionMonument: () => {},
+          });
+          try {
+            dioramaLand.render();
+            const expectedZoom = Math.min(844 / 820, 390 / 620);
+            check(
+              dioramaLand.isCompactViewport() === true &&
+                dioramaLand.getMobileBuildingScale() === 1.14 &&
+                Math.abs(dioramaLand.zoom - expectedZoom) < 0.001,
+              `CastleDioramaEngine at 844x390 expected compact=true, scale=1.14, zoom=${expectedZoom.toFixed(4)}, got compact=${dioramaLand.isCompactViewport()}, scale=${dioramaLand.getMobileBuildingScale()}, zoom=${dioramaLand.zoom}`
+            );
+
+            const visH = 390 / dioramaLand.zoom;
+            const minCamY = visH * 0.5;
+            const maxCamY = Math.max(minCamY, dioramaLand.worldH - visH * 0.5);
+
+            dioramaLand.panOffsetX = 120;
+            dioramaLand.panOffsetY = -500;
+            dioramaLand.computeCamera();
+            check(
+              dioramaLand.panOffsetX === 0 &&
+                dioramaLand.panOffsetY === 0 &&
+                Math.abs(dioramaLand.camY - minCamY) < 0.01,
+              `CastleDioramaEngine vertical pan lower clamp failed (panY=${dioramaLand.panOffsetY}, camY=${dioramaLand.camY}, minCamY=${minCamY})`
+            );
+
+            dioramaLand.panOffsetY = 99999;
+            dioramaLand.computeCamera();
+            check(
+              Math.abs(dioramaLand.camY - maxCamY) < 0.01 &&
+                dioramaLand.panOffsetY <= maxCamY - minCamY + 0.01,
+              `CastleDioramaEngine vertical pan upper clamp failed (camY=${dioramaLand.camY}, maxCamY=${maxCamY})`
+            );
+          } finally {
+            dioramaLand.destroy();
+          }
+        }
+
+        // 5. ExpeditionHUD.tsx & styles.css layout selectors
+        const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+        const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+        check(
+          expHudSrc.includes('data-layout={hud.layoutMode}'),
+          'ExpeditionHUD.tsx must stamp data-layout={hud.layoutMode}'
+        );
+        check(
+          /\[data-layout=['"]landscape-dock['"]\]/.test(cssSrc) &&
+            /\[data-layout=['"]compact-square['"]\]/.test(cssSrc) &&
+            /@media\s*\(\s*max-height:\s*540px\s*\)/.test(cssSrc),
+          'styles.css must define [data-layout="landscape-dock"], [data-layout="compact-square"], and @media (max-height: 540px)'
+        );
+      });
+
+      // =======================================================================
+      // Probe R37: Pass 2 — Orcs Rampage, Ironhide Charge & Card Tuning
+      // =======================================================================
+      await runProbe('Probe R37: Pass 2 Orcs Rampage, Ironhide Charge & Card Tuning', async () => {
+        // 1. Base card stats & Rampage DMG/stack helper
+        check(
+          CARD_DEFS.crossbow.baseDamage === 34 && CARD_DEFS.orc_brute.baseDamage === 68,
+          `Expected crossbow.baseDamage=34 & orc_brute.baseDamage=68, got ${CARD_DEFS.crossbow.baseDamage} & ${CARD_DEFS.orc_brute.baseDamage}`
+        );
+        check(
+          getRampageDmgPerStack(0) === 0 &&
+            getRampageDmgPerStack(1) === 0 &&
+            getRampageDmgPerStack(2) === 0.06 &&
+            getRampageDmgPerStack(3) === 0.06 &&
+            getRampageDmgPerStack(4) === 0.1 &&
+            getRampageDmgPerStack(5) === 0.1 &&
+            getRampageDmgPerStack(6) === 0.16,
+          `getRampageDmgPerStack tiers mismatch`
+        );
+
+        // 2. Rampage KO triggers, DMG/stack without double-multiplication, & rampageHealCd throttle
+        const sv = createDefaultSave();
+        sv.equippedDeck = ['goblin_swarm', 'crossbow', 'orc_brute', 'warlord', 'guard', 'sapper_duo', 'barrel_roll', 'orc_hut'];
+        const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 3);
+        try {
+          engine.pendingSpawns = [];
+          engine.units = [];
+          engine.projectiles = [];
+          engine.ownedPerks.clear();
+          // Deck already has 7 Orcs cards -> Orcs Tier 6
+
+          // 2a. Allied Orc KO buffs all nearby allies (Orc & non-Orc) within 210px, not >210px
+          engine.spawnPlayerCardUnits('goblin_swarm', 0, 240, 760, { ...getCardStatsAtLevel('goblin_swarm', 1), spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('orc_brute', 0, 240, 860, { ...getCardStatsAtLevel('orc_brute', 1), spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('guard', 0, 240, 880, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('crossbow', 0, 240, 1020, { ...getCardStatsAtLevel('crossbow', 1), spawnCount: 1 }, true); // 260px away
+          const [sacGoblin, brute, guardAlly, farXbow] = engine.units;
+          engine.rebuildUnitCaches();
+          engine.onUnitDefeated(sacGoblin);
+          check(
+            brute.rampageStacks === 1 &&
+              brute.rampageTimer === 4.5 &&
+              guardAlly.rampageStacks === 1 &&
+              guardAlly.rampageTimer === 4.5 &&
+              farXbow.rampageStacks === 0,
+            `Allied Orc KO Rampage mismatch (brute=${brute.rampageStacks}, guard=${guardAlly.rampageStacks}, far=${farXbow.rampageStacks})`
+          );
+
+          // 2b. Enemy KO buffs nearby allied Orcs within 210px and does NOT buff non-Orc allies
+          brute.rampageStacks = 0;
+          guardAlly.rampageStacks = 0;
+          farXbow.x = 240;
+          farXbow.y = 820;
+          engine.spawnEnemyUnit(0, 'goblin');
+          const enemyGob = engine.units[engine.units.length - 1];
+          enemyGob.x = 240;
+          enemyGob.y = 760;
+          engine.rebuildUnitCaches();
+          engine.onUnitDefeated(enemyGob);
+          check(
+            brute.rampageStacks === 1 &&
+              farXbow.rampageStacks === 1 &&
+              guardAlly.rampageStacks === 0,
+            `Enemy KO Rampage must buff allied Orcs only (brute=${brute.rampageStacks}, xbow=${farXbow.rampageStacks}, nonOrcGuard=${guardAlly.rampageStacks})`
+          );
+
+          // Stack cap = 3
+          for (let k = 0; k < 4; k++) {
+            engine.onUnitDefeated(enemyGob);
+          }
+          check(
+            farXbow.rampageStacks === 3 && farXbow.rampageTimer === 4.5,
+            `Rampage must cap at 3 stacks & refresh timer=4.5 (got stacks=${farXbow.rampageStacks}, timer=${farXbow.rampageTimer})`
+          );
+
+          // 2c. Rampage DMG/stack on unit target (no double-multiplication) & structure targets
+          engine.spawnEnemyUnit(0, 'orc');
+          const foe = engine.units[engine.units.length - 1];
+          foe.maxHp = 5000;
+          foe.hp = 5000;
+          foe.armorPct = 0;
+          foe.shieldHp = 0;
+          foe.firstHitShield = false;
+          foe.stunTimer = 999;
+
+          // Ranged unit target via executeUnitAttack + updateProjectiles
+          farXbow.targetUnitId = foe.id;
+          farXbow.targetBuilding = false;
+          farXbow.targetTowerId = null;
+          farXbow.targetCacheId = null;
+          farXbow.targetKeg = false;
+          engine.projectiles = [];
+          engine.executeUnitAttack(farXbow);
+          const unitProj = engine.projectiles[0];
+          check(
+            Boolean(unitProj) && unitProj.damage === farXbow.damage,
+            `Ranged projectile aimed at unit must NOT pre-multiply Rampage (proj.damage=${unitProj?.damage}, base=${farXbow.damage})`
+          );
+          engine.updateProjectiles(1.5);
+          const expectedRangedUnitDmg = farXbow.damage * 1.48;
+          check(
+            Math.abs((5000 - foe.hp) - expectedRangedUnitDmg) < 0.01,
+            `Ranged unit hit with 3 Rampage stacks expected ${expectedRangedUnitDmg} dmg (single 1.48x), got ${5000 - foe.hp}`
+          );
+
+          // Melee unit target via executeUnitAttack
+          foe.hp = 5000;
+          brute.rampageStacks = 3;
+          brute.targetUnitId = foe.id;
+          brute.targetBuilding = false;
+          brute.targetTowerId = null;
+          engine.executeUnitAttack(brute);
+          const expectedMeleeUnitDmg = Math.round(brute.damage * 1.0) * 1.48;
+          check(
+            Math.abs((5000 - foe.hp) - expectedMeleeUnitDmg) < 0.5,
+            `Melee unit hit with 3 Rampage stacks expected ${expectedMeleeUnitDmg} dmg (single 1.48x), got ${5000 - foe.hp}`
+          );
+
+          // Ranged structure target (Enemy Gate)
+          engine.projectiles = [];
+          const gateBeforeRanged = engine.gateHp;
+          farXbow.targetUnitId = null;
+          farXbow.targetBuilding = true;
+          engine.executeUnitAttack(farXbow);
+          const gateProj = engine.projectiles[0];
+          check(
+            Boolean(gateProj) && gateProj.damage === Math.round(farXbow.damage * 1.48),
+            `Ranged projectile aimed at Gate must apply Rampage 1.48x (${Math.round(farXbow.damage * 1.48)}), got ${gateProj?.damage}`
+          );
+          engine.updateProjectiles(1.2);
+          check(
+            engine.gateHp === gateBeforeRanged - Math.round(farXbow.damage * 1.48),
+            `Gate HP must drop by Rampage-boosted ranged damage (expected ${gateBeforeRanged - Math.round(farXbow.damage * 1.48)}, got ${engine.gateHp})`
+          );
+
+          // Melee structure targets (Gate & Enemy Tower)
+          const gateBeforeMelee = engine.gateHp;
+          brute.targetUnitId = null;
+          brute.targetBuilding = true;
+          engine.executeUnitAttack(brute);
+          check(
+            engine.gateHp === gateBeforeMelee - Math.round(brute.damage * 1.48),
+            `Melee Gate hit must apply Rampage 1.48x (${Math.round(brute.damage * 1.48)}), got ${gateBeforeMelee - engine.gateHp}`
+          );
+          engine.enemyTowers = [
+            {
+              id: 888,
+              lane: 0,
+              x: 240,
+              y: 355,
+              radius: 28,
+              hp: 2000,
+              maxHp: 2000,
+              damage: 0,
+              attackCooldown: 99,
+              attackCd: 99,
+              range: 100,
+              style: 'arrow',
+              spriteKey: 'tower_archer_lv2',
+              name: 'Test Tower',
+              isPiercing: false,
+              pierceMult: 1,
+              splashRadius: 0,
+              burnDpsPct: 0,
+              burnDuration: 0,
+              hitFlash: 0,
+              muzzleFlash: 0,
+            },
+          ];
+          brute.targetBuilding = false;
+          brute.targetTowerId = 888;
+          engine.executeUnitAttack(brute);
+          check(
+            engine.enemyTowers[0].hp === 2000 - Math.round(brute.damage * 1.48),
+            `Melee Tower hit must apply Rampage 1.48x (${Math.round(brute.damage * 1.48)}), got ${2000 - engine.enemyTowers[0].hp}`
+          );
+
+          // 2d. orc_bloodlust_leech rampageHealCd = 2.0s throttle
+          engine.ownedPerks.set('orc_bloodlust_leech', 2); // 10% Max HP heal
+          brute.maxHp = 1000;
+          brute.hp = 500;
+          brute.rampageHealCd = 0;
+          brute.stunTimer = 999; // Keep brute stationary during dt ticks
+          guardAlly.stunTimer = 999;
+          farXbow.stunTimer = 999;
+          engine.rebuildUnitCaches();
+
+          engine.onUnitDefeated(enemyGob);
+          check(
+            brute.hp === 600 && brute.rampageHealCd === 2.0,
+            `First Rampage leech Lv.2 expected hp=600 & rampageHealCd=2.0, got hp=${brute.hp}, cd=${brute.rampageHealCd}`
+          );
+
+          engine.updateUnits(1.0);
+          check(
+            Math.abs(brute.rampageHealCd - 1.0) < 0.01,
+            `After 1.0s, rampageHealCd expected ~1.0s, got ${brute.rampageHealCd}`
+          );
+          engine.onUnitDefeated(enemyGob);
+          check(
+            brute.hp === 600,
+            `Second KO before 2.0s cooldown must NOT heal (expected hp=600, got ${brute.hp})`
+          );
+
+          engine.updateUnits(1.05);
+          check(brute.rampageHealCd === 0, `rampageHealCd must decay to 0, got ${brute.rampageHealCd}`);
+          engine.onUnitDefeated(enemyGob);
+          check(
+            brute.hp === 700 && brute.rampageHealCd === 2.0,
+            `KO after rampageHealCd <= 0 must heal again (expected hp=700, got ${brute.hp})`
+          );
+
+          // 2e. orc_ironhide_charge (+18%/lv HP, +12%/lv DMG, +25%/lv KB) + tooltip/synergy copy
+          engine.ownedPerks.clear();
+          const bruteStats = getCardStatsAtLevel('orc_brute', 1);
+          const gobStats = getCardStatsAtLevel('goblin_swarm', 1);
+          engine.units = [];
+          engine.spawnPlayerCardUnits('orc_brute', 0, 240, 820, { ...bruteStats, spawnCount: 1 }, true);
+          const b0 = engine.units[0];
+          engine.ownedPerks.set('orc_ironhide_charge', 2);
+          engine.spawnPlayerCardUnits('orc_brute', 0, 240, 820, { ...bruteStats, spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('goblin_swarm', 0, 240, 820, { ...gobStats, spawnCount: 1 }, true);
+          const b2 = engine.units[1];
+          const g2 = engine.units[2];
+          check(
+            b2.maxHp === Math.round(bruteStats.hp * 1.36) &&
+              b2.damage === Math.round(bruteStats.damage * 1.24) &&
+              b2.knockbackForce === Math.round(b0.knockbackForce * 1.5) &&
+              g2.maxHp === gobStats.hp &&
+              g2.damage === gobStats.damage,
+            `orc_ironhide_charge Lv.2 mismatch: brute HP=${b2.maxHp}/${Math.round(bruteStats.hp * 1.36)}, DMG=${b2.damage}/${Math.round(bruteStats.damage * 1.24)}, KB=${b2.knockbackForce}/${Math.round(b0.knockbackForce * 1.5)}`
+          );
+
+          check(
+            FACTION_DEFS.orcs.tier2Desc.includes('+6% Attack Damage') &&
+              FACTION_DEFS.orcs.tier4Desc.includes('+10% Attack Damage') &&
+              FACTION_DEFS.orcs.tier6Desc.includes('+16% Attack Damage') &&
+              getPerkDescAtLevel('orc_ironhide_charge', 2) ===
+                'Brutes & Champions: +36% Max HP, +24% Damage, +50% Knockback' &&
+              getPerkDescAtLevel('orc_bloodlust_leech', 2) ===
+                'Orcs (On Rampage): Heal 10% Max HP (2s Cooldown)',
+            'FACTION_DEFS.orcs or Orcs boon copy mismatch'
+          );
+        } finally {
+          engine.destroy();
+        }
+      });
+
+      // =======================================================================
+      // Probe R38: Pass 2 — spartan_sun_shatter Tooltip-to-Runtime Parity Lv.0-8
+      // =======================================================================
+      await runProbe('Probe R38: Pass 2 spartan_sun_shatter Tooltip-to-Runtime Parity Lv.0-Lv.8', async () => {
+        const { engine } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'elven_greatwood', 1);
+        try {
+          engine.pendingSpawns = [];
+          engine.units = [];
+          engine.spawnEnemyUnit(0, 'orc');
+          const foe = engine.units[0];
+          foe.armorPct = 0;
+          foe.shieldHp = 0;
+          foe.firstHitShield = false;
+          foe.maxHp = 2000;
+
+          for (let lv = 0; lv <= 8; lv++) {
+            engine.ownedPerks.clear();
+            if (lv > 0) engine.ownedPerks.set('spartan_sun_shatter', lv);
+            foe.hp = 2000;
+            foe.shatterTimer = 4.0;
+            engine.damageUnit(foe, 100);
+            const actualDmg = 2000 - foe.hp;
+            const expectedPct = Math.min(100, 20 + 10 * lv);
+            const expectedDmg = 100 * (1 + expectedPct / 100);
+            check(
+              Math.abs(actualDmg - expectedDmg) < 0.001,
+              `spartan_sun_shatter Lv.${lv} expected ${expectedDmg} dmg (+${expectedPct}%), got ${actualDmg}`
+            );
+            if (lv >= 1) {
+              const tip = getPerkDescAtLevel('spartan_sun_shatter', lv);
+              const expectedTip = `Spartans (On Hit): Shatter Armor (+${expectedPct}% Damage Taken, 4s)`;
+              check(
+                tip === expectedTip,
+                `spartan_sun_shatter Lv.${lv} tooltip mismatch: expected "${expectedTip}", got "${tip}"`
+              );
+            }
+          }
+        } finally {
+          engine.destroy();
+        }
+      });
+
+      // =======================================================================
+      // Probe R39: Pass 2 — Secondary Proc Mitigation & True-Damage Exemptions
+      // =======================================================================
+      await runProbe('Probe R39: Pass 2 Secondary Proc Armor/Shield Mitigation & True-Damage Exemptions', async () => {
+        const sv = createDefaultSave();
+        sv.equippedDeck = ['elf_archer', 'wiz_pyro', 'spartan_hoplites', 'spartan_javelin', 'guard', 'squire_trio', 'elf_sprites', 'wiz_sparks'];
+        const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 3);
+        try {
+          // 1. elf_crit_burst 68px splash (armor + shield + OOC + hitFlash + zero recursion)
+          engine.pendingSpawns = [];
+          engine.units = [];
+          engine.ownedPerks.clear();
+          engine.ownedPerks.set('elf_crit_burst', 2); // 65% splash
+          engine.spawnPlayerCardUnits('elf_archer', 0, 240, 760, { ...getCardStatsAtLevel('elf_archer', 1), spawnCount: 1 }, true);
+          engine.spawnEnemyUnit(0, 'orc');
+          engine.spawnEnemyUnit(0, 'orc');
+          const [archer, primary1, near1] = engine.units;
+          archer.damage = 100;
+          primary1.x = 240; primary1.y = 650; primary1.maxHp = 5000; primary1.hp = 5000;
+          primary1.armorPct = 0; primary1.shieldHp = 0; primary1.firstHitShield = false; primary1.markStacks = 2;
+          near1.x = 285; near1.y = 650; near1.maxHp = 1000; near1.hp = 1000;
+          near1.armorPct = 0.5; near1.shieldHp = 500; near1.maxShieldHp = 500;
+          near1.firstHitShield = false; near1.outOfCombatTimer = 5.0; near1.hitFlash = 0;
+          near1.markStacks = 2; // Must NOT trigger recursive crit
+          engine.rebuildUnitCaches();
+
+          const critsBefore = engine.critsTriggeredThisRun;
+          engine.damageUnit(primary1, 100, 0, 0, archer);
+          const critDmg1 = 100 * 1.6; // Sylvan (2) = 1.6x
+          const expectedSplash = Math.round(critDmg1 * 0.65) * 0.5;
+          check(
+            Math.abs((500 - near1.shieldHp) - expectedSplash) < 0.01 &&
+              near1.hp === 1000 &&
+              near1.outOfCombatTimer === 0 &&
+              near1.hitFlash > 0 &&
+              engine.critsTriggeredThisRun === critsBefore + 1,
+            `elf_crit_burst expected shield absorb ${expectedSplash} (hp=1000, OOC=0, hitFlash>0, 1 crit), got shield=${near1.shieldHp}, hp=${near1.hp}, OOC=${near1.outOfCombatTimer}, crits=${engine.critsTriggeredThisRun - critsBefore}`
+          );
+
+          // 2. Elves (6) crit-kill bounce (shield first + 0.5 armor + OOC + hitFlash + zero recursion)
+          engine.units = [];
+          engine.ownedPerks.clear();
+          engine.ownedPerks.set('elf_emblem', 4); // 2 sylvan cards + 4 = Tier 6 (2.75x crit)
+          engine.spawnPlayerCardUnits('elf_archer', 0, 240, 760, { ...getCardStatsAtLevel('elf_archer', 1), spawnCount: 1 }, true);
+          engine.spawnEnemyUnit(0, 'orc');
+          engine.spawnEnemyUnit(0, 'orc');
+          const [archer2, primary2, near2] = engine.units;
+          archer2.damage = 100;
+          primary2.x = 240; primary2.y = 650; primary2.maxHp = 500; primary2.hp = 50;
+          primary2.armorPct = 0; primary2.shieldHp = 0; primary2.firstHitShield = false; primary2.markStacks = 2;
+          near2.x = 300; near2.y = 650; near2.maxHp = 1000; near2.hp = 1000;
+          near2.armorPct = 0.5; near2.shieldHp = 20; near2.maxShieldHp = 20;
+          near2.firstHitShield = false; near2.outOfCombatTimer = 5.0; near2.hitFlash = 0;
+          engine.rebuildUnitCaches();
+
+          engine.damageUnit(primary2, 100, 0, 0, archer2);
+          const critDmg2 = 100 * 2.75;
+          const expectedBounceMitigated = Math.round(critDmg2 * 0.45) * 0.5; // 124 * 0.5 = 62 -> 20 shield + 42 hp
+          check(
+            near2.shieldHp === 0 &&
+              Math.abs((1000 - near2.hp) - (expectedBounceMitigated - 20)) < 0.01 &&
+              near2.outOfCombatTimer === 0 &&
+              near2.hitFlash > 0,
+            `Elves (6) bounce expected shield=0 & hp loss ${(expectedBounceMitigated - 20).toFixed(2)}, got shield=${near2.shieldHp}, hpLoss=${(1000 - near2.hp).toFixed(2)}, OOC=${near2.outOfCombatTimer}`
+          );
+
+          // 3. wiz_chain_sparks arc (armor cap 0.65 + shield + shatter + zero recursion)
+          engine.units = [];
+          engine.ownedPerks.clear();
+          engine.ownedPerks.set('wiz_chain_sparks', 2); // chains up to 3
+          engine.spawnPlayerCardUnits('wiz_pyro', 0, 240, 760, { ...getCardStatsAtLevel('wiz_pyro', 1), spawnCount: 1 }, true);
+          engine.spawnEnemyUnit(0, 'orc');
+          engine.spawnEnemyUnit(0, 'orc');
+          engine.spawnEnemyUnit(0, 'orc');
+          const [pyro, primary3, near3, capTarget] = engine.units;
+          primary3.x = 240; primary3.y = 650; primary3.maxHp = 5000; primary3.hp = 5000;
+          primary3.armorPct = 0; primary3.shieldHp = 0; primary3.firstHitShield = false;
+          near3.x = 290; near3.y = 650; near3.maxHp = 1000; near3.hp = 1000;
+          near3.armorPct = 0.5; near3.shieldHp = 500; near3.maxShieldHp = 500;
+          near3.firstHitShield = false; near3.outOfCombatTimer = 5.0; near3.hitFlash = 0;
+          capTarget.x = 290; capTarget.y = 690; capTarget.maxHp = 1000; capTarget.hp = 1000;
+          capTarget.armorPct = 0.85; // Must cap at 0.65 -> 35% passes
+          capTarget.shieldHp = 500; capTarget.maxShieldHp = 500; capTarget.firstHitShield = false;
+          engine.rebuildUnitCaches();
+
+          engine.damageUnit(primary3, 200, 0, 0, pyro, true);
+          const expectedArc = Math.round(200 * 0.45); // 90
+          check(
+            Math.abs((500 - near3.shieldHp) - expectedArc * 0.5) < 0.01 &&
+              near3.hp === 1000 &&
+              near3.outOfCombatTimer === 0 &&
+              near3.hitFlash > 0 &&
+              Math.abs((500 - capTarget.shieldHp) - expectedArc * 0.35) < 0.01,
+            `wiz_chain_sparks expected near3 absorb=${expectedArc * 0.5} & 0.65-capped absorb=${expectedArc * 0.35}, got ${500 - near3.shieldHp} & ${500 - capTarget.shieldHp}`
+          );
+
+          // 4. spartan_phalanx_wall melee reflection (armor + shield + NO shatter + zero recursion)
+          engine.units = [];
+          engine.ownedPerks.clear();
+          engine.ownedPerks.set('spartan_phalanx_wall', 2); // 16% reflected
+          engine.spawnPlayerCardUnits('spartan_hoplites', 0, 240, 760, { ...getCardStatsAtLevel('spartan_hoplites', 1), spawnCount: 1 }, true);
+          engine.spawnEnemyUnit(0, 'orc');
+          const [spartan, meleeFoe] = engine.units;
+          spartan.phalanxLinked = true;
+          spartan.shieldHp = 0; spartan.firstHitShield = false; spartan.hp = 5000; spartan.maxHp = 5000;
+          meleeFoe.isRanged = false;
+          meleeFoe.armorPct = 0.5;
+          meleeFoe.shieldHp = 500; meleeFoe.maxShieldHp = 500;
+          meleeFoe.shatterTimer = 4.0; // Reflection intentionally omits applyShatter
+          meleeFoe.outOfCombatTimer = 5.0; meleeFoe.hitFlash = 0;
+          engine.rebuildUnitCaches();
+
+          engine.damageUnit(spartan, 100, 0, 0, meleeFoe);
+          const expectedReflectMitigated = Math.round(100 * 0.08 * 2) * 0.5; // 16 * 0.5 = 8
+          check(
+            Math.abs((500 - meleeFoe.shieldHp) - expectedReflectMitigated) < 0.01 &&
+              meleeFoe.hp === meleeFoe.maxHp &&
+              meleeFoe.outOfCombatTimer === 0 &&
+              meleeFoe.hitFlash > 0,
+            `spartan_phalanx_wall reflection expected shield absorb=${expectedReflectMitigated} (no shatter), got ${500 - meleeFoe.shieldHp}`
+          );
+
+          // 5. wiz_phoenix_rekindle on-death Fire Blast AoE (armor + shield + OOC + hitFlash)
+          engine.units = [];
+          engine.ownedPerks.clear();
+          engine.ownedPerks.set('wiz_phoenix_rekindle', 1);
+          engine.spawnPlayerCardUnits('wiz_pyro', 0, 240, 760, { ...getCardStatsAtLevel('wiz_pyro', 1), spawnCount: 1 }, true);
+          engine.spawnEnemyUnit(0, 'orc');
+          const [dyingWiz, blastFoe] = engine.units;
+          dyingWiz.damage = 100;
+          blastFoe.x = 240; blastFoe.y = 720; blastFoe.maxHp = 1000; blastFoe.hp = 1000;
+          blastFoe.armorPct = 0.5; blastFoe.shieldHp = 500; blastFoe.maxShieldHp = 500;
+          blastFoe.outOfCombatTimer = 5.0; blastFoe.hitFlash = 0;
+          engine.rebuildUnitCaches();
+
+          engine.onUnitDefeated(dyingWiz);
+          const expectedBlast = Math.round(100 * 0.65) * 0.5; // 32.5
+          check(
+            Math.abs((500 - blastFoe.shieldHp) - expectedBlast) < 0.01 &&
+              blastFoe.hp === 1000 &&
+              blastFoe.outOfCombatTimer === 0 &&
+              blastFoe.hitFlash > 0,
+            `wiz_phoenix_rekindle AoE expected shield absorb=${expectedBlast}, got ${500 - blastFoe.shieldHp}`
+          );
+
+          // 6. True-damage exemptions: burnDps * dt & Leos Unbroken Line shared damage
+          engine.units = [];
+          engine.ownedPerks.clear();
+          engine.spawnEnemyUnit(0, 'orc');
+          const burnFoe = engine.units[0];
+          burnFoe.maxHp = 1000;
+          burnFoe.hp = 1000;
+          burnFoe.armorPct = 0.65;
+          burnFoe.shieldHp = 500;
+          burnFoe.maxShieldHp = 500;
+          burnFoe.burnDps = 40;
+          burnFoe.burnTimer = 2.0;
+          burnFoe.stunTimer = 5.0;
+          engine.rebuildUnitCaches();
+          engine.updateUnits(0.5);
+          check(
+            Math.abs(burnFoe.hp - 980) < 0.01 && burnFoe.shieldHp === 500,
+            `burnDps*dt must bypass armor (0.65) & shield (500) as true damage (expected hp=980, shield=500; got hp=${burnFoe.hp}, shield=${burnFoe.shieldHp})`
+          );
+
+          // Leos Unbroken Line direct shared damage
+          const svLeos = createDefaultSave();
+          svLeos.equippedCommander = 'leos';
+          svLeos.equippedDeck = ['spartan_hoplites', 'spartan_javelin', 'guard', 'squire_trio', 'elf_archer'];
+          const { engine: engLeos } = createHeadlessEngine(ExpeditionEngine, svLeos, 'elven_greatwood', 3);
+          try {
+            engLeos.pendingSpawns = [];
+            engLeos.units = [];
+            engLeos.spawnPlayerCardUnits('spartan_hoplites', 0, 240, 760, { ...getCardStatsAtLevel('spartan_hoplites', 1), spawnCount: 1 }, true);
+            engLeos.spawnPlayerCardUnits('guard', 0, 270, 760, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+            const [leosSpartan, leosAlly] = engLeos.units;
+            leosSpartan.phalanxLinked = true;
+            leosSpartan.armorPct = 0; leosSpartan.shieldHp = 0; leosSpartan.firstHitShield = false;
+            leosSpartan.maxHp = 1000; leosSpartan.hp = 1000;
+            leosAlly.armorPct = 0.5; leosAlly.shieldHp = 500; leosAlly.maxShieldHp = 500;
+            leosAlly.maxHp = 1000; leosAlly.hp = 1000;
+            engLeos.rebuildUnitCaches();
+
+            engLeos.damageUnit(leosSpartan, 100);
+            // Spartan (2) linked adds 0.10 armor -> dmg = 90; 30% shared = 27 direct to leosAlly.hp; 63 to leosSpartan.hp
+            check(
+              Math.abs((1000 - leosAlly.hp) - 27) < 0.01 && leosAlly.shieldHp === 500,
+              `Leos Unbroken Line shared damage must remain direct (expected ally hp=973, shield=500; got hp=${leosAlly.hp}, shield=${leosAlly.shieldHp})`
+            );
+          } finally {
+            engLeos.destroy();
+          }
+        } finally {
+          engine.destroy();
+        }
+      });
+
+      // =======================================================================
+      // Probe R40: Pass 2 — Cross-Faction Headless DPS / Wave-Clear Parity
+      // =======================================================================
+      await runProbe('Probe R40: Pass 2 Cross-Faction Headless DPS / Wave-Clear Parity', async () => {
+        const factionConfigs = {
+          crownward: {
+            deck: ['guard', 'squire_trio', 'sun_knight', 'royal_cleric', 'arrow_rain', 'frost_nova', 'human_shrine', 'elf_sprites'],
+            emblem: 'crownward_emblem',
+            boons: ['human_lance_impact', 'human_aegis_nova'],
+            spawn: [['guard', 1], ['squire_trio', 2], ['sun_knight', 1], ['royal_cleric', 1]], // 15 mana
+          },
+          sylvan: {
+            deck: ['elf_sprites', 'elf_archer', 'elf_dancer', 'elf_stag', 'elf_treant', 'elf_volley', 'elf_watchtower', 'guard'],
+            emblem: 'elf_emblem',
+            boons: ['elf_forest_stride', 'elf_crit_burst'],
+            spawn: [['elf_sprites', 2], ['elf_archer', 1], ['elf_dancer', 1], ['elf_treant', 1]], // 15 mana
+          },
+          solar: {
+            deck: ['spartan_hoplites', 'spartan_javelin', 'spartan_captain', 'spartan_chariot', 'spartan_ballista', 'spartan_flare', 'spartan_turret', 'guard'],
+            emblem: 'spartan_emblem',
+            boons: ['spartan_sun_shatter', 'spartan_phalanx_wall'],
+            spawn: [['spartan_hoplites', 2], ['spartan_captain', 1], ['spartan_ballista', 1]], // 15 mana
+          },
+          orcs: {
+            deck: ['goblin_swarm', 'crossbow', 'orc_brute', 'warlord', 'sapper_duo', 'barrel_roll', 'orc_hut', 'guard'],
+            emblem: 'orc_emblem',
+            boons: ['orc_ironhide_charge', 'orc_bloodlust_leech'],
+            spawn: [['goblin_swarm', 2], ['crossbow', 2], ['orc_brute', 1]], // 15 mana
+          },
+          pyre: {
+            deck: ['wiz_sparks', 'wiz_pyro', 'wiz_prism', 'wiz_golem', 'wiz_phoenix', 'wiz_fireball', 'wiz_manawell', 'guard'],
+            emblem: 'wizard_emblem',
+            boons: ['wiz_chain_sparks', 'wiz_phoenix_rekindle'],
+            spawn: [['wiz_sparks', 2], ['wiz_pyro', 2], ['wiz_golem', 1]], // 15 mana
+          },
+        };
+
+        const runLiveWaveParity = (waveNum, seeds = [101, 202, 303]) => {
+          const results = {};
+          for (const [fac, cfg] of Object.entries(factionConfigs)) {
+            const perSeedSecs = [];
+            let allCleared = true;
+            for (const initialSeed of seeds) {
+              let seed = initialSeed;
+              const origRand = Math.random;
+              Math.random = () => {
+                seed = (seed * 1664525 + 1013904223) >>> 0;
+                return seed / 4294967296;
+              };
+              let engine = null;
+              let clearSec = null;
+              try {
+                const sv = createDefaultSave();
+                sv.castleLevels = { keep: 3, warCollege: 3, treasury: 3, forge: 3, masons: 3, spire: 3 };
+                sv.equippedDeck = cfg.deck;
+                for (const cid of Object.keys(CARD_DEFS)) sv.cardLevels[cid] = 3;
+
+                engine = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', waveNum).engine;
+                engine.ownedPerks.clear();
+                engine.ownedPerks.set(cfg.emblem, 2);
+                for (let step = 0; step < 3000; step++) {
+                  if (engine.phase === 'wave_clear' || engine.phase === 'perk_draft') {
+                    clearSec = Number((step * 0.05).toFixed(2));
+                    break;
+                  }
+                  if (engine.phase === 'defeat') break;
+                  const enemies = engine.units.filter((u) => u.team === 'enemy' && u.hp > 0);
+                  const front = enemies.length
+                    ? enemies.reduce((a, b) => (b.y > a.y ? b : a), enemies[0])
+                    : null;
+                  const lx = engine.getLaneX(front ? front.lane : 0, 820);
+                  for (let idx = 0; idx < engine.hand.length; idx++) {
+                    const cid = engine.hand[idx];
+                    if (cid === cfg.deck[7]) continue;
+                    if (engine.mana >= engine.getEffectiveManaCost(cid, idx)) {
+                      const def = CARD_DEFS[cid];
+                      if (def.kind === 'spell') {
+                        if (enemies.length >= 2 && front && front.y > 360) {
+                          if (engine.tryDeployCardAt(idx, front.x, front.y)) break;
+                        }
+                      } else if (engine.tryDeployCardAt(idx, lx, 820)) {
+                        break;
+                      }
+                    }
+                  }
+                  engine.updateSimulation(0.05);
+                }
+              } finally {
+                Math.random = origRand;
+                engine?.destroy();
+              }
+              if (clearSec === null) allCleared = false;
+              perSeedSecs.push(clearSec ?? 150);
+            }
+            const meanSec = perSeedSecs.reduce((a, b) => a + b, 0) / perSeedSecs.length;
+            results[fac] = {
+              cleared: allCleared,
+              perSeedSecs,
+              meanSec: Number(meanSec.toFixed(2)),
+              clearRate: Number((100 / meanSec).toFixed(3)),
+            };
+          }
+          return results;
+        };
+
+        const runSquadBench = (withBoons, enemiesList, waveNum) => {
+          const results = {};
+          for (const [fac, cfg] of Object.entries(factionConfigs)) {
+            let seed = 4242;
+            const origRand = Math.random;
+            Math.random = () => {
+              seed = (seed * 1664525 + 1013904223) >>> 0;
+              return seed / 4294967296;
+            };
+            let engine = null;
+            try {
+              const sv = createDefaultSave();
+              sv.castleLevels = { keep: 3, warCollege: 3, treasury: 3, forge: 3, masons: 3, spire: 3 };
+              sv.equippedDeck = cfg.deck;
+              for (const cid of Object.keys(CARD_DEFS)) sv.cardLevels[cid] = 3;
+
+              engine = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', waveNum).engine;
+              engine.ownedPerks.clear();
+              engine.ownedPerks.set(cfg.emblem, 2);
+              if (withBoons) {
+                for (const b of cfg.boons) engine.ownedPerks.set(b, 2);
+              }
+              engine.pendingSpawns = [];
+              engine.units = [];
+              engine.gladeTimer = 9999;
+
+              for (const [cid, count] of cfg.spawn) {
+                for (let k = 0; k < count; k++) {
+                  engine.spawnPlayerCardUnits(
+                    cid,
+                    0,
+                    240 + (k - 0.5) * 24,
+                    780 + k * 24,
+                    getCardStatsAtLevel(cid, 3),
+                    true
+                  );
+                }
+              }
+              enemiesList.forEach((et, idx) => {
+                engine.spawnEnemyUnit(0, et);
+                const u = engine.units[engine.units.length - 1];
+                u.x = 240 + ((idx % 3) - 1) * 24;
+                u.y = 540 - Math.floor(idx / 3) * 32;
+              });
+              engine.rebuildUnitCaches();
+              const totalEnemyHp = engine.enemyUnits.reduce((s, u) => s + u.maxHp, 0);
+
+              let elapsed = 0;
+              const dt = 0.05;
+              while (elapsed < 60) {
+                engine.updateSimulation(dt);
+                elapsed += dt;
+                if (
+                  engine.phase !== 'wave' ||
+                  engine.enemyUnits.every((u) => u.hp <= 0) ||
+                  engine.playerUnits.every((u) => u.hp <= 0)
+                ) {
+                  break;
+                }
+              }
+              const remEnemyHp = engine.enemyUnits.reduce((s, u) => s + Math.max(0, u.hp), 0);
+              const dmgDealt = totalEnemyHp - remEnemyHp;
+              const effDps = dmgDealt / Math.max(0.05, elapsed);
+              const cleared = engine.enemyUnits.every((u) => u.hp <= 0);
+              results[fac] = {
+                cleared,
+                elapsed: Number(elapsed.toFixed(2)),
+                dmgDealt: Math.round(dmgDealt),
+                effDps: Number(effDps.toFixed(1)),
+              };
+            } finally {
+              Math.random = origRand;
+              engine?.destroy();
+            }
+          }
+          return results;
+        };
+
+        const w15Res = runLiveWaveParity(15);
+        const w20Res = runLiveWaveParity(20);
+        const boonRes = runSquadBench(
+          true,
+          ['goblin', 'goblin', 'goblin', 'goblin', 'goblin', 'goblin', 'orc', 'orc', 'orc', 'archer', 'archer'],
+          18
+        );
+
+        const summarizeMetric = (label, res, key) => {
+          const others = ['crownward', 'sylvan', 'solar', 'pyre'].map((f) => res[f][key]);
+          const otherMean = others.reduce((a, b) => a + b, 0) / others.length;
+          const orcVal = res.orcs[key];
+          const relPct = ((orcVal - otherMean) / otherMean) * 100;
+          advise(
+            `R40 ${label}: ${JSON.stringify(res)} | otherMean=${otherMean.toFixed(2)}, orcs=${orcVal.toFixed(2)} (${relPct >= 0 ? '+' : ''}${relPct.toFixed(1)}%)`
+          );
+          check(
+            orcVal >= otherMean * 0.85 && orcVal <= otherMean * 1.2,
+            `R40 ${label}: Orcs ${key} (${orcVal.toFixed(2)}) outside [-15%, +20%] of other-4 mean (${otherMean.toFixed(2)}; ${relPct.toFixed(1)}%)`
+          );
+        };
+
+        for (const fac of Object.keys(factionConfigs)) {
+          check(w15Res[fac].cleared === true, `R40 Live W15: faction '${fac}' failed to clear`);
+          check(w20Res[fac].cleared === true, `R40 Live W20: faction '${fac}' failed to clear`);
+          check(boonRes[fac].cleared === true, `R40 Squad + Lv2 Boons: faction '${fac}' failed to clear`);
+        }
+        summarizeMetric('Live Wave 15 Clear Rate (100/s)', w15Res, 'clearRate');
+        summarizeMetric('Live Wave 20 Clear Rate (100/s)', w20Res, 'clearRate');
+        summarizeMetric('Tier-6 + Lv2 Boons (15 Mana EffDPS)', boonRes, 'effDps');
       });
     } finally {
       restoreGlobals();

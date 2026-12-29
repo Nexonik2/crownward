@@ -2419,6 +2419,10 @@ html.studio-mode #root {
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
+.mana-frenzy-short {
+  display: none;
+}
+
 .next-card-box {
   display: flex;
   align-items: center;
@@ -6270,4 +6274,692 @@ table.card-upgrade-table tbody tr:last-child td {
 .popup-footer.card-detail-footer .btn {
   padding: 8px 10px;
   font-size: 12.5px;
+}
+
+/* ===== Pass 2: Short-Height Landscape Battle Docks, Compact-Square & Modals ===== */
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] {
+  --corridor-cx: calc(
+    50vw +
+      (
+        max(6px, env(safe-area-inset-left)) + clamp(138px, 19vw, 178px) -
+          max(6px, env(safe-area-inset-right)) - clamp(192px, 26vw, 238px)
+      ) * 0.5
+  );
+  --corridor-max-w: calc(
+    100vw - clamp(138px, 19vw, 178px) - clamp(192px, 26vw, 238px) - 36px
+  );
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .hud-top-area {
+  position: absolute;
+  top: max(6px, env(safe-area-inset-top));
+  bottom: max(6px, env(safe-area-inset-bottom));
+  left: max(6px, env(safe-area-inset-left));
+  width: clamp(138px, 19vw, 178px);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 14px;
+  backdrop-filter: none;
+  background: rgba(20, 16, 22, 0.88);
+  border: 1.5px solid var(--panel-border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-top-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-top-left {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .wave-intel-btn {
+  width: 100%;
+  justify-content: center;
+  min-height: 36px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .wave-intel-btn .star-mini {
+  display: none;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .wave-progress-pill {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .wave-progress-track {
+  flex: 1;
+  width: auto;
+  min-width: 24px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-top-right {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-top-right .btn-icon {
+  min-width: 36px;
+  min-height: 36px;
+  width: 100%;
+  padding: 4px 4px;
+  font-size: 11.5px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-synergy-strip {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  margin-top: 2px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-synergy-strip .synergy-hud-pill {
+  width: 100%;
+  min-height: 36px;
+  justify-content: flex-start;
+  padding: 4px 5px;
+  gap: 3px;
+  font-size: 9.5px;
+  letter-spacing: 0;
+  pointer-events: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-synergy-strip .synergy-hud-pill .game-icon {
+  width: 12px !important;
+  height: 12px !important;
+  flex-shrink: 0;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .synergy-full-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  text-align: left;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-bottom-tray {
+  position: absolute;
+  top: max(6px, env(safe-area-inset-top));
+  bottom: max(6px, env(safe-area-inset-bottom));
+  right: max(6px, env(safe-area-inset-right));
+  width: clamp(192px, 26vw, 238px);
+  margin: 0;
+  justify-content: space-between;
+  padding: 6px 7px;
+  gap: 5px;
+  border-radius: 14px;
+  backdrop-filter: none;
+  background: rgba(20, 16, 22, 0.94);
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .mana-bar-wrap {
+  gap: 4px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .mana-orb {
+  min-width: 36px;
+  padding: 2px 5px;
+  font-size: 11px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .mana-track {
+  height: 13px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .mana-frenzy-tag {
+  font-size: 7.5px;
+  letter-spacing: 0.01em;
+  padding: 0 2px;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .mana-frenzy-tag .game-icon {
+  width: 9px !important;
+  height: 9px !important;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .mana-frenzy-full {
+  display: none;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .mana-frenzy-short {
+  display: inline;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .next-card-box {
+  padding: 2px 3px;
+  gap: 2px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .next-label {
+  font-size: 8px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .hand-and-skill-row {
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 5px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .card-hand-row {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-card {
+  padding: 3px 3px 3px;
+  gap: 2px;
+  min-height: 0;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-card-badge:not(.is-count) {
+  display: none;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-card-cost {
+  width: 19px;
+  height: 19px;
+  font-size: 10.5px;
+  top: -4px;
+  left: -3px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-card-portrait-wrap {
+  width: clamp(38px, 11vh, 52px);
+  height: clamp(38px, 11vh, 52px);
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-card-name {
+  display: block;
+  -webkit-line-clamp: unset;
+  font-size: 9px;
+  line-height: 1.15;
+  padding: 1px 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .commander-skill-wrap {
+  width: 100%;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .commander-skill-btn {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .commander-skill-btn .skill-portrait-box {
+  order: 1;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .commander-skill-btn .skill-short-label {
+  order: 2;
+  flex: 1;
+  text-align: left;
+  font-size: 10.5px;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .commander-skill-btn .skill-free-pill {
+  order: 3;
+  font-size: 7.5px;
+  padding: 1px 4px;
+  flex-shrink: 0;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .wave-intel-popover,
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .synergy-tooltip-popover,
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .decrees-popover {
+  left: calc(100% + 8px);
+  top: 0;
+  right: auto;
+  bottom: auto;
+  transform: none;
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  max-width: none;
+  width: min(
+    320px,
+    calc(100vw - clamp(138px, 19vw, 178px) - clamp(192px, 26vw, 238px) - 28px)
+  );
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .skill-tooltip-popover {
+  right: calc(100% + 8px);
+  bottom: 0;
+  left: auto;
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  max-width: none;
+  width: min(
+    260px,
+    calc(100vw - clamp(138px, 19vw, 178px) - clamp(192px, 26vw, 238px) - 28px)
+  );
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .wave-entrance-banner,
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .lanes-opened-banner,
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .overtime-countdown-pill,
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .wave-cleared-banner {
+  position: fixed;
+  left: var(--corridor-cx);
+  top: max(10px, env(safe-area-inset-top));
+  right: auto;
+  bottom: auto;
+  transform: translateX(-50%);
+  max-width: var(--corridor-max-w);
+  white-space: normal;
+  text-align: center;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .deploy-hint-banner,
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .skill-hint-pill {
+  position: fixed;
+  left: var(--corridor-cx);
+  bottom: max(10px, env(safe-area-inset-bottom));
+  top: auto;
+  right: auto;
+  transform: translateX(-50%);
+  max-width: var(--corridor-max-w);
+  white-space: normal;
+  text-align: center;
+}
+
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .skill-hint-pill {
+  animation-name: hintBob;
+}
+
+/* Compact-Square Layout (e.g. 500x420) */
+.hud-overlay.expedition-hud[data-layout='compact-square'] {
+  padding-top: max(4px, env(safe-area-inset-top));
+  padding-bottom: max(4px, env(safe-area-inset-bottom));
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-top-bar .star-mini {
+  display: none;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-top-bar .hud-pill {
+  min-height: 30px;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-top-bar .btn-icon {
+  min-height: 30px;
+  min-width: 34px;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-bottom-tray {
+  width: min(500px, 100%);
+  padding: 4px 6px;
+  gap: 4px;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .mana-track {
+  height: 12px;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .mana-orb {
+  min-width: 42px;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .next-card-box {
+  padding: 1px 4px;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-card {
+  padding: 3px 2px;
+  gap: 2px;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-card-badge:not(.is-count) {
+  display: none;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-card-portrait-wrap {
+  width: 38px;
+  height: 38px;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-card-name {
+  display: block;
+  -webkit-line-clamp: unset;
+  font-size: 8.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-overlay.expedition-hud[data-layout='compact-square'] .commander-skill-btn {
+  min-width: 56px;
+  max-width: 62px;
+  min-height: 56px;
+  padding: 3px 3px;
+}
+
+/* Citadel Hub & Modals on Short Landscape (max-height: 540px) */
+@media (max-height: 540px) {
+  .hud-overlay:not(.expedition-hud) {
+    padding: max(6px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
+  }
+
+  .building-drawer {
+    max-height: calc(100dvh - 64px);
+    overflow-y: auto;
+    padding: 8px 10px;
+  }
+
+  .building-drawer .building-header {
+    gap: 8px;
+    margin-bottom: 5px;
+  }
+
+  .building-drawer .building-thumb {
+    width: 40px;
+    height: 40px;
+  }
+
+  .building-drawer .cost-row {
+    gap: 4px;
+    margin: 5px 0;
+  }
+
+  .building-drawer .btn-green {
+    min-height: 38px;
+    padding: 7px 12px;
+  }
+
+  .castle-actions-dock {
+    gap: 6px;
+  }
+
+  .castle-actions-dock .btn {
+    min-height: 40px;
+    padding: 7px 11px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .tutorial-coach-card {
+    padding: 7px 10px;
+    margin-bottom: 6px;
+    gap: 5px;
+  }
+
+  .modal-backdrop {
+    padding: max(6px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
+  }
+
+  .modal-card {
+    max-height: calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    border-radius: 14px;
+  }
+
+  .modal-card > .modal-header {
+    padding: 8px 14px 6px;
+  }
+
+  .modal-scroll-body {
+    padding: 6px 14px 10px;
+  }
+
+  .modal-card > .modal-scroll-body:first-child {
+    padding-top: 8px;
+  }
+
+  .modal-footer {
+    padding: 6px 14px max(8px, env(safe-area-inset-bottom));
+  }
+
+  .modal-footer .btn {
+    min-height: 38px;
+  }
+
+  .btn.btn-icon.btn-close {
+    min-width: 38px;
+    min-height: 38px;
+  }
+
+  /* Decree Draft Compression */
+  .perk-modal-card {
+    width: min(920px, 100%);
+  }
+
+  .perk-modal-card > .modal-scroll-body:first-child {
+    padding: 7px 12px 6px;
+  }
+
+  .perk-modal-header {
+    gap: 3px;
+    margin-bottom: 5px;
+  }
+
+  .perk-modal-header .wave-clear-title-row h2 {
+    font-size: 16px !important;
+  }
+
+  .decree-rarity-cap-notice {
+    font-size: 10px;
+    line-height: 1.2;
+    padding: 2px 7px;
+  }
+
+  .boss-chest-banner {
+    margin: 0 0 5px;
+    padding: 4px 8px;
+    gap: 2px;
+  }
+
+  .boss-chest-title {
+    font-size: 12px;
+  }
+
+  .boss-chest-chips .harvest-chip {
+    font-size: 10.5px;
+    padding: 1px 6px;
+  }
+
+  .boss-chest-sub {
+    font-size: 10px;
+  }
+
+  .decree-section-divider {
+    margin: 0 0 5px;
+    font-size: 9.5px;
+  }
+
+  .perk-card {
+    padding: 6px 9px;
+    gap: 4px;
+    border-radius: 11px;
+  }
+
+  .perk-watermark {
+    width: 54px;
+    height: 54px;
+    opacity: 0.24;
+  }
+
+  .perk-title-row {
+    gap: 4px;
+    padding-right: 28px;
+  }
+
+  .perk-title {
+    font-size: 13px;
+    line-height: 1.15;
+  }
+
+  .perk-inline-tag {
+    font-size: 9.5px;
+    padding: 1px 5px;
+  }
+
+  .perk-desc-panel {
+    padding: 4px 7px;
+    border-radius: 7px;
+  }
+
+  .perk-desc {
+    font-size: 11px;
+    line-height: 1.25;
+  }
+
+  .boon-progress-block {
+    gap: 2px;
+    margin: 1px 0;
+  }
+
+  .boon-pip {
+    height: 4px;
+  }
+
+  .boon-progress-text {
+    font-size: 10px;
+  }
+
+  .perk-modal-card > .modal-footer.perk-confirm-footer {
+    padding: 6px 12px max(6px, env(safe-area-inset-bottom));
+  }
+
+  .modal-footer.perk-confirm-footer .btn {
+    min-height: 38px;
+    padding: 6px 14px;
+  }
+
+  /* World/Wave Select, Cards & Deckbuilder, Heroes/Armory, Pause */
+  .mini-deck-slot {
+    height: 48px;
+  }
+
+  .mini-deck-portrait {
+    width: 28px;
+    height: 28px;
+  }
+
+  .world-ladder-overlay {
+    padding: 9px 12px;
+    gap: 8px;
+  }
+
+  .world-biome-thumb {
+    width: 48px;
+    height: 48px;
+  }
+
+  .select-card {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+
+  .checkpoint-cell {
+    min-height: 40px;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+
+  .wave-picker-actions .btn {
+    min-height: 40px;
+    padding: 7px 6px;
+  }
+
+  .hero-spotlight-card {
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .hero-spotlight-portrait-box {
+    width: 72px;
+    height: 72px;
+  }
+
+  .hero-armory-cta {
+    min-height: 36px;
+    padding: 6px 12px;
+  }
+
+  .pause-skill-summary {
+    padding: 7px 8px;
+    gap: 8px;
+    margin-bottom: 2px;
+  }
+}
+
+@media (max-height: 540px) and (min-width: 580px) {
+  .castle-bottom-row {
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: 8px;
+  }
+
+  .building-drawer {
+    width: min(300px, 46vw);
+    flex-shrink: 0;
+  }
+
+  .castle-actions-dock {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    width: auto;
+    justify-content: flex-end;
+  }
+
+  .castle-actions-dock .btn {
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-height: 540px) and (min-width: 640px) {
+  .perk-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
 }

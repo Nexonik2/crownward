@@ -219,6 +219,7 @@ export interface HandCardSnapshot {
 export interface ExpeditionHudSnapshot {
   expeditionId: ExpeditionId;
   expeditionName: string;
+  layoutMode: BattleLayoutMode;
   phase: ExpeditionPhase;
   waveNumber: number;
   waveTitle: string;
@@ -386,6 +387,7 @@ interface BattleUnit {
   outOfCombatTimer: number;
   rampageStacks: number;
   rampageTimer: number;
+  rampageHealCd: number;
   hasteTimer: number;
   markStacks: number;
   arcaneCharges: number;
@@ -722,15 +724,59 @@ export function getCommanderAnchorPos(keepLevel: number, scale = 1): { x: number
   };
 }
 
-export function computeMobileStructureVisualScale(viewportW: number): number {
-  return viewportW < 560 ? 1.24 : 1.0;
+export type BattleLayoutMode =
+  | 'portrait'
+  | 'landscape-dock'
+  | 'compact-square'
+  | 'desktop';
+
+export function getBattleLayoutMode(
+  viewportW: number,
+  viewportH: number
+): BattleLayoutMode {
+  if (
+    viewportH <= 540 &&
+    viewportW >= 580 &&
+    viewportW / Math.max(1, viewportH) >= 1.35
+  ) {
+    return 'landscape-dock';
+  }
+  if (viewportW < 560 && viewportH > 540) {
+    return 'portrait';
+  }
+  if (viewportH <= 540) {
+    return 'compact-square';
+  }
+  return 'desktop';
+}
+
+export function isCompactBattleViewport(
+  viewportW: number,
+  viewportH?: number
+): boolean {
+  return viewportW < 560 || (viewportH !== undefined && viewportH <= 540);
+}
+
+export function getRampageDmgPerStack(orcTier: number): number {
+  if (orcTier >= 6) return 0.16;
+  if (orcTier >= 4) return 0.1;
+  if (orcTier >= 2) return 0.06;
+  return 0;
+}
+
+export function computeMobileStructureVisualScale(
+  viewportW: number,
+  viewportH?: number
+): number {
+  return isCompactBattleViewport(viewportW, viewportH) ? 1.24 : 1.0;
 }
 
 export function computeMobileUnitVisualScale(
   viewportW: number,
-  baseDrawSize: number
+  baseDrawSize: number,
+  viewportH?: number
 ): number {
-  if (viewportW >= 560) return 1.0;
+  if (!isCompactBattleViewport(viewportW, viewportH)) return 1.0;
   if (baseDrawSize >= 78) return 1.42;
   if (baseDrawSize >= 64) return 1.38;
   return 1.45;
@@ -808,6 +854,8 @@ export class ExpeditionEngine {
   private viewOffsetY = 0;
   private viewportW = 840;
   private viewportH = 1340;
+  private layoutMode: BattleLayoutMode = 'desktop';
+  private engineInitialized = false;
 
   private phase: ExpeditionPhase = 'wave';
   private waveNumber = 1;
@@ -1037,6 +1085,7 @@ export class ExpeditionEngine {
 
     this.resizeCanvas();
     window.addEventListener('resize', this.onResizeBound);
+    window.visualViewport?.addEventListener('resize', this.onResizeBound);
     window.addEventListener('keydown', this.onKeyDownBound);
     this.canvas.addEventListener('pointerdown', this.onPointerDownBound);
     this.canvas.addEventListener('pointermove', this.onPointerMoveBound);
@@ -1044,6 +1093,7 @@ export class ExpeditionEngine {
 
     soundEngine.setMusicMode(this.def.enemyFactionId);
     this.lastTime = performance.now();
+    this.engineInitialized = true;
     this.pushHudSnapshot();
     this.loop(this.lastTime);
   }
@@ -1470,8 +1520,41 @@ export class ExpeditionEngine {
     this.canvas.height = Math.round(this.viewportH * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const isNarrow = this.viewportW < 560;
-    if (isNarrow) {
+    const nextMode = getBattleLayoutMode(this.viewportW, this.viewportH);
+    const modeChanged = nextMode !== this.layoutMode;
+    this.layoutMode = nextMode;
+
+    if (nextMode === 'landscape-dock') {
+      const leftDockW = Math.max(138, Math.min(178, this.viewportW * 0.19));
+      const rightDockW = Math.max(192, Math.min(238, this.viewportW * 0.26));
+      const availLeft = leftDockW + 6;
+      const availRight = this.viewportW - rightDockW - 6;
+      const availW = Math.max(200, availRight - availLeft);
+      const topPad = 8;
+      const botPad = 8;
+      const worldMinY = 52;
+      const worldSpanY = 1220;
+      const worldVisibleW = 706;
+      this.viewScale = Math.min(
+        availW / worldVisibleW,
+        Math.max(120, this.viewportH - topPad - botPad) / worldSpanY
+      );
+      const centerX = (availLeft + availRight) * 0.5;
+      this.viewOffsetX = centerX - this.worldW * 0.5 * this.viewScale;
+      this.viewOffsetY = topPad - worldMinY * this.viewScale;
+    } else if (nextMode === 'compact-square') {
+      const topPad = 38;
+      const botPad = 114;
+      const worldMinY = 60;
+      const worldSpanY = 1258 - worldMinY;
+      const worldVisibleW = 706;
+      this.viewScale = Math.min(
+        this.viewportW / worldVisibleW,
+        Math.max(120, this.viewportH - topPad - botPad) / worldSpanY
+      );
+      this.viewOffsetX = (this.viewportW - this.worldW * this.viewScale) * 0.5;
+      this.viewOffsetY = topPad - worldMinY * this.viewScale;
+    } else if (nextMode === 'portrait') {
       const topPad = Math.max(46, Math.min(58, this.viewportH * 0.072));
       const botPad =
         this.viewportH <= 700
@@ -1498,6 +1581,9 @@ export class ExpeditionEngine {
       this.viewOffsetY = topPad - 45 * this.viewScale;
     }
     this.terrainGradCache = null;
+    if (modeChanged && this.engineInitialized && !this.destroyed) {
+      this.pushHudSnapshot();
+    }
   }
 
   private screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
@@ -2037,13 +2123,18 @@ export class ExpeditionEngine {
       1 +
       0.12 * this.getPerkLevel('iron_bastion') +
       (isHeavy ? 0.18 * this.getPerkLevel('role_juggernaut') : 0) +
-      (def.unitKind === 'orc' || def.unitKind === 'boss' ? 0.2 * this.getPerkLevel('orc_ironhide_charge') : 0);
+      (def.unitKind === 'orc' || def.unitKind === 'boss'
+        ? 0.18 * this.getPerkLevel('orc_ironhide_charge')
+        : 0);
     const dmgPerk = def.isHealer
       ? 1
       : 1 +
         0.1 * this.getPerkLevel('vanguard_steel') +
         (def.isRanged ? 0.14 * this.getPerkLevel('role_eagle_eye') : 0) +
-        (def.isSapper ? 0.2 * this.getPerkLevel('orc_volatile_kegs') : 0);
+        (def.isSapper ? 0.2 * this.getPerkLevel('orc_volatile_kegs') : 0) +
+        (def.unitKind === 'orc' || def.unitKind === 'boss'
+          ? 0.12 * this.getPerkLevel('orc_ironhide_charge')
+          : 0);
     const hasteLv = this.getPerkLevel('battle_haste');
     const elfStrideLv = def.faction === 'sylvan' ? this.getPerkLevel('elf_forest_stride') : 0;
     const wizRekindleLv = def.faction === 'pyre' ? this.getPerkLevel('wiz_phoenix_rekindle') : 0;
@@ -2132,6 +2223,7 @@ export class ExpeditionEngine {
         outOfCombatTimer: 0,
         rampageStacks: 0,
         rampageTimer: 0,
+        rampageHealCd: 0,
         hasteTimer: 0,
         markStacks: 0,
         arcaneCharges: def.faction === 'pyre' ? 1 : 0,
@@ -2276,6 +2368,7 @@ export class ExpeditionEngine {
       outOfCombatTimer: 0,
       rampageStacks: 0,
       rampageTimer: 0,
+      rampageHealCd: 0,
       hasteTimer: 0,
       markStacks: 0,
       arcaneCharges: 0,
@@ -2344,7 +2437,7 @@ export class ExpeditionEngine {
   }
 
   private getCommanderWorldPos(): { x: number; footY: number } {
-    const keepScale = this.viewportW < 560 ? 1.18 : 1.0;
+    const keepScale = isCompactBattleViewport(this.viewportW, this.viewportH) ? 1.18 : 1.0;
     return getCommanderAnchorPos(this.save.castleLevels.keep, keepScale);
   }
 
@@ -2867,6 +2960,7 @@ export class ExpeditionEngine {
     this.destroyed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResizeBound);
+    window.visualViewport?.removeEventListener('resize', this.onResizeBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
     this.canvas.removeEventListener('pointerdown', this.onPointerDownBound);
     this.canvas.removeEventListener('pointermove', this.onPointerMoveBound);
@@ -3377,7 +3471,7 @@ export class ExpeditionEngine {
     // Masons' Guild Lv 2+ Flanking Keep Turrets
     const masonsLv = this.save.castleLevels.masons;
     if (masonsLv >= 2) {
-      const s = computeMobileStructureVisualScale(this.viewportW);
+      const s = computeMobileStructureVisualScale(this.viewportW, this.viewportH);
       const launchY = 1094 - Math.round(92 * s * 0.68);
       const turretPos: [number, number][] = [
         [this.getLaneX(0, 1065), 1065],
@@ -3608,6 +3702,7 @@ export class ExpeditionEngine {
       }
       u.outOfCombatTimer += dt;
       if (u.hasteTimer > 0) u.hasteTimer = Math.max(0, u.hasteTimer - dt);
+      if (u.rampageHealCd > 0) u.rampageHealCd = Math.max(0, u.rampageHealCd - dt);
       if (u.rampageTimer > 0) {
         u.rampageTimer -= dt;
         if (u.rampageTimer <= 0) u.rampageStacks = 0;
@@ -4234,6 +4329,10 @@ export class ExpeditionEngine {
     this.syncUnitCachesIfDirty();
     const sfx = getUnitAttackSound(u);
     const solarDmgMult = u.team === 'player' && u.solarDmgBuffTimer > 0 ? 1.2 : 1;
+    const rampageDmgMult =
+      u.team === 'player' && u.rampageStacks > 0
+        ? 1 + u.rampageStacks * getRampageDmgPerStack(this.getSynergyTier('orcs'))
+        : 1;
     const oppUnits = u.team === 'player' ? this.enemyUnits : this.playerUnits;
     // Healer orb cast (Royal Cleric) — only fire heal orbs at living friendly allies
     if (u.isHealer && u.team === 'player') {
@@ -4317,12 +4416,13 @@ export class ExpeditionEngine {
       this.triggerShake(0.14, 4.5);
 
       const sapperDmg = Math.round(u.damage * solarDmgMult);
+      const sapperStructDmg = Math.round(u.damage * solarDmgMult * rampageDmgMult);
       if (sapperTower) {
-        this.damageEnemyTower(sapperTower, Math.round(sapperDmg * u.gateDmgMult), 'explosive');
+        this.damageEnemyTower(sapperTower, Math.round(sapperStructDmg * u.gateDmgMult), 'explosive');
       } else if (sapperKeg) {
-        this.damageVolatileKeg(Math.round(sapperDmg * u.gateDmgMult), 'explosive');
+        this.damageVolatileKeg(Math.round(sapperStructDmg * u.gateDmgMult), 'explosive');
       } else if (sapperCache) {
-        sapperCache.hp -= sapperDmg;
+        sapperCache.hp -= sapperStructDmg;
         sapperCache.hitFlash = 0.14;
         soundEngine.playCombatHit('explosive', 'wood', { heavy: true });
       } else if (sapperPlayerBldg) {
@@ -4331,7 +4431,7 @@ export class ExpeditionEngine {
         soundEngine.playCombatHit('explosive', 'wood', { heavy: true, isAllyTarget: true });
       } else if (u.targetBuilding) {
         if (u.team === 'player') {
-          this.damageGate(Math.round(sapperDmg * u.gateDmgMult), 'explosive');
+          this.damageGate(Math.round(sapperStructDmg * u.gateDmgMult), 'explosive');
         } else {
           this.damageKeep(sapperDmg, 'explosive');
         }
@@ -4456,7 +4556,17 @@ export class ExpeditionEngine {
         : 'enemy_bolt';
 
       const baseShotDmg = Math.round(u.damage * (empoweredWizard ? 1.8 : 1) * solarDmgMult);
-      const shotDmg = rangedTower ? Math.round(baseShotDmg * u.gateDmgMult) : baseShotDmg;
+      const applyRangedRampageToStruct = Boolean(
+        rangedTower ||
+          rangedKeg ||
+          rangedCache ||
+          (!target && u.targetBuilding && u.team === 'player')
+      );
+      const shotDmg = rangedTower
+        ? Math.round(baseShotDmg * u.gateDmgMult * rampageDmgMult)
+        : applyRangedRampageToStruct
+        ? Math.round(baseShotDmg * rampageDmgMult)
+        : baseShotDmg;
       const projDmgType: DamageSoundType =
         empoweredWizard || projStyle === 'ember_bolt' ? 'fire' : sfx.damage;
 
@@ -4560,7 +4670,12 @@ export class ExpeditionEngine {
         if (isChargeHit) u.chargeReady = false;
         u.firstHitBonusReady = false;
         const dmg = Math.round(
-          u.damage * (isChargeHit ? 1.8 : 1) * solarDmgMult * lanceDmgMult * u.gateDmgMult
+          u.damage *
+            (isChargeHit ? 1.8 : 1) *
+            solarDmgMult *
+            lanceDmgMult *
+            u.gateDmgMult *
+            rampageDmgMult
         );
         this.damageEnemyTower(tower, dmg, sfx.damage);
         this.spawnStarburst(tower.x, tower.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
@@ -4581,7 +4696,9 @@ export class ExpeditionEngine {
         const isChargeHit = u.chargeReady;
         if (isChargeHit) u.chargeReady = false;
         u.firstHitBonusReady = false;
-        const dmg = Math.round(u.damage * (isChargeHit ? 1.8 : 1) * solarDmgMult * lanceDmgMult);
+        const dmg = Math.round(
+          u.damage * (isChargeHit ? 1.8 : 1) * solarDmgMult * lanceDmgMult * rampageDmgMult
+        );
         this.damageVolatileKeg(dmg, sfx.damage);
         this.spawnStarburst(keg.x, keg.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
       } else {
@@ -4601,7 +4718,9 @@ export class ExpeditionEngine {
         const isChargeHit = u.chargeReady;
         if (isChargeHit) u.chargeReady = false;
         u.firstHitBonusReady = false;
-        const dmg = Math.round(u.damage * (isChargeHit ? 1.8 : 1) * solarDmgMult * lanceDmgMult);
+        const dmg = Math.round(
+          u.damage * (isChargeHit ? 1.8 : 1) * solarDmgMult * lanceDmgMult * rampageDmgMult
+        );
         cache.hp -= dmg;
         cache.hitFlash = 0.14;
         soundEngine.playCombatHit(sfx.damage, 'wood', { heavy: u.isBoss });
@@ -4640,7 +4759,7 @@ export class ExpeditionEngine {
       u.firstHitBonusReady = false;
       if (u.team === 'player') {
         this.damageGate(
-          Math.round(u.damage * solarDmgMult * lanceDmgMult * u.gateDmgMult),
+          Math.round(u.damage * solarDmgMult * lanceDmgMult * u.gateDmgMult * rampageDmgMult),
           sfx.damage
         );
         this.spawnStarburst(u.x, ENEMY_GATE_PORTAL_Y, u.isBoss ? 48 : 30, '#fff2ad', 7);
@@ -4752,6 +4871,56 @@ export class ExpeditionEngine {
     }
   }
 
+  private getEffectiveArmor(target: BattleUnit): number {
+    let effArmor = target.armorPct;
+    if (this.getLaneBuff(target.lane) === 'ward') effArmor += 0.15;
+    if (
+      this.expeditionId === 'wizard_ember_spire' &&
+      this.leylineSurgeTimer > 0 &&
+      this.leylineLane === 1 &&
+      (target.team === 'player' || this.leylineMode === 'both')
+    ) {
+      const lx = this.getLaneX(1, 740);
+      const ldx = target.x - lx;
+      const ldy = target.y - 740;
+      if (ldx * ldx + ldy * ldy <= 74 * 74) {
+        effArmor += 0.35;
+      }
+    }
+    if (target.team === 'player' && target.faction === 'solar' && target.phalanxLinked) {
+      const sTier = this.getSynergyTier('solar');
+      effArmor += sTier >= 6 ? 0.3 : sTier >= 4 ? 0.2 : sTier >= 2 ? 0.1 : 0;
+      const pWallLv = this.getPerkLevel('spartan_phalanx_wall');
+      if (pWallLv > 0) {
+        effArmor += 0.07 * pWallLv;
+      }
+    }
+    if (target.team === 'player' && this.shieldWallTimer > 0) effArmor += 0.35;
+    return Math.min(0.65, effArmor);
+  }
+
+  private applyMitigatedProcDamage(
+    target: BattleUnit,
+    rawAmount: number,
+    opts?: { applyShatter?: boolean }
+  ): void {
+    if (target.hp <= 0 || rawAmount <= 0) return;
+    let dmg = rawAmount;
+    if (opts?.applyShatter && target.shatterTimer > 0) {
+      dmg *= 1 + Math.min(1.0, 0.2 + 0.1 * this.getPerkLevel('spartan_sun_shatter'));
+    }
+    const effArmor = this.getEffectiveArmor(target);
+    dmg *= 1 - Math.min(0.65, effArmor);
+    if (target.shieldHp > 0) {
+      const absorbed = Math.min(target.shieldHp, dmg);
+      target.shieldHp -= absorbed;
+      dmg -= absorbed;
+    }
+    target.outOfCombatTimer = 0;
+    target.hp -= dmg;
+    target.hitFlash = 0.12;
+  }
+
   private damageUnit(
     target: BattleUnit,
     rawAmount: number,
@@ -4795,8 +4964,7 @@ export class ExpeditionEngine {
             const near = this.enemyUnits[i];
             if (near.id === target.id || near.hp <= 0) continue;
             if (Math.hypot(near.x - target.x, near.y - target.y) <= 68) {
-              near.hp -= splash;
-              near.hitFlash = 0.1;
+              this.applyMitigatedProcDamage(near, splash, { applyShatter: true });
             }
           }
         }
@@ -4820,7 +4988,7 @@ export class ExpeditionEngine {
             if (near.id === target.id || near.hp <= 0) continue;
             if (Math.hypot(near.x - target.x, near.y - target.y) <= 135 && bounced < 2) {
               near.markStacks = Math.min(3, near.markStacks + 2);
-              near.hp -= Math.round(dmg * 0.45);
+              this.applyMitigatedProcDamage(near, Math.round(dmg * 0.45), { applyShatter: true });
               bounced++;
             }
           }
@@ -4832,6 +5000,14 @@ export class ExpeditionEngine {
     if (attacker && attacker.team === 'player' && attacker.faction === 'solar' && attacker.phalanxLinked) {
       const sTier = this.getSynergyTier('solar');
       dmg *= sTier >= 6 ? 1.38 : sTier >= 4 ? 1.24 : sTier >= 2 ? 1.12 : 1;
+    }
+
+    // Orcs Rampage bonus dmg on player attackers
+    if (attacker && attacker.team === 'player' && attacker.rampageStacks > 0) {
+      const rampageDmgPerStack = getRampageDmgPerStack(this.getSynergyTier('orcs'));
+      if (rampageDmgPerStack > 0) {
+        dmg *= 1 + attacker.rampageStacks * rampageDmgPerStack;
+      }
     }
 
     // Wizard (6) Capstone Chain Ignition + Chain Sparks Boon
@@ -4849,17 +5025,16 @@ export class ExpeditionEngine {
         const near = this.enemyUnits[i];
         if (near.id === target.id || near.hp <= 0) continue;
         if (Math.hypot(near.x - target.x, near.y - target.y) <= 130 && chained < chainCap) {
-          near.hp -= Math.round(dmg * 0.45);
-          near.hitFlash = 0.1;
+          this.applyMitigatedProcDamage(near, Math.round(dmg * 0.45), { applyShatter: true });
           this.spawnRing(near.x, near.y, 28, '#ffb74d', 2.5);
           chained++;
         }
       }
     }
 
-    // Armor Shatter vulnerability (+20% non-stacking, boosted by Sun Shatter boon)
+    // Armor Shatter vulnerability (+20% base, +10%/lv Sun Shatter, capped at +100%)
     if (target.shatterTimer > 0) {
-      dmg *= 1.2 + 0.12 * this.getPerkLevel('spartan_sun_shatter');
+      dmg *= 1 + Math.min(1.0, 0.2 + 0.1 * this.getPerkLevel('spartan_sun_shatter'));
     }
 
     // Solon passive or Sun Shatter boon applies shatter
@@ -4876,34 +5051,16 @@ export class ExpeditionEngine {
       target.shatterTimer = Math.max(target.shatterTimer, 4.0);
     }
 
-    // Target armor, Spartan Shield Wall, Ward lane buff, Arcane Leyline Ward & Leos Charge dmg reduction
-    let effArmor = target.armorPct;
-    if (this.getLaneBuff(target.lane) === 'ward') effArmor += 0.15;
-    if (
-      this.expeditionId === 'wizard_ember_spire' &&
-      this.leylineSurgeTimer > 0 &&
-      this.leylineLane === 1 &&
-      (target.team === 'player' || this.leylineMode === 'both')
-    ) {
-      const lx = this.getLaneX(1, 740);
-      const ldx = target.x - lx;
-      const ldy = target.y - 740;
-      if (ldx * ldx + ldy * ldy <= 74 * 74) {
-        effArmor += 0.35;
-      }
-    }
+    // Spartan Phalanx Wall melee reflection (mitigated proc, no shatter)
     if (target.team === 'player' && target.faction === 'solar' && target.phalanxLinked) {
-      const sTier = this.getSynergyTier('solar');
-      effArmor += sTier >= 6 ? 0.3 : sTier >= 4 ? 0.2 : sTier >= 2 ? 0.1 : 0;
       const pWallLv = this.getPerkLevel('spartan_phalanx_wall');
-      if (pWallLv > 0) {
-        effArmor += 0.07 * pWallLv;
-        if (attacker && !attacker.isRanged && attacker.hp > 0) {
-          attacker.hp -= Math.round(rawAmount * 0.08 * pWallLv);
-        }
+      if (pWallLv > 0 && attacker && !attacker.isRanged && attacker.hp > 0) {
+        this.applyMitigatedProcDamage(attacker, Math.round(rawAmount * 0.08 * pWallLv));
       }
     }
-    if (target.team === 'player' && this.shieldWallTimer > 0) effArmor += 0.35;
+
+    // Target armor, Spartan Shield Wall, Ward lane buff, Arcane Leyline Ward & Leos Charge dmg reduction
+    const effArmor = this.getEffectiveArmor(target);
     dmg *= 1 - Math.min(0.65, effArmor);
 
     // Leos Unbroken Line: 30% damage shared across linked allies!
@@ -5122,17 +5279,43 @@ export class ExpeditionEngine {
       soundEngine.playEnemyDeath(u.isBoss, u.unitKind);
       this.enemiesKilled++;
       this.runScore += def?.scoreValue ?? 20;
+
+      // Orcs (2/4/6) Rampage on Enemy KO (nearby allied Orcs within 210px)
+      const orcTier = this.getSynergyTier('orcs');
+      if (orcTier >= 2) {
+        const leechPct = 0.05 * this.getPerkLevel('orc_bloodlust_leech');
+        let granted = 0;
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const ally = this.playerUnits[i];
+          if (ally.hp <= 0 || ally.faction !== 'orcs') continue;
+          if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 210) {
+            ally.rampageStacks = Math.min(3, ally.rampageStacks + 1);
+            ally.rampageTimer = 4.5;
+            if (leechPct > 0 && ally.rampageHealCd <= 0) {
+              ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * leechPct);
+              ally.rampageHealCd = 2.0;
+            }
+            granted++;
+          }
+        }
+        if (granted > 0) {
+          this.spawnRing(u.x, u.y, 110, '#8fe05a', 3);
+        }
+      }
     } else {
-      // Orcs (2/4/6) Rampage on KO (capped at 3 stacks)
+      // Orcs (2/4/6) Rampage on Allied Orc KO (nearby allies within 210px)
       if (u.faction === 'orcs' && this.getSynergyTier('orcs') >= 2) {
         const leechPct = 0.05 * this.getPerkLevel('orc_bloodlust_leech');
         for (let i = 0; i < this.playerUnits.length; i++) {
           const ally = this.playerUnits[i];
           if (ally.id === u.id || ally.hp <= 0) continue;
-          if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 165) {
+          if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 210) {
             ally.rampageStacks = Math.min(3, ally.rampageStacks + 1);
-            ally.rampageTimer = 3.5;
-            if (leechPct > 0) ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * leechPct);
+            ally.rampageTimer = 4.5;
+            if (leechPct > 0 && ally.rampageHealCd <= 0) {
+              ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * leechPct);
+              ally.rampageHealCd = 2.0;
+            }
           }
         }
         this.spawnRing(u.x, u.y, 110, '#8fe05a', 3);
@@ -5146,8 +5329,7 @@ export class ExpeditionEngine {
           const e = this.enemyUnits[i];
           if (e.hp <= 0) continue;
           if (Math.hypot(e.x - u.x, e.y - u.y) <= 82) {
-            e.hp -= burst;
-            e.hitFlash = 0.12;
+            this.applyMitigatedProcDamage(e, burst, { applyShatter: true });
           }
         }
       }
@@ -7009,7 +7191,7 @@ export class ExpeditionEngine {
       ctx.ellipse(b.x, b.y + 18, b.radius * 1.1, b.radius * 0.45, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      const bScale = this.viewportW < 560 ? 1.22 : 1.0;
+      const bScale = isCompactBattleViewport(this.viewportW, this.viewportH) ? 1.22 : 1.0;
       const bDrawSize = b.drawSize * bScale;
       const img = spriteRegistry.get(b.spriteKey) ?? spriteRegistry.get(b.fallbackSpriteKey);
       if (img && img.width > 0) {
@@ -7419,7 +7601,7 @@ export class ExpeditionEngine {
         ctx.ellipse(px, py + 12, def.radius * 1.15, def.radius * 0.5, 0, 0, Math.PI * 2);
         ctx.fill();
         if (bImg && bImg.width > 0) {
-          const bScale = this.viewportW < 560 ? 1.22 : 1.0;
+          const bScale = isCompactBattleViewport(this.viewportW, this.viewportH) ? 1.22 : 1.0;
           const bDrawSize = def.drawSize * bScale;
           ctx.globalAlpha = valid ? 0.78 : 0.48;
           ctx.drawImage(bImg, px - bDrawSize / 2, py - bDrawSize * 0.78, bDrawSize, bDrawSize);
@@ -7501,7 +7683,11 @@ export class ExpeditionEngine {
         const usingFallback = Boolean(def.walkSpriteKey && !spriteRegistry.get(def.walkSpriteKey));
         if (sheet && sheet.width > 0) {
           const sortedPos = [...positions].sort((a, b) => a.y - b.y);
-          const mobileUnitScale = computeMobileUnitVisualScale(this.viewportW, def.drawSize);
+          const mobileUnitScale = computeMobileUnitVisualScale(
+            this.viewportW,
+            def.drawSize,
+            this.viewportH
+          );
           ctx.globalAlpha = valid ? 0.78 : 0.48;
           for (const pos of sortedPos) {
             drawAnimatedWalkSprite(
@@ -7528,7 +7714,8 @@ export class ExpeditionEngine {
         if (positions.length > 1) {
           const minPosY = positions.reduce((acc, pos) => Math.min(acc, pos.y), py);
           const previewDrawSize =
-            def.drawSize * computeMobileUnitVisualScale(this.viewportW, def.drawSize);
+            def.drawSize *
+            computeMobileUnitVisualScale(this.viewportW, def.drawSize, this.viewportH);
           const pillY = Math.max(84, minPosY - previewDrawSize - 10);
           ctx.fillStyle = valid ? 'rgba(18, 26, 40, 0.88)' : 'rgba(60, 18, 20, 0.9)';
           ctx.strokeStyle = valid ? '#73c6ff' : '#ff6b6b';
@@ -8105,7 +8292,7 @@ export class ExpeditionEngine {
       ctx.ellipse(t.x, t.y + 16, t.radius * 1.05, t.radius * 0.44, 0, 0, Math.PI * 2);
       ctx.stroke();
 
-      const sz = this.viewportW < 560 ? Math.round(98 * 1.2) : 98;
+      const sz = isCompactBattleViewport(this.viewportW, this.viewportH) ? Math.round(98 * 1.2) : 98;
       const img = spriteRegistry.get(t.spriteKey);
       if (img && img.width > 0) {
         ctx.drawImage(img, t.x - sz / 2, t.y - sz * 0.76, sz, sz);
@@ -8165,7 +8352,7 @@ export class ExpeditionEngine {
     const battleImg = spriteRegistry.get(battleKeepKey);
     const keepImg =
       battleImg && battleImg.width > 0 ? battleImg : spriteRegistry.get(fallbackKeepKey);
-    const keepScale = this.viewportW < 560 ? 1.18 : 1.0;
+    const keepScale = isCompactBattleViewport(this.viewportW, this.viewportH) ? 1.18 : 1.0;
     const box = getBattleKeepDrawBox(keepScale);
 
     ctx.fillStyle = 'rgba(0,0,0,0.32)';
@@ -8217,7 +8404,7 @@ export class ExpeditionEngine {
 
     // Flanking Outpost Turrets (Masons Lv 2+)
     if (this.save.castleLevels.masons >= 2) {
-      const s = computeMobileStructureVisualScale(this.viewportW);
+      const s = computeMobileStructureVisualScale(this.viewportW, this.viewportH);
       const tw = Math.round(88 * s);
       const th = Math.round(92 * s);
       const primaryKey =
@@ -8283,17 +8470,18 @@ export class ExpeditionEngine {
     ctx.ellipse(cmdX, cmdFootY, 30, 12, 0, 0, Math.PI * 2);
     ctx.stroke();
 
+    const compactView = isCompactBattleViewport(this.viewportW, this.viewportH);
     drawMonarchWithWeapon(ctx, {
       gender: this.save.monarchGender,
       kitId: this.save.equippedKit,
       x: cmdX,
       footY: cmdFootY,
-      drawSize: this.viewportW < 560 ? Math.round(66 * 1.32) : 66,
+      drawSize: compactView ? Math.round(66 * 1.32) : 66,
       facingLeft: this.monarchFacingLeft,
       anim: { phase: 0, isMoving: false },
       elapsed: this.elapsed,
       attackProgress: this.monarchAttackAnim,
-      shadowScale: this.viewportW < 560 ? 1.45 : 1.25,
+      shadowScale: compactView ? 1.45 : 1.25,
     });
   }
 
@@ -8331,7 +8519,11 @@ export class ExpeditionEngine {
 
       // Rampage max-stack glow swell + adaptive mobile readability boost
       const maxRampage = u.team === 'player' && u.rampageStacks >= 3;
-      const mobileUnitScale = computeMobileUnitVisualScale(this.viewportW, u.drawSize);
+      const mobileUnitScale = computeMobileUnitVisualScale(
+        this.viewportW,
+        u.drawSize,
+        this.viewportH
+      );
       const drawSize = (maxRampage ? u.drawSize * 1.12 : u.drawSize) * mobileUnitScale;
 
       // High-readability team ground ring
@@ -8699,7 +8891,7 @@ export class ExpeditionEngine {
         sheet,
         k.x,
         k.y,
-        k.drawSize * computeMobileUnitVisualScale(this.viewportW, k.drawSize),
+        k.drawSize * computeMobileUnitVisualScale(this.viewportW, k.drawSize, this.viewportH),
         k.facingLeft,
         k.rotation,
         ratio,
@@ -9250,6 +9442,7 @@ export class ExpeditionEngine {
     this.callbacks.onHudUpdate({
       expeditionId: this.expeditionId,
       expeditionName: this.def.name,
+      layoutMode: this.layoutMode,
       phase: this.phase,
       waveNumber: this.waveNumber,
       waveTitle: this.currentWave?.title ?? `Wave ${this.waveNumber}`,

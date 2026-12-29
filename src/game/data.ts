@@ -846,11 +846,11 @@ export function getPerkDescAtLevel(
     case 'human_lance_impact':
       return `Human Melee (First Attack): +${22 * lv}% Damage + 0.75s Stun`;
     case 'orc_bloodlust_leech':
-      return `Orcs (On Rampage): Heal ${5 * lv}% Max HP`;
+      return `Orcs (On Rampage): Heal ${5 * lv}% Max HP (2s Cooldown)`;
     case 'orc_volatile_kegs':
       return `Sappers & Barrel Roll (On Boom): +${25 * lv}% Radius, +${20 * lv}% Damage`;
     case 'orc_ironhide_charge':
-      return `Brutes & Champions: +${20 * lv}% Max HP, +${25 * lv}% Knockback`;
+      return `Brutes & Champions: +${18 * lv}% Max HP, +${12 * lv}% Damage, +${25 * lv}% Knockback`;
     case 'elf_ricochet_marks':
       return `Hunter's Mark (On Crit): Jump 1 Mark to ${1 + lv} Nearby Enemies`;
     case 'elf_crit_burst':
@@ -858,7 +858,7 @@ export function getPerkDescAtLevel(
     case 'elf_forest_stride':
       return `Elves: +${12 * lv}% Attack Speed, +${15 * lv}% Move Speed`;
     case 'spartan_sun_shatter':
-      return `Spartans (On Hit): Break Armor (+${12 * lv}% Damage Taken, 4s)`;
+      return `Spartans (On Hit): Shatter Armor (+${Math.min(100, 20 + 10 * lv)}% Damage Taken, 4s)`;
     case 'spartan_phalanx_wall':
       return `Linked Spartans: -${Math.min(56, 7 * lv)}% Damage Taken + ${8 * lv}% Thorns`;
     case 'spartan_siege_salvo':
@@ -1461,9 +1461,9 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     textColor: '#e6765f',
     traitName: 'Rampage',
     traitIcon: 'flame',
-    tier2Desc: 'Orcs (On Defeat): Nearby allies gain +12% Move Speed and Attack Speed for 3.5s (max 3 stacks)',
-    tier4Desc: 'Orcs (On Defeat): Nearby allies gain +20% Move Speed and Attack Speed per Rampage stack (max 3 stacks)',
-    tier6Desc: 'Orcs (On Defeat): +30% Move Speed and Attack Speed per stack · At 3 Stacks: Melee attacks cleave 56px',
+    tier2Desc: 'Orcs (On Defeat): Nearby allies gain +12% Move Speed, +12% Attack Speed, and +6% Attack Damage per Rampage stack for 4.5s (max 3 stacks)',
+    tier4Desc: 'Orcs (On Defeat): Nearby allies gain +20% Move Speed, +20% Attack Speed, and +10% Attack Damage per Rampage stack for 4.5s (max 3 stacks)',
+    tier6Desc: 'Orcs (On Defeat): +30% Move Speed, +30% Attack Speed, and +16% Attack Damage per stack · At 3 Stacks: Melee attacks cleave 56px',
     unlockHint: 'Reach Wave 20 ★ on Orc War-Marsh',
     comingSoon: false,
   },
@@ -2564,7 +2564,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     accentColor: '#c8523b',
     spawnCount: 1,
     baseHp: 142,
-    baseDamage: 30,
+    baseDamage: 34,
     speed: 74,
     attackRange: 215,
     sightRange: 250,
@@ -2636,7 +2636,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     accentColor: '#c8523b',
     spawnCount: 1,
     baseHp: 525,
-    baseDamage: 59,
+    baseDamage: 68,
     speed: 56,
     attackRange: 50,
     sightRange: 200,
