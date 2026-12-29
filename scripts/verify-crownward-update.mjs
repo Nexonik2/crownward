@@ -336,7 +336,9 @@ async function main() {
           );
 
           // Test deployment behind Keep (420, 1220) vs inside Keep (420, 1120) using public drag API
-          const guardIdx = latestHud.hand.findIndex((c) => CARD_DEFS[c.cardId]?.kind === 'unit');
+          const guardIdx = latestHud.hand.findIndex(
+            (c) => c.affordable && CARD_DEFS[c.cardId]?.kind === 'unit'
+          );
           if (softAssert(guardIdx >= 0, 'Expected unit card in starter hand')) {
             const manaBefore = latestHud.mana;
             const insideKeep = worldToClientFor1280x900(420, 1120);
@@ -888,12 +890,13 @@ async function main() {
         '.btn-info-icon must have >= 44x44px min-width/min-height'
       );
 
-      const armorySectionMatch = castleHudSrc.match(/modal === 'armory'[\s\S]*?(?=\{\/\* Faction Halls)/);
+      const armorySectionMatch = castleHudSrc.match(/modal === 'armory'[\s\S]*?(?=\{\/\* Cards & Deckbuilder Modal)/);
       const armorySection = armorySectionMatch ? armorySectionMatch[0] : '';
-      softAssert(Boolean(armorySection), 'Could not locate Royal Armory modal block in CastleHUD.tsx');
-      const modalCardCloseIdx = armorySection.lastIndexOf('</div>\n\n          {armoryInfo &&');
+      softAssert(Boolean(armorySection), 'Could not locate Heroes / Royal Armory modal block in CastleHUD.tsx');
       const infoBackdropIdx = armorySection.indexOf('armory-info-backdrop');
       const infoPopupIdx = armorySection.indexOf('armory-info-popup');
+      const modalCardCloseMatch = armorySection.match(/<\/div>\s*\{armoryInfo &&/);
+      const modalCardCloseIdx = modalCardCloseMatch ? armorySection.indexOf(modalCardCloseMatch[0]) : -1;
       softAssert(infoBackdropIdx > 0 && infoPopupIdx > infoBackdropIdx, 'CastleHUD.tsx must render .armory-info-backdrop and .armory-info-popup');
       softAssert(
         modalCardCloseIdx > 0 && infoBackdropIdx > modalCardCloseIdx,
@@ -1183,8 +1186,37 @@ async function main() {
         `parseAndMigrateSave must migrate gem_magnet -> crown_tithe, got ${JSON.stringify(migratedTithe.equippedBlessings)}`
       );
 
-      // Sprite count, deleted TD sprites absence, retained turret/bldg sprites, enemy towers, critters, and Battle Keep checks
-      softAssert(SPRITE_KEYS.length === 216, `Expected exact SPRITE_KEYS.length === 216, got ${SPRITE_KEYS.length}`);
+      // Sprite count, world banner thumbs, deleted TD sprites absence, retained turret/bldg sprites, enemy towers, critters, and Battle Keep checks
+      softAssert(SPRITE_KEYS.length === 220, `Expected exact SPRITE_KEYS.length === 220, got ${SPRITE_KEYS.length}`);
+      const { WORLD_THUMB_KEYS, getPrimaryBattlefrontId } = spritesMod;
+      softAssert(
+        typeof getPrimaryBattlefrontId === 'function' && Boolean(WORLD_THUMB_KEYS),
+        'sprites.ts must export WORLD_THUMB_KEYS and getPrimaryBattlefrontId'
+      );
+      for (const expId of WORLD_ORDER) {
+        const thumbKey = WORLD_THUMB_KEYS?.[expId];
+        softAssert(
+          thumbKey === `thumb_${expId}` && SPRITE_KEYS.includes(thumbKey),
+          `WORLD_THUMB_KEYS.${expId} must be thumb_${expId} and in SPRITE_KEYS`
+        );
+        const thumbPath = path.join(ROOT_DIR, 'public/sprites', `${thumbKey}.webp`);
+        const thumbExists = await fs.stat(thumbPath).then((s) => s.size > 0).catch(() => false);
+        if (softAssert(thumbExists, `Missing or empty world banner thumbnail ${thumbKey}.webp`)) {
+          const { data: tData, info: tInfo } = await sharp(thumbPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+          softAssert(
+            tInfo.width === 360 && tInfo.height === 120,
+            `${thumbKey}.webp expected 360x120, got ${tInfo.width}x${tInfo.height}`
+          );
+          let tMagenta = 0;
+          for (let i = 0; i < tInfo.width * tInfo.height; i++) {
+            const p = i * 4;
+            if (tData[p + 3] > 10 && tData[p] > 100 && tData[p + 2] > 100 && tData[p + 1] < Math.min(tData[p], tData[p + 2]) - 35) {
+              tMagenta++;
+            }
+          }
+          softAssert(tMagenta === 0, `${thumbKey}.webp contains ${tMagenta} magenta pixels`);
+        }
+      }
       for (const fixKey of ['prop_barricade_sylvan', 'prop_barricade_solar', 'prop_marsh_mire', 'prop_leyline_rune']) {
         softAssert(SPRITE_KEYS.includes(fixKey), `SPRITE_KEYS missing map fixture sprite ${fixKey}`);
       }
@@ -1413,14 +1445,15 @@ async function main() {
 
       softAssert(cssSrc.includes('.skill-cd-sweep') && cssSrc.includes('.skill-tooltip-popover') && cssSrc.includes('.skill-hint-pill'), 'src/styles.css must define Hero Skill #7 styles');
 
-      // Armory delegation copy & dynamic Monarch skill name in CastleHUD.tsx
+      // Armory delegation copy & dynamic Monarch skill name in CastleHUD.tsx Heroes/Armory modal
       softAssert(
         castleHudSrc.includes('Royal Monarch') && castleHudSrc.includes('Forge weapon from the Keep'),
         'CastleHUD.tsx Armory must clarify Royal Monarch kit skill delegation'
       );
       softAssert(
-        castleHudSrc.includes('[${equippedKit.skillName}]') || castleHudSrc.includes('`${equippedKit.skillName}`') || /\[?\{equippedKit\.skillName\}/.test(castleHudSrc),
-        'CastleHUD.tsx Cards/Commanders strip must display dynamic equippedKit.skillName for Royal Monarch'
+        castleHudSrc.includes("activeCmd.id === 'monarch' ? equippedKit.skillName : activeCmd.activeName") &&
+          castleHudSrc.includes("cmd.id === 'monarch' ? equippedKit.skillName : cmd.activeName"),
+        'CastleHUD.tsx Heroes spotlight & roster must display dynamic equippedKit.skillName for Royal Monarch'
       );
     });
 
@@ -1443,7 +1476,7 @@ async function main() {
       // Pinned 8-slot mini deck dock + Avg Mana + 1-tap unequip
       softAssert(castleHudSrc.includes('mini-deck-dock') && castleHudSrc.includes('Array.from({ length: 8 }'), 'CastleHUD.tsx must render pinned 8-slot .mini-deck-dock');
       softAssert(castleHudSrc.includes('Avg Mana:') && castleHudSrc.includes('avgMana.toFixed(1)'), 'CastleHUD.tsx must show Avg Mana inside Mini Deck Dock');
-      softAssert(/className="mini-deck-slot filled"[\s\S]{0,650}onToggleDeckCard\(cid\)/.test(castleHudSrc), 'CastleHUD.tsx mini-deck-slot must support 1-tap unequip via onToggleDeckCard');
+      softAssert(/className=\{`mini-deck-slot filled[\s\S]{0,650}onToggleDeckCard\(cid\)/.test(castleHudSrc), 'CastleHUD.tsx mini-deck-slot must support 1-tap unequip via onToggleDeckCard');
 
       // .mini-deck-slot (56px mobile / 68px desktop) portrait-above-name layout
       softAssert(
@@ -1482,9 +1515,20 @@ async function main() {
         );
       }
 
-      // Collapsed-by-default Faction Synergy & Commander Strip
-      softAssert(/useState\(false\)[\s\S]*hallStripExpanded|hallStripExpanded,\s*setHallStripExpanded\]\s*=\s*useState\(false\)/.test(castleHudSrc), 'CastleHUD.tsx hallStripExpanded must default to false (collapsed)');
-      softAssert(castleHudSrc.includes('aria-expanded={hallStripExpanded}') && castleHudSrc.includes('hall-strip-toggle'), 'CastleHUD.tsx must render accessible .hall-strip-toggle button');
+      // Track 3: Removed .hall-strip & hallStripExpanded; replaced with Heroes/Armory split & dock synergy popover
+      softAssert(
+        !castleHudSrc.includes('hall-strip') && !castleHudSrc.includes('hallStripExpanded'),
+        'CastleHUD.tsx must remove legacy collapsible .hall-strip / hallStripExpanded'
+      );
+      softAssert(
+        castleHudSrc.includes('heroesSubView') &&
+          castleHudSrc.includes('hero-spotlight-card') &&
+          castleHudSrc.includes('heroes-roster-grid') &&
+          castleHudSrc.includes('btn-back-heroes') &&
+          castleHudSrc.includes('deck-hero-jump-btn') &&
+          castleHudSrc.includes('dock-synergy-popover'),
+        'CastleHUD.tsx must implement Heroes/Armory split, .deck-hero-jump-btn, and .dock-synergy-popover'
+      );
 
       // 7 primary filter tabs (All, In Deck, 5 Factions)
       softAssert(
@@ -1567,7 +1611,7 @@ async function main() {
       softAssert(Boolean(statsColsMatch), 'CastleHUD.tsx Stats table must declare Card..Range + Actions columns');
       if (statsColsMatch) {
         const block = statsColsMatch[1];
-        for (const colLabel of ['Card', 'Mana', 'HP', 'DPS', 'DMG', 'Atk Spd', 'Speed', 'Range', 'Actions']) {
+        for (const colLabel of ['Card', 'Mana', 'HP', 'DPS/HPS', 'DMG/Heal', 'Atk Spd', 'Speed', 'Range', 'Actions']) {
           softAssert(block.includes(colLabel), `Stats table header missing column "${colLabel}"`);
         }
       }
@@ -1632,9 +1676,11 @@ async function main() {
       }
 
       softAssert(
-        castleHudSrc.includes('renderHighlightedDecreeDesc(fDef.tier2Desc)') &&
-          castleHudSrc.includes('renderHighlightedDecreeDesc(fDef.tier4Desc)') &&
-          castleHudSrc.includes('renderHighlightedDecreeDesc(fDef.tier6Desc)') &&
+        castleHudSrc.includes('renderHighlightedDecreeDesc(sd.tier2Desc)') &&
+          castleHudSrc.includes('renderHighlightedDecreeDesc(sd.tier4Desc)') &&
+          castleHudSrc.includes('renderHighlightedDecreeDesc(sd.tier6Desc)') &&
+          castleHudSrc.includes('renderHighlightedDecreeDesc(activeCmd.passiveDesc)') &&
+          castleHudSrc.includes('renderHighlightedDecreeDesc(activeSkillDesc)') &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(cmd.passiveDesc)') &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(cmdActiveDesc)') &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(kit.skillDesc)') &&
@@ -1676,7 +1722,7 @@ async function main() {
       const cardsSectionMatch = castleHudSrc.match(/modal === 'cards'[\s\S]*?(?=\{\/\* 2-Step Vertical World Ladder)/);
       const cardsSection = cardsSectionMatch ? cardsSectionMatch[0] : '';
       softAssert(Boolean(cardsSection), 'Could not locate Cards & Deckbuilder modal block in CastleHUD.tsx');
-      const cardsPopupCommentIdx = cardsSection.indexOf('Card "i" Detail Popup rendered outside .modal-card');
+      const cardsPopupCommentIdx = cardsSection.indexOf('Redesigned 2-Column Card Detail & Upgrade Sheet');
       const cardsInfoBackdropIdx = cardsSection.indexOf('className="armory-info-backdrop"');
       softAssert(
         cardsPopupCommentIdx > 0 && cardsInfoBackdropIdx > cardsPopupCommentIdx,
@@ -1948,10 +1994,10 @@ async function main() {
       }
       const expectedMonuments = {
         crownward: { x: 645, y: 475, spriteKey: 'bldg_human_shrine', accentColor: '#4aa8ff', iconKey: 'icon_crown' },
-        sylvan: { x: 165, y: 1245, spriteKey: 'bldg_elf_watchtower', accentColor: '#4fd18a', iconKey: 'icon_leaf' },
+        sylvan: { x: 165, y: 1245, spriteKey: 'bldg_elf_watchtower', accentColor: '#34d399', iconKey: 'icon_leaf' },
         solar: { x: 445, y: 1210, spriteKey: 'bldg_spartan_turret', accentColor: '#f5b942', iconKey: 'icon_sun' },
-        orcs: { x: 685, y: 1265, spriteKey: 'bldg_orc_hut', accentColor: '#6ec44f', iconKey: 'icon_axe' },
-        pyre: { x: 315, y: 1415, spriteKey: 'bldg_wiz_manawell', accentColor: '#ff7b3b', iconKey: 'icon_flame' },
+        orcs: { x: 685, y: 1265, spriteKey: 'bldg_orc_hut', accentColor: '#c8523b', iconKey: 'icon_axe' },
+        pyre: { x: 315, y: 1415, spriteKey: 'bldg_wiz_manawell', accentColor: '#b388ff', iconKey: 'icon_flame' },
       };
       for (const [fid, exp] of Object.entries(expectedMonuments)) {
         const re = new RegExp(
@@ -2031,15 +2077,26 @@ async function main() {
         'drawUnits() must use torso-centered shield ring formula (ringTopY, shieldCy, shieldR) with translucent fill & stroke'
       );
 
-      // drawArenaTerrain() zero unconditional lane chevrons + retains drawLaneBuffPill + feathered vertical gradients
-      const drawTerrainMatch = engineSrc.match(/private drawArenaTerrain[\s\S]*?(?=\n  private drawLaneBuffPill)/);
+      // drawArenaTerrain() zero unconditional lane chevrons + zero overlapping y=780 drawLaneBuffPill + feathered vertical gradients
+      const drawTerrainMatch = engineSrc.match(/private drawArenaTerrain[\s\S]*?(?=\n  private drawRiverAndBridges)/);
       const drawTerrainSrc = drawTerrainMatch ? drawTerrainMatch[0] : '';
       softAssert(Boolean(drawTerrainSrc), 'Could not locate drawArenaTerrain in expeditionEngine.ts');
       softAssert(
-        drawTerrainSrc.includes('drawLaneBuffPill') &&
+        !drawTerrainSrc.includes('drawLaneBuffPill') &&
+          !engineSrc.includes('private drawLaneBuffPill') &&
           !/cy\s*=\s*DEPLOY_MAX_Y/.test(drawTerrainSrc) &&
           !/lineTo\(lx\s*\+\s*18/.test(drawTerrainSrc),
-        'drawArenaTerrain() must keep drawLaneBuffPill and must NOT draw unconditional lane chevrons'
+        'drawArenaTerrain() must NOT draw overlapping y=780 drawLaneBuffPill or unconditional lane chevrons'
+      );
+      const drawMechGroundMatch = engineSrc.match(/private drawArenaMechanicsGround[\s\S]*?(?=\n  private drawVolatileKeg)/);
+      const drawMechGroundSrc = drawMechGroundMatch ? drawMechGroundMatch[0] : '';
+      softAssert(
+        drawMechGroundSrc.includes("mechId === 'arcane_leyline'") &&
+          drawMechGroundSrc.includes('this.getLaneX(lane, 740)') &&
+          drawMechGroundSrc.includes('const ly = 740') &&
+          drawMechGroundSrc.includes('HASTE RUNE') &&
+          drawMechGroundSrc.includes('WARD RUNE'),
+        'drawArenaMechanicsGround() must render arcane_leyline y=740 rune pills'
       );
       softAssert(
         !/rgba\(\s*10\s*,\s*12\s*,\s*16\s*,\s*0\.36\s*\)/.test(drawTerrainSrc) &&
@@ -2212,6 +2269,215 @@ async function main() {
       softAssert(
         pkgSrc.includes('vite --host 0.0.0.0') && pkgSrc.includes('vite preview --host 0.0.0.0'),
         'package.json must preserve --host 0.0.0.0 on dev and preview scripts'
+      );
+    });
+
+    // -------------------------------------------------------------------------
+    // 15. 5-Track Update Contracts (R1–R4: CloudCurtain, Factions, Heroes & 2-Col Sheet)
+    // -------------------------------------------------------------------------
+    await runSuite('15. 5-Track R1–R4 Contracts (Loading, Factions, Heroes Split & 2-Col Upgrade Sheet)', async () => {
+      const spritesMod = await vite.ssrLoadModule('/src/game/sprites.ts');
+      const animMod = await vite.ssrLoadModule('/src/game/animator.ts');
+      const castleSceneMod = await vite.ssrLoadModule('/src/game/castleScene.ts');
+      const engineMod = await vite.ssrLoadModule('/src/game/expeditionEngine.ts');
+      const saveMod = await vite.ssrLoadModule('/src/game/saveSchema.ts');
+      const dataMod = await vite.ssrLoadModule('/src/game/data.ts');
+      const kwMod = await vite.ssrLoadModule('/src/ui/decreeKeywords.tsx');
+
+      const {
+        SPRITE_KEYS,
+        WORLD_THUMB_KEYS,
+        getPrimaryBattlefrontId,
+        getBootCriticalKeys,
+        spriteRegistry,
+      } = spritesMod;
+      const {
+        isOutlinedSheetCached,
+        prewarmOutlinedSheetsAsync,
+        clearTintedSheetCache,
+      } = animMod;
+      const { prewarmCastleBaseShadowsAsync } = castleSceneMod;
+      const { collectArenaOutlineSpecs } = engineMod;
+      const {
+        ALL_FACTION_IDS,
+        ALL_COMMANDER_IDS,
+        ALL_CARD_IDS,
+        createDefaultSave,
+      } = saveMod;
+      const { FACTION_DEFS, CARD_DEFS, getCardStatsAtLevel } = dataMod;
+      const { DECREE_KEYWORD_COLORS } = kwMod;
+
+      const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+      const cloudTsxSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CloudCurtain.tsx'), 'utf8');
+      const cloudCssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CloudCurtain.css'), 'utf8');
+      const audioSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/audio.ts'), 'utf8');
+      const animSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/animator.ts'), 'utf8');
+      const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+      const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+      const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+      const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+
+      // Track 1: Sprites, IdleAssetUnpacker, async prewarming, audio boot prefetch, CloudCurtain
+      softAssert(SPRITE_KEYS.length === 220, `SPRITE_KEYS.length expected 220, got ${SPRITE_KEYS.length}`);
+      softAssert(
+        typeof spriteRegistry.enqueueIdlePreload === 'function' &&
+          typeof spriteRegistry.setIdlePreloadPaused === 'function',
+        'SpriteRegistry must expose IdleAssetUnpacker methods enqueueIdlePreload & setIdlePreloadPaused'
+      );
+      const bootIcons = getBootCriticalKeys(createDefaultSave()).filter((k) => k.startsWith('icon_'));
+      softAssert(bootIcons.length === 48, `getBootCriticalKeys must include all 48 UI icons, got ${bootIcons.length}`);
+
+      const defaultSave = createDefaultSave();
+      softAssert(getPrimaryBattlefrontId(defaultSave) === 'elven_greatwood', 'Default primary battlefront must be elven_greatwood');
+      const activeRunSave = { ...defaultSave, activeRun: { ...defaultSave.activeRun, expeditionId: 'orc_war_marsh', waveNumber: 5, startWave: 1, keepHp: 500, keepMaxHp: 1000, ownedPerks: {}, harvested: { coins: 0, wood: 0, stone: 0, gems: 0 }, runScore: 0, enemiesKilled: 0 } };
+      softAssert(getPrimaryBattlefrontId(activeRunSave) === 'orc_war_marsh', 'getPrimaryBattlefrontId must prioritize resumable activeRun');
+
+      softAssert(
+        typeof isOutlinedSheetCached === 'function' &&
+          typeof prewarmOutlinedSheetsAsync === 'function' &&
+          typeof prewarmCastleBaseShadowsAsync === 'function' &&
+          typeof collectArenaOutlineSpecs === 'function' &&
+          typeof clearTintedSheetCache === 'function',
+        'Track 1 async prewarm & outline spec functions must be exported'
+      );
+      softAssert(
+        /export function clearTintedSheetCache\(\):\s*void\s*\{\s*tintSheetCache\.clear\(\);\s*\}/.test(animSrc),
+        'clearTintedSheetCache() must clear tintSheetCache ONLY while preserving outlinedSheetCache'
+      );
+      softAssert(
+        audioSrc.includes('preloadAudioForBoot') &&
+          audioSrc.includes('OfflineAudioContext') &&
+          audioSrc.includes('rawAudioBuffers'),
+        'audio.ts must implement preloadAudioForBoot with OfflineAudioContext & rawAudioBuffers'
+      );
+      softAssert(
+        cloudTsxSrc.includes('export const CloudCurtain') &&
+          cloudTsxSrc.includes('cloud-reveal-overlay') &&
+          cloudTsxSrc.includes("BANK_PUFF_CLASSES = ['cloud-puff-1', 'cloud-puff-2', 'cloud-puff-3', 'cloud-puff-4']") &&
+          cloudCssSrc.includes('.cloud-reveal-overlay.is-parting') &&
+          cloudCssSrc.includes('pointer-events: none') &&
+          cloudCssSrc.includes('prefers-reduced-motion: reduce'),
+        'CloudCurtain.tsx & CloudCurtain.css must define CloudCurtain, 8 cloud puffs, parting pointer-events: none, and reduced-motion'
+      );
+      softAssert(
+        appSrc.includes('CloudCurtain') &&
+          appSrc.includes('Loading Citadel & Troops...') &&
+          appSrc.includes('Tuning Royal Audio...') &&
+          appSrc.includes('Forging Shields & Shadows...') &&
+          appSrc.includes('Opening Citadel Gates...') &&
+          appSrc.includes('Preparing Battlefield...') &&
+          appSrc.includes('enqueueIdlePreload') &&
+          appSrc.includes('setIdlePreloadPaused'),
+        'App.tsx must wire CloudCurtain, multi-stage boot labels, conditional world warm curtain, and idle unpacker pause/enqueue'
+      );
+      softAssert(
+        castleHudSrc.includes('WORLD_THUMB_KEYS[expId]') &&
+          castleHudSrc.includes("startingExpedition ? 'Preparing...' : 'Start Wave 1 Battle"),
+        'CastleHUD.tsx must use WORLD_THUMB_KEYS[expId] for Worlds cards and Preparing... label on Tutorial start'
+      );
+
+      // Track 2: World-aligned faction order, canonical palette, keywords, CSS frames & decree chip
+      softAssert(
+        JSON.stringify(ALL_FACTION_IDS) === JSON.stringify(['crownward', 'sylvan', 'solar', 'orcs', 'pyre']),
+        `ALL_FACTION_IDS world-aligned order mismatch: ${JSON.stringify(ALL_FACTION_IDS)}`
+      );
+      softAssert(
+        JSON.stringify(ALL_COMMANDER_IDS) ===
+          JSON.stringify(['monarch', 'aurelia', 'lyra', 'oakheart', 'leos', 'solon', 'grimgut', 'tinkerspark', 'ignis', 'vex']),
+        `ALL_COMMANDER_IDS world-aligned order mismatch: ${JSON.stringify(ALL_COMMANDER_IDS)}`
+      );
+      const factionOrderSeen = [];
+      for (const cid of ALL_CARD_IDS) {
+        const f = CARD_DEFS[cid].faction;
+        if (factionOrderSeen[factionOrderSeen.length - 1] !== f) factionOrderSeen.push(f);
+      }
+      softAssert(
+        JSON.stringify(factionOrderSeen) === JSON.stringify(ALL_FACTION_IDS),
+        `ALL_CARD_IDS must be grouped in world-aligned faction order, got ${JSON.stringify(factionOrderSeen)}`
+      );
+      const expectedPalette = {
+        crownward: { accentColor: '#4aa8ff', textColor: '#6ec0ff' },
+        sylvan: { accentColor: '#34d399', textColor: '#4ee5ad' },
+        solar: { accentColor: '#f5b942', textColor: '#ffd066' },
+        orcs: { accentColor: '#c8523b', textColor: '#e6765f' },
+        pyre: { accentColor: '#b388ff', textColor: '#c8a6ff' },
+      };
+      for (const [fid, exp] of Object.entries(expectedPalette)) {
+        const fdef = FACTION_DEFS[fid];
+        softAssert(
+          fdef.accentColor === exp.accentColor && fdef.textColor === exp.textColor,
+          `FACTION_DEFS.${fid} palette mismatch: got ${fdef.accentColor}/${fdef.textColor}`
+        );
+        softAssert(
+          castleHudSrc.includes(`accent: '${exp.accentColor}'`) || fid === 'crownward',
+          `CastleHUD.tsx WORLD_BIOME_THEME missing canonical accent ${exp.accentColor} for ${fid}`
+        );
+      }
+      for (const cid of ALL_CARD_IDS) {
+        const cdef = CARD_DEFS[cid];
+        softAssert(
+          cdef.accentColor === FACTION_DEFS[cdef.faction].accentColor,
+          `CARD_DEFS.${cid}.accentColor (${cdef.accentColor}) must equal FACTION_DEFS.${cdef.faction}.accentColor (${FACTION_DEFS[cdef.faction].accentColor})`
+        );
+      }
+      softAssert(
+        DECREE_KEYWORD_COLORS.entity === '#cbd5e1' &&
+          DECREE_KEYWORD_COLORS.faction_crownward === '#6ec0ff' &&
+          DECREE_KEYWORD_COLORS.faction_sylvan === '#4ee5ad' &&
+          DECREE_KEYWORD_COLORS.faction_solar === '#ffd066' &&
+          DECREE_KEYWORD_COLORS.faction_orcs === '#e6765f' &&
+          DECREE_KEYWORD_COLORS.faction_pyre === '#c8a6ff',
+        `decreeKeywords.tsx canonical colors mismatch: ${JSON.stringify(DECREE_KEYWORD_COLORS)}`
+      );
+      softAssert(
+        cssSrc.includes('.faction-frame-crownward') &&
+          cssSrc.includes('.faction-frame-sylvan') &&
+          cssSrc.includes('.faction-frame-solar') &&
+          cssSrc.includes('.faction-frame-orcs') &&
+          cssSrc.includes('.faction-frame-pyre') &&
+          cssSrc.includes('.shop-card-equipped-badge') &&
+          !/\.shop-card\.in-deck\s*\{[^}]*border-color:\s*rgba\(\s*82\s*,\s*169/.test(cssSrc) &&
+          expHudSrc.includes('perk-faction-chip') &&
+          expHudSrc.includes('showFactionCrest') &&
+          expHudSrc.includes('showFactionFrame'),
+        'styles.css & ExpeditionHUD.tsx must define faction frames, equipped check badge, no blue border overwrite, and decree header faction chip'
+      );
+
+      // Track 3: Heroes / Armory Split
+      softAssert(
+        /<GameIcon id="swords" size=\{18\} \/>\s*Heroes/.test(castleHudSrc) &&
+          !/<GameIcon id="swords" size=\{18\} \/>\s*Armory/.test(castleHudSrc),
+        'Citadel bottom dock button must be renamed from Armory to Heroes'
+      );
+
+      // Track 4: Role Icons, Combined Squad Stats, 5-Star Pips, 2-Column Upgrade Sheet & Non-Doubling Buildings
+      softAssert(
+        castleHudSrc.includes('function getCardRoleIcon') &&
+          castleHudSrc.includes("return 'heal_gold'") &&
+          castleHudSrc.includes("dmgLabel: isHealer ? 'Heal' : 'DMG'") &&
+          castleHudSrc.includes("dpsLabel: isHealer ? 'HPS' : 'DPS'") &&
+          castleHudSrc.includes('totalHp') &&
+          castleHudSrc.includes('totalDmg') &&
+          castleHudSrc.includes('card-star-pips') &&
+          castleHudSrc.includes('shop-card-count-badge') &&
+          castleHudSrc.includes('shop-card-upgrade-pip') &&
+          castleHudSrc.includes('card-upgrade-table') &&
+          castleHudSrc.includes('★★★★★ MAX LEVEL') &&
+          castleHudSrc.includes('Unlocks Next!'),
+        'CastleHUD.tsx must implement getCardRoleIcon, royal_cleric Heal/HPS, combined squad stats, 5-star pips, portrait ×N, ↑ pip, and 2-col upgrade sheet'
+      );
+      softAssert(
+        !engineSrc.includes('elfLv5Spd'),
+        'expeditionEngine.ts spawnPlayerBuilding() must not double-apply elfLv5Spd (handled by getCardStatsAtLevel)'
+      );
+      const shrineLv5 = getCardStatsAtLevel('human_shrine', 5);
+      const watchLv5 = getCardStatsAtLevel('elf_watchtower', 5);
+      const turretLv5 = getCardStatsAtLevel('spartan_turret', 5);
+      softAssert(
+        shrineLv5.attackRange === Math.round(CARD_DEFS.human_shrine.attackRange * 1.25) &&
+          Math.abs(watchLv5.attackCooldown - CARD_DEFS.elf_watchtower.attackCooldown / 1.25) < 1e-6 &&
+          turretLv5.splashRadius === Math.round((CARD_DEFS.spartan_turret.splashRadius ?? 0) * 1.25),
+        'getCardStatsAtLevel Lv.5 must include human_shrine range, elf_watchtower cooldown, and spartan_turret splashRadius bonuses'
       );
     });
   } finally {

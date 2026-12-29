@@ -1,6 +1,13 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  isOutlinedSheetCached,
+  prewarmOutlinedSheetsAsync,
+} from './game/animator';
 import { soundEngine } from './game/audio';
-import { CastleDioramaEngine, prewarmCastleBaseShadows } from './game/castleScene';
+import {
+  CastleDioramaEngine,
+  prewarmCastleBaseShadowsAsync,
+} from './game/castleScene';
 import {
   CARD_DEFS,
   CASTLE_BUILDINGS,
@@ -15,6 +22,7 @@ import {
   WORLD_ORDER,
 } from './game/data';
 import {
+  collectArenaOutlineSpecs,
   ExpeditionEngine,
   ExpeditionHudSnapshot,
   ExpeditionResult,
@@ -43,12 +51,14 @@ import {
 import {
   getBootCriticalKeys,
   getBuildingTierKey,
-  getDeferredUiIconKeys,
   getFactionSpriteKeys,
+  getPrimaryBattlefrontId,
+  SPRITE_KEYS,
   spriteRegistry,
 } from './game/sprites';
 import { ytPlayables } from './platform/ytPlayables';
 import { CastleHUD } from './ui/CastleHUD';
+import { CloudCurtain, CloudCurtainMode } from './ui/CloudCurtain';
 import { CardPortrait, CommanderPortrait, ExpeditionHUD } from './ui/ExpeditionHUD';
 import { HowToPlayModal } from './ui/HowToPlayModal';
 import { renderHighlightedDecreeDesc } from './ui/decreeKeywords';
@@ -108,10 +118,16 @@ function computeSmartNextStep(
     if (!cost || !canAffordCost(save.resources, cost)) continue;
     const nextLv = lv + 1;
     let subtitle = def.shortRole;
-    if (id === 'keep' && nextLv === 2) {
-      subtitle = 'Unlocks Royal Treasury & Royal Forge (+15% Keep HP)';
-    } else if (id === 'keep' && nextLv === 3) {
-      subtitle = "Unlocks Masons' Guild & Arcane Spire (+30% Keep HP)";
+    if (id === 'keep') {
+      if (nextLv === 2) {
+        subtitle = 'Unlocks Royal Treasury, Royal Forge & Uncommon Decrees (+15% Keep HP)';
+      } else if (nextLv === 3) {
+        subtitle = "Unlocks Masons' Guild, Arcane Spire & Rare Decrees (+30% Keep HP)";
+      } else if (nextLv === 4) {
+        subtitle = 'Unlocks Epic Decrees & +50% Keep HP (+1.5 Mana)';
+      } else if (nextLv === 5) {
+        subtitle = 'Unlocks Heroic Decrees & +75% Keep HP (+2.0 Mana)';
+      }
     }
     return {
       title: `Upgrade ${def.name} to Lv.${nextLv}`,
@@ -226,10 +242,45 @@ const StudioRouteShell: React.FC = () => {
   );
 };
 
+function waitAnimationFrames(count: number): Promise<void> {
+  return new Promise((resolve) => {
+    let remaining = Math.max(1, count);
+    const step = () => {
+      remaining--;
+      if (remaining <= 0) {
+        resolve();
+      } else if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(step);
+      } else {
+        setTimeout(step, 16);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(step);
+    } else {
+      setTimeout(step, 16);
+    }
+  });
+}
+
+function prefersReducedMotionEnabled(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 const GameApp: React.FC = () => {
   const [bootReady, setBootReady] = useState(false);
   const [bootProgress, setBootProgress] = useState(0);
-  const [cloudRevealActive, setCloudRevealActive] = useState(false);
+  const [bootStageLabel, setBootStageLabel] = useState('Loading Citadel & Troops...');
+  const [cloudCurtain, setCloudCurtain] = useState<{
+    mode: CloudCurtainMode;
+    label?: string;
+    progress?: number;
+  } | null>(null);
+  const cloudPartTimerRef = useRef<number | null>(null);
   const [save, setSave] = useState<SaveDataV1>(() => createDefaultSave());
   const [ytAudioEnabled, setYtAudioEnabled] = useState(true);
   const [systemPaused, setSystemPaused] = useState(false);
@@ -286,7 +337,7 @@ const GameApp: React.FC = () => {
   const expCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const expEngineRef = useRef<ExpeditionEngine | null>(null);
 
-  // Boot lifecycle: firstFrameReady -> loadData -> Tier 0 boot-critical sprites -> gameReady -> Tier 1 background worlds
+  // Boot lifecycle: firstFrameReady -> loadData -> boot-critical sprites -> audio -> shadows & outlines -> CloudCurtain reveal -> idle unpacker
   useEffect(() => {
     ytPlayables.signalFirstFrameReady();
 
@@ -300,21 +351,55 @@ const GameApp: React.FC = () => {
     });
 
     let cancelled = false;
-    let tier1TimerId: number | null = null;
+    let idleStartTimerId: number | null = null;
+    const enqueueRemainingIdleAssets = (loadedSave: SaveDataV1) => {
+      if (cancelled) return;
+      const bootSet = new Set<string>(getBootCriticalKeys(loadedSave));
+      const remaining = SPRITE_KEYS.filter((k) => !bootSet.has(k));
+      if (remaining.length > 0) {
+        spriteRegistry.enqueueIdlePreload(remaining, { decode: false });
+      }
+    };
+
     void (async () => {
+      setBootStageLabel('Loading Citadel & Troops...');
       const loadedSave = await ytPlayables.initAndLoadSave();
       if (cancelled) return;
 
+      const bootKeys = getBootCriticalKeys(loadedSave);
       await spriteRegistry.preloadKeys(
-        getBootCriticalKeys(loadedSave),
+        bootKeys,
         (ratio) => {
-          if (!cancelled) setBootProgress(Math.round(ratio * 90));
+          if (!cancelled) setBootProgress(Math.round(ratio * 50));
         },
         { decode: true }
       );
       if (cancelled) return;
-      prewarmCastleBaseShadows(loadedSave);
-      if (!cancelled) setBootProgress(100);
+
+      setBootStageLabel('Tuning Royal Audio...');
+      setBootProgress(50);
+      await soundEngine.preloadAudioForBoot((ratio) => {
+        if (!cancelled) setBootProgress(50 + Math.round(ratio * 22));
+      });
+      if (cancelled) return;
+
+      setBootStageLabel('Forging Shields & Shadows...');
+      setBootProgress(72);
+      const primaryWorldId = getPrimaryBattlefrontId(loadedSave);
+      const outlineSpecs = collectArenaOutlineSpecs(primaryWorldId, loadedSave);
+      await prewarmCastleBaseShadowsAsync(loadedSave, (ratio) => {
+        if (!cancelled) setBootProgress(72 + Math.round(ratio * 10));
+      });
+      if (cancelled) return;
+      await prewarmOutlinedSheetsAsync(outlineSpecs, (ratio) => {
+        if (!cancelled) setBootProgress(82 + Math.round(ratio * 13));
+      });
+      if (cancelled) return;
+
+      setBootStageLabel('Opening Citadel Gates...');
+      setBootProgress(100);
+      await waitAnimationFrames(1);
+      if (cancelled) return;
 
       const audioOn = ytPlayables.isAudioEnabled();
       setYtAudioEnabled(audioOn);
@@ -323,50 +408,52 @@ const GameApp: React.FC = () => {
       soundEngine.setUserSfxMuted(loadedSave.userSfxMuted);
       setSave(loadedSave);
       ytPlayables.sendScore(computeKingdomScore(loadedSave));
-      const prefersReducedMotion =
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!prefersReducedMotion) {
-        setCloudRevealActive(true);
-      }
+
+      setCloudCurtain({ mode: 'closed' });
       setBootReady(true);
       ytPlayables.signalGameReady();
 
-      // Tier 1: defer & serialize background preload of deferred UI icons & unlocked worlds so startup stays smooth
-      tier1TimerId = window.setTimeout(() => {
-        void (async () => {
-          await spriteRegistry.preloadKeys(getDeferredUiIconKeys(), undefined, {
-            concurrency: 3,
-            decode: false,
-          });
-          const unlockedWorlds = WORLD_ORDER.filter((expId) =>
-            isWorldUnlocked(expId, loadedSave.expeditionBestWave)
-          ).reverse();
-          for (const expId of unlockedWorlds) {
-            if (cancelled) return;
-            await spriteRegistry.preloadWorld(expId, loadedSave, undefined, {
-              concurrency: 3,
-              decode: false,
-            });
-          }
-        })();
-      }, 1500);
+      await waitAnimationFrames(2);
+      if (cancelled) return;
+
+      if (prefersReducedMotionEnabled()) {
+        setCloudCurtain(null);
+        enqueueRemainingIdleAssets(loadedSave);
+      } else {
+        setCloudCurtain({ mode: 'parting' });
+        if (cloudPartTimerRef.current !== null) {
+          window.clearTimeout(cloudPartTimerRef.current);
+        }
+        cloudPartTimerRef.current = window.setTimeout(() => {
+          cloudPartTimerRef.current = null;
+          setCloudCurtain(null);
+          enqueueRemainingIdleAssets(loadedSave);
+        }, 950);
+        // Fallback safety in case timer is inspected
+        idleStartTimerId = window.setTimeout(() => {
+          enqueueRemainingIdleAssets(loadedSave);
+        }, 1050);
+      }
     })();
 
     return () => {
       cancelled = true;
-      if (tier1TimerId !== null) window.clearTimeout(tier1TimerId);
+      if (idleStartTimerId !== null) window.clearTimeout(idleStartTimerId);
+      if (cloudPartTimerRef.current !== null) {
+        window.clearTimeout(cloudPartTimerRef.current);
+        cloudPartTimerRef.current = null;
+      }
       unsubAudio();
       unsubPause();
     };
   }, []);
 
+  // Auto-pause idle background asset unpacking during active combat waves
   useEffect(() => {
-    if (!cloudRevealActive) return;
-    const t = window.setTimeout(() => setCloudRevealActive(false), 820);
-    return () => window.clearTimeout(t);
-  }, [cloudRevealActive]);
+    spriteRegistry.setIdlePreloadPaused(
+      scene === 'expedition' && expeditionHud?.phase === 'wave'
+    );
+  }, [scene, expeditionHud?.phase]);
 
   // Keep split Music & SFX mute state synced to soundEngine on save changes
   useEffect(() => {
@@ -1118,20 +1205,82 @@ const GameApp: React.FC = () => {
     startingExpeditionRef.current = true;
     setStartingExpedition(true);
     try {
-      if (!spriteRegistry.isWorldPreloaded(id, curSave)) {
-        await Promise.race([
-          spriteRegistry.preloadWorld(id, curSave),
-          new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-        ]);
+      const outlineSpecs = collectArenaOutlineSpecs(id, curSave);
+      const needsWorldWarm =
+        !spriteRegistry.isWorldPreloaded(id, curSave) ||
+        outlineSpecs.some((s) => !isOutlinedSheetCached(s.spriteKey, s.team, s.frameCount));
+
+      if (needsWorldWarm) {
+        if (cloudPartTimerRef.current !== null) {
+          window.clearTimeout(cloudPartTimerRef.current);
+          cloudPartTimerRef.current = null;
+        }
+        const reduced = prefersReducedMotionEnabled();
+        setCloudCurtain({
+          mode: 'closing',
+          label: 'Preparing Battlefield...',
+          progress: 0,
+        });
+
+        const minBeatPromise = reduced
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => setTimeout(resolve, 320));
+
+        const warmWork = async () => {
+          if (!spriteRegistry.isWorldPreloaded(id, curSave)) {
+            await Promise.race([
+              spriteRegistry.preloadWorld(id, curSave, (ratio) => {
+                setCloudCurtain((prev) =>
+                  prev && prev.mode === 'closing'
+                    ? { ...prev, progress: Math.round(ratio * 70) }
+                    : prev
+                );
+              }),
+              new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+            ]);
+          }
+          spriteRegistry.evictInactiveWorldBgs(id);
+          await prewarmOutlinedSheetsAsync(outlineSpecs, (ratio) => {
+            setCloudCurtain((prev) =>
+              prev && prev.mode === 'closing'
+                ? { ...prev, progress: 70 + Math.round(ratio * 30) }
+                : prev
+            );
+          });
+        };
+
+        await Promise.all([minBeatPromise, warmWork()]);
+
+        runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
+        setUnlockModalData(null);
+        soundEngine.playWaveStart();
+        setSelectedLockedFaction(null);
+        setOpenCardsFactionReq(null);
+        setUserPaused(false);
+        setActiveExpedition({ id, startWave, resumeCheckpoint });
+        setScene('expedition');
+
+        await waitAnimationFrames(2);
+        if (reduced) {
+          setCloudCurtain(null);
+        } else {
+          setCloudCurtain({ mode: 'parting' });
+          cloudPartTimerRef.current = window.setTimeout(() => {
+            cloudPartTimerRef.current = null;
+            setCloudCurtain(null);
+          }, 950);
+        }
+      } else {
+        spriteRegistry.evictInactiveWorldBgs(id);
+        runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
+        setUnlockModalData(null);
+        soundEngine.playWaveStart();
+        setSelectedLockedFaction(null);
+        setOpenCardsFactionReq(null);
+        setUserPaused(false);
+        setActiveExpedition({ id, startWave, resumeCheckpoint });
+        setScene('expedition');
       }
-      runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
-      setUnlockModalData(null);
-      soundEngine.playWaveStart();
-      setSelectedLockedFaction(null);
-      setOpenCardsFactionReq(null);
-      setUserPaused(false);
-      setActiveExpedition({ id, startWave, resumeCheckpoint });
-      setScene('expedition');
     } finally {
       startingExpeditionRef.current = false;
       setStartingExpedition(false);
@@ -1169,7 +1318,7 @@ const GameApp: React.FC = () => {
         <h1 className="title-serif" style={{ fontSize: 32 }}>
           CROWNWARD
         </h1>
-        <div className="muted-text">Raising the Royal Bastion...</div>
+        <div className="muted-text boot-stage-label">{bootStageLabel}</div>
         <div className="boot-bar">
           <div className="boot-bar-fill" style={{ width: `${bootProgress}%` }} />
         </div>
@@ -1273,12 +1422,13 @@ const GameApp: React.FC = () => {
         </>
       )}
 
-      {/* Zero-asset CSS cloud-parting reveal after initial boot */}
-      {cloudRevealActive && (
-        <div className="cloud-reveal-overlay" aria-hidden="true">
-          <div className="cloud-bank cloud-bank-left" />
-          <div className="cloud-bank cloud-bank-right" />
-        </div>
+      {/* Asymmetric Cartoon Cloud Curtain for Boot Reveal & Non-Warmed World Switches */}
+      {cloudCurtain && (
+        <CloudCurtain
+          mode={cloudCurtain.mode}
+          label={cloudCurtain.label}
+          progress={cloudCurtain.progress}
+        />
       )}
 
       {/* Celebratory "New Unlock!" Modal */}

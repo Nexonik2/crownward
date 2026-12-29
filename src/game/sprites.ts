@@ -8,6 +8,8 @@ import {
   getCastleBuildingSpriteKey,
   getEnemyGateSpriteKey,
   isBuildingUnlocked,
+  isWorldUnlocked,
+  WORLD_ORDER,
 } from './data';
 import type {
   CastleBuildingId,
@@ -104,6 +106,10 @@ export const SPRITE_KEYS = [
   'bg_orc_war_marsh',
   'bg_wizard_ember_spire',
   'bg_citadel_hub',
+  'thumb_elven_greatwood',
+  'thumb_spartan_sun_gorge',
+  'thumb_orc_war_marsh',
+  'thumb_wizard_ember_spire',
   'bldg_human_shrine',
   'bldg_orc_hut',
   'bldg_elf_watchtower',
@@ -239,7 +245,28 @@ export type SpriteKey = (typeof SPRITE_KEYS)[number];
 
 const SPRITE_KEY_SET = new Set<string>(SPRITE_KEYS);
 const PRELOAD_CONCURRENCY = 12;
+const IDLE_CONCURRENCY = 2;
 const RETRY_DELAYS_MS = [250, 700] as const;
+
+export const WORLD_THUMB_KEYS: Record<ExpeditionId, SpriteKey> = {
+  elven_greatwood: 'thumb_elven_greatwood',
+  spartan_sun_gorge: 'thumb_spartan_sun_gorge',
+  orc_war_marsh: 'thumb_orc_war_marsh',
+  wizard_ember_spire: 'thumb_wizard_ember_spire',
+};
+
+export function getPrimaryBattlefrontId(save: SaveDataV1): ExpeditionId {
+  if (save.activeRun && EXPEDITIONS[save.activeRun.expeditionId]) {
+    return save.activeRun.expeditionId;
+  }
+  for (let i = WORLD_ORDER.length - 1; i >= 0; i--) {
+    const id = WORLD_ORDER[i];
+    if (isWorldUnlocked(id, save.expeditionBestWave)) {
+      return id;
+    }
+  }
+  return 'elven_greatwood';
+}
 
 const FACTION_HALL_SPRITE_KEYS: Record<FactionId, SpriteKey> = {
   crownward: 'bldg_human_shrine',
@@ -270,31 +297,8 @@ const WORLD_BG_KEYS: Record<ExpeditionId, SpriteKey> = {
   wizard_ember_spire: 'bg_wizard_ember_spire',
 };
 
-const BOOT_CRITICAL_ICONS: readonly SpriteKey[] = [
-  'icon_coins',
-  'icon_wood',
-  'icon_stone',
-  'icon_gems',
-  'icon_gear',
-  'icon_cards',
-  'icon_swords',
-  'icon_map',
-  'icon_crown',
-  'icon_trophy',
-  'icon_lock',
-  'icon_unlock',
-  'icon_keep',
-  'icon_shield',
-  'icon_mana',
-  'icon_wave',
-];
-
-const BOOT_CRITICAL_ICON_SET = new Set<string>(BOOT_CRITICAL_ICONS);
-
 export function getDeferredUiIconKeys(): SpriteKey[] {
-  return SPRITE_KEYS.filter(
-    (key) => key.startsWith('icon_') && !BOOT_CRITICAL_ICON_SET.has(key)
-  );
+  return [];
 }
 
 function toUniqueSpriteKeys(candidates: readonly (string | undefined | null)[]): SpriteKey[] {
@@ -322,7 +326,10 @@ export function getFactionSpriteKeys(factionId: FactionId): SpriteKey[] {
       card.walkSpriteKey,
       card.attackSpriteKey,
       card.spellSpriteKey,
-      card.buildingSpriteKey
+      card.buildingSpriteKey,
+      card.fallbackWalkKey,
+      card.fallbackAttackKey,
+      card.buildingFallbackSpriteKey
     );
   }
   for (const cmd of Object.values(COMMANDER_DEFS)) {
@@ -339,13 +346,24 @@ export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
     'npc_villager_b_walk',
     'npc_sheep_walk',
     'npc_chicken_walk',
-    `${save.monarchGender}_${save.equippedKit}_ready`,
-    `${save.monarchGender}_walk`,
-    `weapon_${save.equippedKit}`,
+    'king_walk',
+    'queen_walk',
+    'king_crossbow_ready',
+    'king_longbow_ready',
+    'king_warstaff_ready',
+    'queen_crossbow_ready',
+    'queen_longbow_ready',
+    'queen_warstaff_ready',
+    'weapon_crossbow',
+    'weapon_longbow',
+    'weapon_warstaff',
+    'weapon_quiver',
+    'gate_sylvan',
+    'gate_solar',
+    'gate_orcs',
+    'gate_pyre',
+    ...Object.values(WORLD_THUMB_KEYS),
   ];
-  if (save.equippedKit === 'longbow') {
-    keys.push('weapon_quiver');
-  }
 
   for (const id of Object.keys(CASTLE_BUILDINGS) as CastleBuildingId[]) {
     if (isBuildingUnlocked(id, save)) {
@@ -357,25 +375,36 @@ export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
     keys.push(FACTION_HALL_SPRITE_KEYS[factionId]);
   }
 
-  for (const cardId of save.equippedDeck) {
+  for (const key of SPRITE_KEYS) {
+    if (key.startsWith('icon_')) {
+      keys.push(key);
+    }
+  }
+
+  const cardSet = new Set([...save.unlockedCards, ...save.equippedDeck]);
+  for (const cardId of cardSet) {
     const card = CARD_DEFS[cardId];
     if (!card) continue;
     keys.push(
       card.walkSpriteKey,
       card.attackSpriteKey,
       card.spellSpriteKey,
-      card.buildingSpriteKey
+      card.buildingSpriteKey,
+      card.fallbackWalkKey,
+      card.fallbackAttackKey,
+      card.buildingFallbackSpriteKey
     );
   }
 
-  const cmd = COMMANDER_DEFS[save.equippedCommander];
-  if (cmd?.portraitSpriteKey) {
-    keys.push(cmd.portraitSpriteKey);
+  const cmdSet = new Set([...save.unlockedCommanders, save.equippedCommander]);
+  for (const cmdId of cmdSet) {
+    const cmd = COMMANDER_DEFS[cmdId];
+    if (cmd?.portraitSpriteKey) {
+      keys.push(cmd.portraitSpriteKey);
+    }
   }
 
-  for (const key of BOOT_CRITICAL_ICONS) {
-    keys.push(key);
-  }
+  keys.push(...getWorldSpriteKeys(getPrimaryBattlefrontId(save), save));
 
   return toUniqueSpriteKeys(keys);
 }
@@ -411,11 +440,146 @@ export function getWorldSpriteKeys(expeditionId: ExpeditionId, save: SaveDataV1)
   return toUniqueSpriteKeys(keys);
 }
 
+interface IdleQueueItem {
+  key: SpriteKey;
+  decode: boolean;
+}
+
 class SpriteRegistry {
   private images = new Map<string, HTMLImageElement>();
   private loadPromise: Promise<void> | null = null;
   private inFlight = new Map<string, Promise<void>>();
   private lazyAttempts = new Map<string, number>();
+
+  // IdleAssetUnpacker state
+  private idleQueue: IdleQueueItem[] = [];
+  private idleQueuedSet = new Set<string>();
+  private idlePaused = false;
+  private idleActiveCount = 0;
+  private idleHandle: { kind: 'idle' | 'timeout'; id: number } | null = null;
+
+  private cancelIdleHandle(): void {
+    if (!this.idleHandle || typeof window === 'undefined') return;
+    if (
+      this.idleHandle.kind === 'idle' &&
+      typeof window.cancelIdleCallback === 'function'
+    ) {
+      window.cancelIdleCallback(this.idleHandle.id);
+    } else if (typeof window.clearTimeout === 'function') {
+      window.clearTimeout(this.idleHandle.id);
+    }
+    this.idleHandle = null;
+  }
+
+  private scheduleIdleSlice(): void {
+    if (
+      this.idlePaused ||
+      this.idleHandle !== null ||
+      this.idleQueue.length === 0 ||
+      this.idleActiveCount >= IDLE_CONCURRENCY ||
+      typeof window === 'undefined'
+    ) {
+      return;
+    }
+
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(
+        (deadline) => {
+          this.idleHandle = null;
+          this.runIdleSlice(deadline);
+        },
+        { timeout: 250 }
+      );
+      this.idleHandle = { kind: 'idle', id };
+    } else if (typeof window.setTimeout === 'function') {
+      const id = window.setTimeout(() => {
+        this.idleHandle = null;
+        this.runIdleSlice();
+      }, 32);
+      this.idleHandle = { kind: 'timeout', id };
+    }
+  }
+
+  private runIdleSlice(deadline?: IdleDeadline): void {
+    if (this.idlePaused || this.idleQueue.length === 0) return;
+    let decodedThisSlice = false;
+    let launched = 0;
+
+    while (
+      !this.idlePaused &&
+      this.idleActiveCount < IDLE_CONCURRENCY &&
+      this.idleQueue.length > 0
+    ) {
+      if (launched > 0 && deadline && deadline.timeRemaining() < 2) {
+        break;
+      }
+      const next = this.idleQueue.shift()!;
+      this.idleQueuedSet.delete(next.key);
+      if (this.images.has(next.key)) continue;
+
+      const allowDecode = next.decode && !decodedThisSlice;
+      if (allowDecode) {
+        decodedThisSlice = true;
+      }
+
+      this.idleActiveCount++;
+      launched++;
+      void this.loadKey(next.key, 1, allowDecode).finally(() => {
+        this.idleActiveCount = Math.max(0, this.idleActiveCount - 1);
+        this.scheduleIdleSlice();
+      });
+    }
+
+    if (!this.idlePaused && this.idleQueue.length > 0 && this.idleActiveCount < IDLE_CONCURRENCY) {
+      this.scheduleIdleSlice();
+    }
+  }
+
+  private promoteIdleKeys(keys: readonly string[]): void {
+    if (this.idleQueue.length === 0) return;
+    let removedAny = false;
+    const targetSet = new Set(keys);
+    for (const k of targetSet) {
+      if (this.idleQueuedSet.has(k)) {
+        this.idleQueuedSet.delete(k);
+        removedAny = true;
+      }
+    }
+    if (removedAny) {
+      this.idleQueue = this.idleQueue.filter((item) => this.idleQueuedSet.has(item.key));
+    }
+  }
+
+  public enqueueIdlePreload(
+    keys: readonly string[],
+    options?: { decode?: boolean }
+  ): void {
+    const decode = Boolean(options?.decode);
+    for (const k of keys) {
+      if (!SPRITE_KEY_SET.has(k)) continue;
+      if (this.images.has(k)) continue;
+      if (this.idleQueuedSet.has(k)) {
+        if (decode) {
+          const item = this.idleQueue.find((q) => q.key === k);
+          if (item) item.decode = true;
+        }
+        continue;
+      }
+      this.idleQueuedSet.add(k);
+      this.idleQueue.push({ key: k as SpriteKey, decode });
+    }
+    this.scheduleIdleSlice();
+  }
+
+  public setIdlePreloadPaused(paused: boolean): void {
+    if (this.idlePaused === paused) return;
+    this.idlePaused = paused;
+    if (paused) {
+      this.cancelIdleHandle();
+    } else {
+      this.scheduleIdleSlice();
+    }
+  }
 
   private loadKey(key: string, maxRetries = 2, decodeOnLoad = false): Promise<void> {
     if (this.images.has(key)) return Promise.resolve();
@@ -481,6 +645,7 @@ class SpriteRegistry {
     onProgress?: (ratio: number) => void,
     options?: { concurrency?: number; decode?: boolean }
   ): Promise<void> {
+    this.promoteIdleKeys(keys);
     const pendingSet = new Set<string>();
     for (const k of keys) {
       if (SPRITE_KEY_SET.has(k) && !this.images.has(k)) {

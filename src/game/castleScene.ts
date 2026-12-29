@@ -57,10 +57,10 @@ interface FactionMonumentDef {
 
 const FACTION_MONUMENTS: Record<FactionId, FactionMonumentDef> = {
   crownward: { x: 645, y: 475, spriteKey: 'bldg_human_shrine', label: 'Humans', accentColor: '#4aa8ff', iconKey: 'icon_crown' },
-  sylvan: { x: 165, y: 1245, spriteKey: 'bldg_elf_watchtower', label: 'Elves', accentColor: '#4fd18a', iconKey: 'icon_leaf' },
+  sylvan: { x: 165, y: 1245, spriteKey: 'bldg_elf_watchtower', label: 'Elves', accentColor: '#34d399', iconKey: 'icon_leaf' },
   solar: { x: 445, y: 1210, spriteKey: 'bldg_spartan_turret', label: 'Spartans', accentColor: '#f5b942', iconKey: 'icon_sun' },
-  orcs: { x: 685, y: 1265, spriteKey: 'bldg_orc_hut', label: 'Orcs', accentColor: '#6ec44f', iconKey: 'icon_axe' },
-  pyre: { x: 315, y: 1415, spriteKey: 'bldg_wiz_manawell', label: 'Wizards', accentColor: '#ff7b3b', iconKey: 'icon_flame' },
+  orcs: { x: 685, y: 1265, spriteKey: 'bldg_orc_hut', label: 'Orcs', accentColor: '#c8523b', iconKey: 'icon_axe' },
+  pyre: { x: 315, y: 1415, spriteKey: 'bldg_wiz_manawell', label: 'Wizards', accentColor: '#b388ff', iconKey: 'icon_flame' },
 };
 
 const SHADOW_PAD = 10;
@@ -147,6 +147,57 @@ export function prewarmCastleBaseShadows(save: SaveDataV1): void {
     const sprite = spriteRegistry.get(monument.spriteKey);
     if (sprite) buildOrGetBaseShadowCanvas(sprite, monument.spriteKey);
   }
+}
+
+function yieldShadowFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 16);
+    }
+  });
+}
+
+export async function prewarmCastleBaseShadowsAsync(
+  save: SaveDataV1,
+  onProgress?: (ratio: number) => void,
+  budgetMs = 6
+): Promise<void> {
+  if (typeof document === 'undefined') {
+    onProgress?.(1);
+    return;
+  }
+  const keys: string[] = [];
+  for (const id of Object.keys(CASTLE_BUILDINGS) as CastleBuildingId[]) {
+    if (!isBuildingUnlocked(id, save)) continue;
+    keys.push(getCastleBuildingSpriteKey(id, save.castleLevels[id] ?? 1));
+  }
+  for (const factionId of save.unlockedFactions) {
+    const monument = FACTION_MONUMENTS[factionId];
+    if (monument) keys.push(monument.spriteKey);
+  }
+  const total = keys.length;
+  if (total === 0) {
+    onProgress?.(1);
+    return;
+  }
+
+  let sliceStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  for (let i = 0; i < total; i++) {
+    const key = keys[i];
+    if (!SHARED_BASE_SHADOW_CACHE.has(key)) {
+      const sprite = spriteRegistry.get(key);
+      if (sprite) buildOrGetBaseShadowCanvas(sprite, key);
+    }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - sliceStart >= budgetMs && i + 1 < total) {
+      onProgress?.((i + 1) / total);
+      await yieldShadowFrame();
+      sliceStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+  }
+  onProgress?.(1);
 }
 
 export type RoadNodeId =

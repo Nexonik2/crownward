@@ -207,8 +207,12 @@ async function main() {
       const audioMod = await vite.ssrLoadModule('/src/game/audio.ts');
       const castleSceneMod = await vite.ssrLoadModule('/src/game/castleScene.ts');
       const spritesMod = await vite.ssrLoadModule('/src/game/sprites.ts');
+      const animMod = await vite.ssrLoadModule('/src/game/animator.ts');
 
       const {
+        ALL_FACTION_IDS,
+        ALL_COMMANDER_IDS,
+        ALL_CARD_IDS,
         STARTER_FACTIONS,
         STARTER_COMMANDERS,
         STARTER_CARDS,
@@ -243,6 +247,9 @@ async function main() {
         getCheckpointBaselineSummary,
         formatCompactNumber,
         getLockedLaneForWave,
+        PERK_RARITY_ORDER,
+        getMaxDecreeRarityForKeepLevel,
+        clampDecreeRarity,
       } = dataMod;
       const {
         ExpeditionEngine,
@@ -449,16 +456,40 @@ async function main() {
           e40.destroy();
         }
 
-        // Wave 5: Miniboss must NOT grant gate immunity
+        // Wave 5: Miniboss must grant gate immunity pre-spawn & while alive, then unlock on death
         const save5 = createDefaultSave();
         const { engine: e5, getHud: hud5 } = createHeadlessEngine(ExpeditionEngine, save5, 'elven_greatwood', 5);
         try {
           check(e5.currentWave.isMiniboss === true && e5.currentWave.isBoss === false, 'W5 must be miniboss, not boss');
-          check(e5.isEnemyGateImmune() === false, 'W5 miniboss gate must NOT be immune at t=0');
-          check(hud5().gateImmune === false, 'W5 HUD gateImmune must be false');
-          const before = e5.gateHp;
+          stepSim(e5, 0.1, 0.05);
+          check(e5.pendingSpawns.some((ps) => ps.enemyType === 'boss'), 'W5 at t=0.1s must still have miniboss in pendingSpawns');
+          check(e5.isEnemyGateImmune() === true, 'W5 miniboss gate must be immune at t=0.1s pre-spawn');
+          check(hud5().gateImmune === true, 'W5 HUD gateImmune must be true pre-spawn');
+
+          const maxGate5 = e5.gateMaxHp;
+          e5.particles = [];
           e5.damageGate(100);
-          check(e5.gateHp === before - 100, `W5 miniboss gate must take normal damage (${before} -> ${e5.gateHp})`);
+          check(e5.gateHp === maxGate5, `W5 miniboss gate must block damage pre-spawn (${e5.gateHp}/${maxGate5})`);
+          check(
+            e5.particles.some((p) => p.text === 'IMMUNE! DEFEAT MINIBOSS'),
+            'W5 damageGate() while miniboss immune must emit IMMUNE! DEFEAT MINIBOSS alert'
+          );
+
+          // Advance past 2.0s so miniboss spawns
+          stepSim(e5, 2.2, 0.05);
+          const minibossesAlive = e5.units.filter((u) => u.team === 'enemy' && u.isBoss && u.hp > 0);
+          check(minibossesAlive.length === 1, `W5 at t=2.3s expected 1 live miniboss, got ${minibossesAlive.length}`);
+          check(e5.isEnemyGateImmune() === true, 'W5 while miniboss alive: gate must remain immune');
+          e5.damageGate(100);
+          check(e5.gateHp === maxGate5, `W5 while miniboss alive: gateHp must stay ${maxGate5}, got ${e5.gateHp}`);
+
+          // Kill miniboss -> gate becomes vulnerable
+          for (const mb of minibossesAlive) mb.hp = 0;
+          stepSim(e5, 0.1, 0.05);
+          check(e5.isEnemyGateImmune() === false, 'W5 after miniboss dies: gate must become vulnerable');
+          check(hud5().gateImmune === false, 'W5 after miniboss dies: HUD gateImmune must be false');
+          e5.damageGate(100);
+          check(e5.gateHp === maxGate5 - 100, `W5 after miniboss dies: damageGate(100) must apply (${maxGate5} -> ${e5.gateHp})`);
         } finally {
           e5.destroy();
         }
@@ -804,7 +835,7 @@ async function main() {
         );
         const phoenixTokens = tokenizeDecreeDesc(phoenixLv1);
         for (const [tokText, tokCat] of [
-          ['Wizards', 'entity'],
+          ['Wizards', 'faction_pyre'],
           ['+18%', 'stat'],
           ['Attack Speed', 'tempo'],
           ['65%', 'stat'],
@@ -876,8 +907,22 @@ async function main() {
           {
             input: 'Royal Shields vs Royal Shield',
             expect: [
-              { text: 'Royal Shields', category: 'defense' },
-              { text: 'Royal Shield', category: 'defense' },
+              { text: 'Royal Shields', category: 'faction_crownward' },
+              { text: 'Royal Shield', category: 'faction_crownward' },
+            ],
+          },
+          {
+            input: "Humans Elves Hunter's Mark Spartans Shield Wall Orcs Rampage Wizards Spellfire",
+            expect: [
+              { text: 'Humans', category: 'faction_crownward' },
+              { text: 'Elves', category: 'faction_sylvan' },
+              { text: "Hunter's Mark", category: 'faction_sylvan' },
+              { text: 'Spartans', category: 'faction_solar' },
+              { text: 'Shield Wall', category: 'faction_solar' },
+              { text: 'Orcs', category: 'faction_orcs' },
+              { text: 'Rampage', category: 'faction_orcs' },
+              { text: 'Wizards', category: 'faction_pyre' },
+              { text: 'Spellfire', category: 'faction_pyre' },
             ],
           },
           {
@@ -1437,8 +1482,24 @@ async function main() {
           `parseAndMigrateSave must cap activeRun.waveNumber 150 -> 100, got ${cappedRun.activeRun?.waveNumber}`
         );
 
-        // R3: Battle Keep sprites, SPRITE_KEYS (216), deleted TD sprites, retained turrets & anchors
-        check(SPRITE_KEYS.length === 216, `Expected exact SPRITE_KEYS.length === 216, got ${SPRITE_KEYS.length}`);
+        // R3: Battle Keep sprites, SPRITE_KEYS (220), 4 world thumbs, deleted TD sprites, retained turrets & anchors
+        check(SPRITE_KEYS.length === 220, `Expected exact SPRITE_KEYS.length === 220, got ${SPRITE_KEYS.length}`);
+        for (const expId of WORLD_ORDER) {
+          const thumbKey = spritesMod.WORLD_THUMB_KEYS?.[expId];
+          check(
+            thumbKey === `thumb_${expId}` && SPRITE_KEYS.includes(thumbKey),
+            `WORLD_THUMB_KEYS.${expId} must be thumb_${expId} and in SPRITE_KEYS`
+          );
+          const thumbPath = path.join(ROOT_DIR, 'public/sprites', `${thumbKey}.webp`);
+          const { data: tData, info: tInfo } = await sharp(thumbPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+          check(tInfo.width === 360 && tInfo.height === 120, `${thumbKey}.webp expected 360x120, got ${tInfo.width}x${tInfo.height}`);
+          let tMagenta = 0;
+          for (let i = 0; i < tInfo.width * tInfo.height; i++) {
+            const p = i * 4;
+            if (tData[p + 3] > 10 && tData[p] > 100 && tData[p + 2] > 100 && tData[p + 1] < Math.min(tData[p], tData[p + 2]) - 35) tMagenta++;
+          }
+          check(tMagenta === 0, `${thumbKey}.webp leaked ${tMagenta} magenta pixels`);
+        }
         for (const deadKey of [
           'tower_archer_lv1',
           'tower_bombard_lv1',
@@ -1645,8 +1706,10 @@ async function main() {
           check(!/disarm\s+Sappers/i.test(h0.skill1Desc), `Monarch Crossbow skill1Desc must not claim disarm Sappers: "${h0.skill1Desc}"`);
           check(h0.showSkillHint === false, 'showSkillHint must be false before playing first card');
 
-          // Play one card while >= 3 enemies remain
-          const unitIdx = engSkill.hand.findIndex((id) => CARD_DEFS[id].kind === 'unit');
+          // Play one affordable unit card while >= 3 enemies remain
+          const unitIdx = engSkill.hand.findIndex(
+            (id) => CARD_DEFS[id].kind === 'unit' && CARD_DEFS[id].manaCost <= engSkill.mana
+          );
           check(unitIdx >= 0 && engSkill.tryDeployCardAt(unitIdx, 240, 860), 'Expected to deploy starter unit card');
           const h1 = hudSkill();
           check(h1.enemiesRemaining >= 3, `Expected >= 3 enemiesRemaining in Wave 1, got ${h1.enemiesRemaining}`);
@@ -2413,11 +2476,12 @@ async function main() {
         };
         for (const expId of WORLD_ORDER) {
           const mapMult = mapMults[expId];
-          // Verify W1..10 pacing untouched (zero post-W10 exponent term)
+          // Verify W1..10 Mode B scaling (exponential ramp begins after W5)
           for (let w = 1; w <= 10; w++) {
             const wv = generateLaneWave(expId, w);
-            const expHp = mapMult * (1 + (w - 1) * 0.14);
-            const expDmg = mapMult * (1 + (w - 1) * 0.085);
+            const expHp = mapMult * (1 + (w - 1) * 0.16 + Math.pow(Math.max(0, w - 5), 1.28) * 0.045);
+            const expDmg = mapMult * (1 + (w - 1) * 0.105 + Math.pow(Math.max(0, w - 5), 1.24) * 0.028);
+            const expGateHp = Math.round(380 * expHp * (wv.isBoss ? 1.65 : wv.isMiniboss ? 1.25 : 1.0));
             check(
               Math.abs(wv.hpScale - expHp) < 1e-9,
               `${expId} W${w} hpScale expected ${expHp}, got ${wv.hpScale}`
@@ -2426,24 +2490,30 @@ async function main() {
               Math.abs(wv.dmgScale - expDmg) < 1e-9,
               `${expId} W${w} dmgScale expected ${expDmg}, got ${wv.dmgScale}`
             );
+            check(
+              wv.gateHp === expGateHp,
+              `${expId} W${w} gateHp expected ${expGateHp}, got ${wv.gateHp}`
+            );
             if (w < 10) {
               check(wv.heavyArmorPct === 0, `${expId} W${w} heavyArmorPct expected 0, got ${wv.heavyArmorPct}`);
               check(wv.towerLanes.length === 0, `${expId} W${w} towerLanes expected [], got ${JSON.stringify(wv.towerLanes)}`);
             }
           }
 
-          for (const w of [1, 10, 20, 50, 100]) {
+          for (const w of [1, 5, 10, 20, 50, 100]) {
             const wv = generateLaneWave(expId, w);
-            const expHp = mapMult * (1 + (w - 1) * 0.14 + Math.pow(Math.max(0, w - 10), 1.24) * 0.036);
-            const expDmg = mapMult * (1 + (w - 1) * 0.085 + Math.pow(Math.max(0, w - 10), 1.22) * 0.022);
+            const expHp = mapMult * (1 + (w - 1) * 0.16 + Math.pow(Math.max(0, w - 5), 1.28) * 0.045);
+            const expDmg = mapMult * (1 + (w - 1) * 0.105 + Math.pow(Math.max(0, w - 5), 1.24) * 0.028);
+            const expGateHp = Math.round(380 * expHp * (wv.isBoss ? 1.65 : wv.isMiniboss ? 1.25 : 1.0));
             const expSpd = Math.min(1.30, 1 + Math.max(0, w - 1) * 0.005);
             const expArmor = w < 10 ? 0 : Math.min(0.25, 0.05 + Math.floor((w - 10) / 10) * 0.04);
             check(Math.abs(wv.hpScale - expHp) < 1e-9, `${expId} W${w} hpScale formula mismatch`);
             check(Math.abs(wv.dmgScale - expDmg) < 1e-9, `${expId} W${w} dmgScale formula mismatch`);
+            check(wv.gateHp === expGateHp, `${expId} W${w} gateHp formula mismatch (expected ${expGateHp}, got ${wv.gateHp})`);
             check(Math.abs(wv.speedScale - expSpd) < 1e-9, `${expId} W${w} speedScale expected ${expSpd}, got ${wv.speedScale}`);
             check(Math.abs(wv.heavyArmorPct - expArmor) < 1e-9, `${expId} W${w} heavyArmorPct expected ${expArmor}, got ${wv.heavyArmorPct}`);
-            if (w === 1) {
-              check(wv.towerLanes.length === 0, `${expId} W1 towerLanes must be empty`);
+            if (w < 10) {
+              check(wv.towerLanes.length === 0, `${expId} W${w} towerLanes must be empty`);
             } else if (w === 10) {
               check(wv.towerLanes.length === 1 && (wv.towerLanes[0] === 0 || wv.towerLanes[0] === 1), `${expId} W10 towerLanes expected 1 mainLane, got ${JSON.stringify(wv.towerLanes)}`);
             } else {
@@ -3684,7 +3754,7 @@ async function main() {
           }
         }
 
-        // 5. R3: 3-tier sprite preloading
+        // 5. R3: 3-tier sprite preloading + Track 1 expanded boot unpack
         const bootKeys = getBootCriticalKeys(createDefaultSave());
         check(
           bootKeys.includes('bg_citadel_hub') &&
@@ -3694,13 +3764,19 @@ async function main() {
             bootKeys.includes('castle_warcollege_lv1') &&
             bootKeys.includes('bldg_human_shrine') &&
             bootKeys.includes('icon_coins') &&
+            bootKeys.includes('icon_dawn_cross') &&
+            bootKeys.includes('thumb_elven_greatwood') &&
+            bootKeys.includes('thumb_wizard_ember_spire') &&
+            bootKeys.includes('gate_sylvan') &&
+            bootKeys.includes('gate_pyre') &&
+            bootKeys.includes('bg_elven_greatwood') &&
             !bootKeys.includes('castle_forge_lv1') &&
             !bootKeys.includes('castle_treasury_lv1') &&
             !bootKeys.includes('castle_masons_lv1') &&
             !bootKeys.includes('castle_spire_lv1') &&
             !bootKeys.includes('bldg_orc_hut') &&
-            !bootKeys.includes('bg_elven_greatwood'),
-          `Tier 0 getBootCriticalKeys mismatch: included locked/arena keys or missed boot-critical keys`
+            !bootKeys.includes('bg_orc_war_marsh'),
+          `Tier 0 getBootCriticalKeys mismatch: included locked/non-primary keys or missed expanded boot-critical keys`
         );
         const world1Keys = getWorldSpriteKeys('elven_greatwood', createDefaultSave());
         check(
@@ -4351,19 +4427,30 @@ async function main() {
             await flushMicrotasks();
             check(sfxFetchCount === 0, `unlock() with userSfxMuted=true must trigger 0 SFX fetches, got ${sfxFetchCount}`);
 
-            // Unmute SFX -> concurrency capped at <= 6
+            // Unmute SFX -> immediate UI SFX + trickle-decode completion (no 51-clip synchronous storm)
             activeFetches = 0;
             peakFetchConcurrency = 0;
             soundEngine.sfxBuffers.clear();
             soundEngine.sfxPreloaded = false;
             soundEngine.setUserSfxMuted(false);
             soundEngine.unlock();
-            for (let wait = 0; wait < 40 && soundEngine.sfxBuffers.size < 51; wait++) {
-              await flushMicrotasks();
+            await flushMicrotasks();
+            check(
+              soundEngine.sfxBuffers.has('ui_click') &&
+                soundEngine.sfxBuffers.has('scroll_open') &&
+                soundEngine.sfxBuffers.has('ui_deny') &&
+                soundEngine.sfxBuffers.size < 51,
+              `unlock() must decode UI SFX immediately without launching a 51-clip synchronous storm (size=${soundEngine.sfxBuffers.size})`
+            );
+            for (let wait = 0; wait < 140 && soundEngine.sfxBuffers.size < 51; wait++) {
+              await new Promise((r) => setTimeout(r, 25));
             }
             check(
-              sfxFetchCount === 51 && peakFetchConcurrency >= 2 && peakFetchConcurrency <= 6,
-              `SFX preload concurrency expected in [2, 6] across 51 samples, got peak=${peakFetchConcurrency}, count=${sfxFetchCount}`
+              sfxFetchCount === 51 &&
+                soundEngine.sfxBuffers.size === 51 &&
+                peakFetchConcurrency >= 1 &&
+                peakFetchConcurrency <= 4,
+              `SFX trickle preload concurrency expected in [1, 4] across 51 samples, got peak=${peakFetchConcurrency}, count=${sfxFetchCount}, size=${soundEngine.sfxBuffers.size}`
             );
           } finally {
             soundEngine.sfxPreloadGeneration++;
@@ -4518,7 +4605,7 @@ async function main() {
           }
         }
 
-        // 5a. Sylvan Glade Breeze (heal 3%/s + 18% speed inside glade, none outside)
+        // 5a. Sylvan Glade Breeze ('ally' vs 'both': enemy +18% speed, +3%/s heal, boss +1.5%/s half-heal)
         {
           const { engine: engG } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'elven_greatwood', 3);
           try {
@@ -4531,64 +4618,116 @@ async function main() {
             engG.gladeTimer = 0.05;
             engG.updateArenaMechanics(0.1);
             check(engG.gladeActiveTimer > 6.5, `Sylvan Glade must activate after timer expires, got ${engG.gladeActiveTimer}`);
+            check(
+              engG.gladeMode === 'ally' || engG.gladeMode === 'both',
+              `Sylvan Glade gladeMode must be 'ally' or 'both', got ${engG.gladeMode}`
+            );
 
             const gx = engG.getLaneX(engG.gladeLane, 760);
             const gStats = getCardStatsAtLevel('guard', 1);
             engG.spawnPlayerCardUnits('guard', engG.gladeLane, gx, 760, { ...gStats, spawnCount: 1 }, true);
             engG.spawnPlayerCardUnits('guard', engG.gladeLane, gx, 940, { ...gStats, spawnCount: 1 }, true);
+            engG.spawnEnemyUnit(engG.gladeLane, 'orc');
+            engG.spawnEnemyUnit(engG.gladeLane, 'boss');
+            engG.spawnEnemyUnit(engG.gladeLane, 'orc');
+
             const players = engG.units.filter((u) => u.team === 'player');
             const insideU = players[0];
             const outsideU = players[1];
-            insideU.x = gx;
-            insideU.y = 760;
-            insideU.maxHp = 1000;
-            insideU.hp = 500;
-            outsideU.x = gx;
-            outsideU.y = 940;
-            outsideU.maxHp = 1000;
-            outsideU.hp = 500;
+            const enemies = engG.units.filter((u) => u.team === 'enemy');
+            const enemyIn = enemies[1];
+            const bossIn = enemies[2];
+            const enemyOut = enemies[3];
 
+            insideU.x = gx; insideU.y = 760; insideU.maxHp = 1000; insideU.hp = 500;
+            outsideU.x = gx; outsideU.y = 940; outsideU.maxHp = 1000; outsideU.hp = 500;
+            enemyIn.x = gx; enemyIn.y = 760; enemyIn.maxHp = 1000; enemyIn.hp = 500;
+            bossIn.x = gx; bossIn.y = 760; bossIn.maxHp = 1000; bossIn.hp = 500; bossIn.isBoss = true;
+            enemyOut.x = gx; enemyOut.y = 940; enemyOut.maxHp = 1000; enemyOut.hp = 500;
+            enemyIn.speed = enemyOut.speed;
+
+            // Mode 'ally': allies heal & speed up, enemies inside do NOT heal or speed up
+            engG.gladeMode = 'ally';
             engG.rebuildUnitCaches();
             engG.updateArenaMechanics(1.0);
             check(
-              Math.abs(insideU.hp - 530) < 0.01 && outsideU.hp === 500,
-              `Sylvan Glade expected +30 HP inside (530) and 500 outside, got inside=${insideU.hp}, outside=${outsideU.hp}`
+              Math.abs(insideU.hp - 530) < 0.01 &&
+                outsideU.hp === 500 &&
+                enemyIn.hp === 500 &&
+                bossIn.hp === 500,
+              `Sylvan Glade 'ally' expected ally inside 530, outside 500, enemies 500, got in=${insideU.hp}, enemyIn=${enemyIn.hp}, bossIn=${bossIn.hp}`
             );
             const yBeforeIn = insideU.y;
             const yBeforeOut = outsideU.y;
             engG.moveUnitToward(insideU, gx, 200, 0.2, 1);
             engG.moveUnitToward(outsideU, gx, 200, 0.2, 1);
-            const distIn = yBeforeIn - insideU.y;
-            const distOut = yBeforeOut - outsideU.y;
             check(
-              Math.abs(distIn / Math.max(0.001, distOut) - 1.18) < 0.01,
-              `Sylvan Glade speed boost expected 1.18x, got ${(distIn / distOut).toFixed(4)}x`
+              Math.abs((yBeforeIn - insideU.y) / Math.max(0.001, yBeforeOut - outsideU.y) - 1.18) < 0.01,
+              'Sylvan Glade ally inside speed boost expected 1.18x'
+            );
+            const eyAllyIn0 = enemyIn.y;
+            const eyAllyOut0 = enemyOut.y;
+            engG.moveUnitToward(enemyIn, gx, 1100, 0.2, 1);
+            engG.moveUnitToward(enemyOut, gx, 1100, 0.2, 1);
+            check(
+              Math.abs((enemyIn.y - eyAllyIn0) / Math.max(0.001, enemyOut.y - eyAllyOut0) - 1.0) < 0.01,
+              `Sylvan Glade 'ally' must NOT speed up enemies inside`
+            );
+
+            // Mode 'both': enemies inside gain +18% speed, +3%/s heal, boss +1.5%/s half-heal
+            engG.gladeMode = 'both';
+            engG.gladeActiveTimer = 5.0;
+            enemyIn.x = gx; enemyIn.y = 760; enemyIn.hp = 500;
+            bossIn.x = gx; bossIn.y = 760; bossIn.hp = 500;
+            enemyOut.x = gx; enemyOut.y = 940; enemyOut.hp = 500;
+            engG.updateArenaMechanics(1.0);
+            check(
+              Math.abs(enemyIn.hp - 530) < 0.01 &&
+                Math.abs(bossIn.hp - 515) < 0.01 &&
+                enemyOut.hp === 500,
+              `Sylvan Glade 'both' expected normal enemy +30 HP (530), boss half-heal +15 HP (515), outside 500, got enemyIn=${enemyIn.hp}, bossIn=${bossIn.hp}, enemyOut=${enemyOut.hp}`
+            );
+            const eyBothIn0 = enemyIn.y;
+            const eyBothOut0 = enemyOut.y;
+            engG.moveUnitToward(enemyIn, gx, 1100, 0.2, 1);
+            engG.moveUnitToward(enemyOut, gx, 1100, 0.2, 1);
+            check(
+              Math.abs((enemyIn.y - eyBothIn0) / Math.max(0.001, enemyOut.y - eyBothOut0) - 1.18) < 0.01,
+              `Sylvan Glade 'both' enemy inside speed boost expected 1.18x`
             );
           } finally {
             engG.destroy();
           }
         }
 
-        // 5b. Solar Obelisk Beam (2.2s telegraph -> 1.2s strike once-per-enemy + +20% DMG buff without mutating u.damage)
+        // 5b. Solar Obelisk Beam (y=565 mid-bridge, 2.2s telegraph -> 1.2s strike, floating -dmg/+20% DMG!, no duplicate foot ellipse)
         {
+          const expEngineSrc23 = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+          const drawUnitsSrc23 = expEngineSrc23.match(/private drawUnits[\s\S]*?(?=\n  private drawKOUnits)/)?.[0] ?? '';
+          check(
+            drawUnitsSrc23.includes('solarDmgBuffTimer > 0') &&
+              !/solarDmgBuffTimer[\s\S]{0,180}ctx\.ellipse/.test(drawUnitsSrc23),
+            'drawUnits() must render rising sun-motes instead of a duplicate golden foot ellipse on solarDmgBuffTimer'
+          );
+
           const { engine: engSol } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'spartan_sun_gorge', 2);
           try {
             engSol.pendingSpawns = [];
             engSol.units = [];
             engSol.spawnEnemyUnit(0, 'orc');
             const foe = engSol.units[0];
-            const sx = engSol.getLaneX(0, 520);
+            const sx = engSol.getLaneX(0, 565);
             foe.x = sx;
-            foe.y = 520;
+            foe.y = 565;
             foe.lane = 0;
             foe.maxHp = 1000;
             foe.hp = 1000;
             foe.armorPct = 0;
 
-            engSol.spawnPlayerCardUnits('guard', 0, sx, 540, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+            engSol.spawnPlayerCardUnits('guard', 0, sx, 565, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
             const ally = engSol.units.find((u) => u.team === 'player');
             ally.x = sx;
-            ally.y = 540;
+            ally.y = 565;
             const origDmg = ally.damage;
 
             engSol.rebuildUnitCaches();
@@ -4597,28 +4736,45 @@ async function main() {
             check(engSol.solarTelegraphTimer > 2.0, `Solar Beam must enter 2.2s telegraph, got ${engSol.solarTelegraphTimer}`);
             check(foe.hp === 1000, 'Enemy must take 0 damage during Solar Beam telegraph');
 
+            engSol.particles = [];
             engSol.updateArenaMechanics(2.25);
             check(engSol.solarStrikeTimer > 1.0, `Solar Beam must transition to 1.2s strike, got ${engSol.solarStrikeTimer}`);
 
-            // Multiple ticks during strike: enemy struck ONCE for 14% Max HP (140)
+            // Multiple ticks during strike: enemy struck ONCE for 14% Max HP (140), ally buffed + floating callouts once
             engSol.updateArenaMechanics(0.1);
             engSol.updateArenaMechanics(0.1);
             engSol.updateArenaMechanics(0.1);
             check(
               foe.hp === 860,
-              `Solar Strike must damage each enemy inside once for 14% Max HP (1000 -> 860), got ${foe.hp}`
+              `Solar Strike at y=565 must damage each enemy inside once for 14% Max HP (1000 -> 860), got ${foe.hp}`
             );
             check(
               ally.solarDmgBuffTimer >= 2.8 && ally.damage === origDmg,
               `Solar Strike must grant solarDmgBuffTimer without mutating u.damage (timer=${ally.solarDmgBuffTimer}, dmg=${ally.damage}/${origDmg})`
+            );
+            const enemyDmgCallouts = engSol.particles.filter((p) => p.text === '-140');
+            const allyBuffCallouts = engSol.particles.filter((p) => p.text === '+20% DMG!');
+            check(
+              enemyDmgCallouts.length === 1 && allyBuffCallouts.length === 1,
+              `Solar Strike at y=565 must emit floating -140 and +20% DMG! callouts once each (got -140:${enemyDmgCallouts.length}, +20% DMG!:${allyBuffCallouts.length})`
             );
           } finally {
             engSol.destroy();
           }
         }
 
-        // 5c. Marsh Mire & Volatile Goblin Keg (mire -22% ground / ignoresRiver exempt + non-boss Volatile Keg AoE)
+        // 5c. Marsh Mire (BOTH pill + Amber dashed ring) & ALLY Volatile Goblin Keg
         {
+          const expEngineSrc23 = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+          const drawMechGroundSrc23 = expEngineSrc23.match(/private drawArenaMechanicsGround[\s\S]*?(?=\n  private drawVolatileKeg)/)?.[0] ?? '';
+          const drawKegSrc23 = expEngineSrc23.match(/private drawVolatileKeg[\s\S]*?(?=\n  private drawArenaMechanicsOverlay)/)?.[0] ?? '';
+          check(
+            drawMechGroundSrc23.includes("'BOTH · MIRE -22% SPD'") &&
+              drawMechGroundSrc23.includes('rgba(251, 191, 36, 0.85)') &&
+              drawKegSrc23.includes('rgba(79, 209, 138, 0.92)'),
+            'Marsh Mire must draw BOTH pill & Amber dashed ring and Volatile Keg must draw Green ALLY double ring'
+          );
+
           const { engine: engM } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'orc_war_marsh', 1);
           try {
             check(
@@ -4634,23 +4790,31 @@ async function main() {
             engM.spawnPlayerCardUnits('guard', 0, mireX, 900, { ...gStats, spawnCount: 1 }, true);
             engM.spawnPlayerCardUnits('elf_stag', 0, mireX, 670, { ...stagStats, spawnCount: 1 }, true);
             engM.spawnPlayerCardUnits('elf_stag', 0, mireX, 900, { ...stagStats, spawnCount: 1 }, true);
-            const [gIn, gOut, sIn, sOut] = engM.units;
+            engM.spawnEnemyUnit(0, 'orc');
+            engM.spawnEnemyUnit(0, 'orc');
+            const [gIn, gOut, sIn, sOut, eMireIn, eMireOut] = engM.units;
             gIn.x = mireX; gIn.y = 670;
             gOut.x = mireX; gOut.y = 900;
             sIn.x = mireX; sIn.y = 670;
             sOut.x = mireX; sOut.y = 900;
+            eMireIn.x = mireX; eMireIn.y = 670; eMireIn.speed = eMireOut.speed;
+            eMireOut.x = mireX; eMireOut.y = 900;
 
             const gInY0 = gIn.y; const gOutY0 = gOut.y;
             const sInY0 = sIn.y; const sOutY0 = sOut.y;
+            const eInY0 = eMireIn.y; const eOutY0 = eMireOut.y;
             engM.moveUnitToward(gIn, mireX, 200, 0.2, 1);
             engM.moveUnitToward(gOut, mireX, 200, 0.2, 1);
             engM.moveUnitToward(sIn, mireX, 200, 0.2, 1);
             engM.moveUnitToward(sOut, mireX, 200, 0.2, 1);
+            engM.moveUnitToward(eMireIn, mireX, 1100, 0.2, 1);
+            engM.moveUnitToward(eMireOut, mireX, 1100, 0.2, 1);
             const gRatio = (gInY0 - gIn.y) / (gOutY0 - gOut.y);
             const sRatio = (sInY0 - sIn.y) / (sOutY0 - sOut.y);
+            const eRatio = (eMireIn.y - eInY0) / (eMireOut.y - eOutY0);
             check(
-              Math.abs(gRatio - 0.78) < 0.01 && Math.abs(sRatio - 1.0) < 0.01,
-              `Marsh Mire expected 0.78x speed for ground unit & 1.0x for ignoresRiver, got g=${gRatio.toFixed(4)}, s=${sRatio.toFixed(4)}`
+              Math.abs(gRatio - 0.78) < 0.01 && Math.abs(sRatio - 1.0) < 0.01 && Math.abs(eRatio - 0.78) < 0.01,
+              `Marsh Mire expected 0.78x speed for both ground sides & 1.0x for ignoresRiver, got g=${gRatio.toFixed(4)}, s=${sRatio.toFixed(4)}, e=${eRatio.toFixed(4)}`
             );
 
             // Detonate Volatile Keg -> 95px AoE splash + knockback on enemies
@@ -4683,8 +4847,14 @@ async function main() {
           }
         }
 
-        // 5d. Arcane Leyline Overcharge (+0.35/s mana when occupied, +35% Haste on L0, +35% Ward DR capped at 0.65 on L1)
+        // 5d. Arcane Leyline Overcharge ('ally' vs 'both', zero y=780 pill, +0.35/s Mana player-only, enemy +35% Haste/Armor on 'both')
         {
+          const expEngineSrc23 = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+          check(
+            !expEngineSrc23.includes('drawLaneBuffPill'),
+            'expeditionEngine.ts must remove overlapping y=780 drawLaneBuffPill method & calls'
+          );
+
           const { engine: engArc } = createHeadlessEngine(ExpeditionEngine, createDefaultSave(), 'wizard_ember_spire', 1);
           try {
             engArc.pendingSpawns = [];
@@ -4702,23 +4872,56 @@ async function main() {
             const gStats = getCardStatsAtLevel('guard', 1);
             engArc.spawnPlayerCardUnits('guard', 0, l0x, 740, { ...gStats, spawnCount: 1 }, true);
             engArc.spawnPlayerCardUnits('guard', 0, l0x, 940, { ...gStats, spawnCount: 1 }, true);
-            const [, uIn, uOut] = engArc.units;
+            engArc.spawnEnemyUnit(0, 'orc');
+            engArc.spawnEnemyUnit(0, 'orc');
+            const [, uIn, uOut, foeIn, foeOut] = engArc.units;
             uIn.x = l0x; uIn.y = 740;
             uOut.x = l0x; uOut.y = 940;
+            foeIn.x = l0x; foeIn.y = 740; foeIn.speed = foeOut.speed;
+            foeOut.x = l0x; foeOut.y = 940;
+
+            // Player inside -> +0.35/s Mana + 1.35x Haste
+            engArc.leylineMode = 'ally';
             engArc.rebuildUnitCaches();
             engArc.updateArenaMechanics(0.05);
             check(
               engArc.leylinePlayerInside === true &&
                 Math.abs(engArc.getManaRegenRate() - (baseRegen + 0.35)) < 0.001,
-              `Arcane Leyline occupied must add +0.35/s mana regen (${baseRegen} -> ${engArc.getManaRegenRate()})`
+              `Arcane Leyline occupied by player must add +0.35/s mana regen (${baseRegen} -> ${engArc.getManaRegenRate()})`
             );
             const yIn0 = uIn.y; const yOut0 = uOut.y;
             engArc.moveUnitToward(uIn, l0x, 200, 0.2, 1);
             engArc.moveUnitToward(uOut, l0x, 200, 0.2, 1);
-            const hasteRatio = (yIn0 - uIn.y) / (yOut0 - uOut.y);
             check(
-              Math.abs(hasteRatio - 1.35) < 0.01,
-              `Arcane Leyline Haste surge expected 1.35x speed, got ${hasteRatio.toFixed(4)}x`
+              Math.abs((yIn0 - uIn.y) / Math.max(0.001, yOut0 - uOut.y) - 1.35) < 0.01,
+              'Arcane Leyline player Haste surge expected 1.35x speed'
+            );
+
+            // In 'ally' mode, enemy inside Haste surge gets 1.0x (no surge speed bonus)
+            const fyAllyIn0 = foeIn.y; const fyAllyOut0 = foeOut.y;
+            engArc.moveUnitToward(foeIn, l0x, 1100, 0.2, 1);
+            engArc.moveUnitToward(foeOut, l0x, 1100, 0.2, 1);
+            check(
+              Math.abs((foeIn.y - fyAllyIn0) / Math.max(0.001, foeOut.y - fyAllyOut0) - 1.0) < 0.01,
+              `Arcane Leyline 'ally' Haste surge must NOT boost enemy speed`
+            );
+
+            // Move player out, leave enemy inside, switch to 'both': +0.35/s Mana MUST stay player-only, enemy gets +35% Haste
+            uIn.y = 940;
+            engArc.leylineMode = 'both';
+            engArc.updateArenaMechanics(0.05);
+            check(
+              engArc.leylinePlayerInside === false &&
+                Math.abs(engArc.getManaRegenRate() - baseRegen) < 0.001,
+              `Arcane Leyline +0.35/s Mana must stay player-only even when enemy stands inside 'both' rune`
+            );
+            foeIn.y = 740; foeOut.y = 940;
+            const fyBothIn0 = foeIn.y; const fyBothOut0 = foeOut.y;
+            engArc.moveUnitToward(foeIn, l0x, 1100, 0.2, 1);
+            engArc.moveUnitToward(foeOut, l0x, 1100, 0.2, 1);
+            check(
+              Math.abs((foeIn.y - fyBothIn0) / Math.max(0.001, foeOut.y - fyBothOut0) - 1.35) < 0.01,
+              `Arcane Leyline 'both' Haste surge must boost enemy inside by 1.35x`
             );
 
             // Second cycle -> lane 1 (WARD: +35% DR, capped at 0.65 total armor)
@@ -4734,6 +4937,23 @@ async function main() {
             check(
               dmgWardCap === 35,
               `Arcane Leyline Ward (0.40 base + 0.35 surge -> 0.65 cap) on 100 raw dmg expected 35, got ${dmgWardCap}`
+            );
+
+            // Enemy inside Ward rune: 'ally' gives only passive 0.15 Ward (85 dmg), 'both' adds +0.35 Ward (50 dmg)
+            foeIn.x = l1x; foeIn.y = 740; foeIn.lane = 1;
+            foeIn.maxHp = 1000; foeIn.hp = 1000; foeIn.shieldHp = 0; foeIn.firstHitShield = false; foeIn.armorPct = 0;
+            engArc.leylineMode = 'ally';
+            engArc.damageUnit(foeIn, 100);
+            check(
+              Math.round(1000 - foeIn.hp) === 85,
+              `Arcane Leyline 'ally' Ward must NOT grant +35% Armor to enemies (expected 85 dmg, got ${1000 - foeIn.hp})`
+            );
+            foeIn.hp = 1000;
+            engArc.leylineMode = 'both';
+            engArc.damageUnit(foeIn, 100);
+            check(
+              Math.round(1000 - foeIn.hp) === 50,
+              `Arcane Leyline 'both' Ward must grant +35% Armor to enemies (0.15 passive + 0.35 surge -> 50 dmg, got ${1000 - foeIn.hp})`
             );
           } finally {
             engArc.destroy();
@@ -4930,21 +5150,26 @@ async function main() {
             soundEngine.sfxPreloaded = false;
             soundEngine.setUserMusicMuted(true);
             soundEngine.setUserSfxMuted(false);
-            soundEngine.unlock(); // Launches generation 1 workers (blocked on releaseGen1)
-            await new Promise((r) => setTimeout(r, 5));
-            check(releaseGen1.length > 0, 'Expected generation 1 SFX preload workers in flight');
+            soundEngine.unlock(); // Launches generation 1 immediate UI SFX (blocked on releaseGen1) + trickle loop
+            await new Promise((r) => setTimeout(r, 10));
+            check(
+              releaseGen1.length === 3,
+              `Expected generation 1 to launch only the 3 immediate UI SFX workers (no 51-clip storm), got ${releaseGen1.length}`
+            );
 
             // Rapid mute -> unmute mid-preload: spawns generation 2 while generation 1 is exiting
             soundEngine.setUserSfxMuted(true);
             fetchPhase = 2;
             soundEngine.setUserSfxMuted(false);
 
-            // Wait for generation 2 to finish all 51 samples first, then release stalled generation 1 promises
-            for (let w = 0; w < 40 && soundEngine.sfxBuffers.size < 51; w++) {
-              await new Promise((r) => setTimeout(r, 5));
+            // Wait for generation 2 trickle-decode to finish the 48 combat samples, then release stalled generation 1 UI SFX promises
+            for (let w = 0; w < 140 && soundEngine.sfxBuffers.size < 48; w++) {
+              await new Promise((r) => setTimeout(r, 25));
             }
             for (const rel of releaseGen1) rel();
-            await new Promise((r) => setTimeout(r, 20));
+            for (let w = 0; w < 20 && soundEngine.sfxBuffers.size < 51; w++) {
+              await new Promise((r) => setTimeout(r, 25));
+            }
 
             check(
               soundEngine.sfxBuffers.size === 51 && soundEngine.sfxPreloaded === true,
@@ -5195,12 +5420,14 @@ async function main() {
         );
       });
 
-      await runProbe('Probe R25: Settings Cog, Smooth Boot Preload + Cloud Reveal, Monarch Cooldowns & Skill Recharge UX', async () => {
+      await runProbe('Probe R25: Settings Cog, Multi-Stage Async Boot + CloudCurtain, Monarch Cooldowns & Skill Recharge UX', async () => {
         const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
         const spritesSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/sprites.ts'), 'utf8');
         const castleSceneSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/castleScene.ts'), 'utf8');
         const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
         const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+        const cloudTsxSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CloudCurtain.tsx'), 'utf8');
+        const cloudCssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CloudCurtain.css'), 'utf8');
         const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
 
         // 1. Settings cog wheel icon + Settings & Guide label
@@ -5212,34 +5439,40 @@ async function main() {
           'CastleHUD.tsx must display gear icon on .castle-audio-btn and label popover Settings & Guide'
         );
 
-        // 2. Boot decode + shadow prewarm + delayed serialized Tier 1 world preload + CSS cloud reveal
+        // 2. Boot decode + async shadow/outline prewarm + idle unpacker + CloudCurtain
         check(
           spritesSrc.includes('decodeOnLoad') &&
             spritesSrc.includes('img.decode()') &&
-            spritesSrc.includes('concurrency?: number; decode?: boolean'),
-          'sprites.ts must support decode and concurrency options on preloadKeys/preloadWorld'
+            spritesSrc.includes('concurrency?: number; decode?: boolean') &&
+            spritesSrc.includes('enqueueIdlePreload') &&
+            spritesSrc.includes('setIdlePreloadPaused'),
+          'sprites.ts must support decode, concurrency, and IdleAssetUnpacker methods'
         );
         check(
           castleSceneSrc.includes('export function prewarmCastleBaseShadows') &&
+            castleSceneSrc.includes('export async function prewarmCastleBaseShadowsAsync') &&
             castleSceneSrc.includes('SHARED_BASE_SHADOW_CACHE'),
-          'castleScene.ts must export prewarmCastleBaseShadows backed by SHARED_BASE_SHADOW_CACHE'
+          'castleScene.ts must export prewarmCastleBaseShadows & prewarmCastleBaseShadowsAsync backed by SHARED_BASE_SHADOW_CACHE'
         );
         check(
           appSrc.includes('decode: true') &&
-            appSrc.includes('prewarmCastleBaseShadows(loadedSave)') &&
-            appSrc.includes('concurrency: 3') &&
-            appSrc.includes('1500') &&
-            appSrc.includes('cloud-reveal-overlay'),
-          'App.tsx must decode boot sprites, prewarm shadows, delay/serialize Tier 1 world preloads (concurrency 3, 1500ms), and render .cloud-reveal-overlay'
+            appSrc.includes('preloadAudioForBoot') &&
+            appSrc.includes('prewarmCastleBaseShadowsAsync') &&
+            appSrc.includes('prewarmOutlinedSheetsAsync') &&
+            appSrc.includes('enqueueIdlePreload') &&
+            appSrc.includes('setIdlePreloadPaused') &&
+            appSrc.includes('<CloudCurtain'),
+          'App.tsx must decode boot sprites, preload audio, async prewarm shadows/outlines, enqueue idle preload, and render <CloudCurtain />'
         );
         check(
-          cssSrc.includes('.cloud-reveal-overlay') &&
-            cssSrc.includes('cloudPartLeft') &&
-            cssSrc.includes('cloudPartRight') &&
-            /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.cloud-reveal-overlay\s*\{\s*display:\s*none;/.test(
-              cssSrc
-            ),
-          'styles.css must define GPU-composited .cloud-reveal-overlay with prefers-reduced-motion guard'
+          cloudTsxSrc.includes('cloud-reveal-overlay') &&
+            cloudCssSrc.includes('.cloud-reveal-overlay') &&
+            cloudCssSrc.includes('cloudBankPartLeft') &&
+            cloudCssSrc.includes('cloudBankPartRight') &&
+            cloudCssSrc.includes('cloudBankCloseLeft') &&
+            cloudCssSrc.includes('cloudBankCloseRight') &&
+            /@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(cloudCssSrc),
+          'CloudCurtain.tsx & CloudCurtain.css must define GPU-composited .cloud-reveal-overlay with prefers-reduced-motion guard'
         );
 
         // 3. Monarch weapon kit & commander cooldown rebalance
@@ -5383,20 +5616,21 @@ async function main() {
         const bootIcons = getBootCriticalKeys(createDefaultSave()).filter((k) => k.startsWith('icon_'));
         const deferredIcons = spritesMod.getDeferredUiIconKeys();
         check(
-          bootIcons.includes('icon_coins') &&
+          bootIcons.length === 48 &&
+            bootIcons.includes('icon_coins') &&
             bootIcons.includes('icon_gear') &&
-            deferredIcons.length >= 25 &&
-            !deferredIcons.includes('icon_coins') &&
-            !bootIcons.includes('icon_dawn_cross'),
-          `Boot icon split mismatch: boot=${bootIcons.length} deferred=${deferredIcons.length}`
+            bootIcons.includes('icon_dawn_cross') &&
+            deferredIcons.length === 0,
+          `Expanded boot icon check mismatch: boot=${bootIcons.length} deferred=${deferredIcons.length}`
         );
 
         check(
           animSrc.includes('export function clearTintedSheetCache') &&
+            /export function clearTintedSheetCache\(\):\s*void\s*\{\s*tintSheetCache\.clear\(\);\s*\}/.test(animSrc) &&
             expEngineSrc.includes('clearTintedSheetCache()') &&
             appSrc.includes('evictInactiveWorldBgs') &&
-            appSrc.includes('getDeferredUiIconKeys'),
-          'clearTintedSheetCache, evictInactiveWorldBgs, and getDeferredUiIconKeys must be wired in animator/expeditionEngine/App'
+            appSrc.includes('enqueueIdlePreload'),
+          'clearTintedSheetCache (preserving outlinedSheetCache), evictInactiveWorldBgs, and enqueueIdlePreload must be wired'
         );
 
         // Behavioral check for evictInactiveWorldBgs
@@ -5420,6 +5654,1096 @@ async function main() {
         } finally {
           spriteRegistry.images = savedImages;
         }
+      });
+
+      // =======================================================================
+      // Probe R27: 5-Track Behavioral Regressions (R1 Unpacker/Outlines/Audio Boot,
+      //            R2 Faction Order/Palette, R4 35-Card Lv.3/Lv.5 & Building Non-Doubling)
+      // =======================================================================
+      await runProbe('Probe R27: 5-Track Behavioral Regressions & 35-Card Stat/Building Sync', async () => {
+        // 1. Track 1: getPrimaryBattlefrontId, IdleAssetUnpacker, collectArenaOutlineSpecs & clearTintedSheetCache
+        const { getPrimaryBattlefrontId } = spritesMod;
+        const {
+          isOutlinedSheetCached,
+          prewarmOutlinedSheetsAsync,
+          prewarmOutlinedSheet,
+          clearTintedSheetCache,
+        } = animMod;
+        const { prewarmCastleBaseShadowsAsync } = castleSceneMod;
+        const { collectArenaOutlineSpecs } = engineMod;
+
+        const baseSave = createDefaultSave();
+        check(getPrimaryBattlefrontId(baseSave) === 'elven_greatwood', 'Fresh save primary battlefront must be elven_greatwood');
+        const w20Save = {
+          ...baseSave,
+          expeditionBestWave: { ...baseSave.expeditionBestWave, elven_greatwood: 20 },
+        };
+        check(getPrimaryBattlefrontId(w20Save) === 'spartan_sun_gorge', 'Highest unlocked world primary battlefront must be spartan_sun_gorge');
+        const resumableSave = {
+          ...w20Save,
+          activeRun: {
+            expeditionId: 'wizard_ember_spire',
+            waveNumber: 12,
+            startWave: 10,
+            keepHp: 800,
+            keepMaxHp: 1000,
+            ownedPerks: {},
+            harvested: { coins: 0, wood: 0, stone: 0, gems: 0 },
+            runScore: 0,
+            enemiesKilled: 0,
+          },
+        };
+        check(getPrimaryBattlefrontId(resumableSave) === 'wizard_ember_spire', 'Resumable activeRun must override highest unlocked world in getPrimaryBattlefrontId');
+
+        // collectArenaOutlineSpecs deduplication across player units + fallbacks + biome enemies
+        const outlineSpecs = collectArenaOutlineSpecs('elven_greatwood', baseSave);
+        const specKeys = outlineSpecs.map((s) => `${s.spriteKey}:${s.team}`);
+        check(
+          new Set(specKeys).size === specKeys.length &&
+            specKeys.includes('unit_guard_walk:player') &&
+            specKeys.includes('unit_guard_attack:player') &&
+            specKeys.includes('elf_treant_walk:enemy') &&
+            specKeys.includes('elf_treant_attack:enemy'),
+          `collectArenaOutlineSpecs must deduplicate and include deck + biome enemy sheets`
+        );
+
+        // prewarmOutlinedSheetsAsync & prewarmCastleBaseShadowsAsync progress completion
+        let outlineProg = 0;
+        await prewarmOutlinedSheetsAsync([], (r) => { outlineProg = r; });
+        check(outlineProg === 1, `prewarmOutlinedSheetsAsync([]) must report 1, got ${outlineProg}`);
+        let shadowProg = 0;
+        await prewarmCastleBaseShadowsAsync(baseSave, (r) => { shadowProg = r; });
+        check(shadowProg === 1, `prewarmCastleBaseShadowsAsync must report 1, got ${shadowProg}`);
+
+        // IdleAssetUnpacker enqueue, pause & promotion
+        const savedImages = spriteRegistry.images;
+        const savedQueue = [...spriteRegistry.idleQueue];
+        const savedQueuedSet = new Set(spriteRegistry.idleQueuedSet);
+        const savedIdlePaused = spriteRegistry.idlePaused;
+        try {
+          spriteRegistry.images = new Map();
+          spriteRegistry.idleQueue = [];
+          spriteRegistry.idleQueuedSet = new Set();
+          spriteRegistry.setIdlePreloadPaused(true);
+          spriteRegistry.enqueueIdlePreload(['bg_orc_war_marsh', 'bg_orc_war_marsh', 'bg_wizard_ember_spire']);
+          check(
+            spriteRegistry.idleQueue.length === 2 && spriteRegistry.idlePaused === true,
+            `IdleAssetUnpacker must deduplicate queue (len=${spriteRegistry.idleQueue.length}) and stay paused`
+          );
+          // Mark loaded & promote via preloadKeys
+          spriteRegistry.images.set('bg_orc_war_marsh', {});
+          spriteRegistry.images.set('bg_wizard_ember_spire', {});
+          await spriteRegistry.preloadKeys(['bg_orc_war_marsh']);
+          check(
+            !spriteRegistry.idleQueuedSet.has('bg_orc_war_marsh') &&
+              spriteRegistry.idleQueuedSet.has('bg_wizard_ember_spire'),
+            'preloadKeys must promote and remove matching keys from IdleAssetUnpacker queue'
+          );
+        } finally {
+          spriteRegistry.images = savedImages;
+          spriteRegistry.idleQueue = savedQueue;
+          spriteRegistry.idleQueuedSet = savedQueuedSet;
+          spriteRegistry.setIdlePreloadPaused(savedIdlePaused);
+        }
+
+        // clearTintedSheetCache preserves outlinedSheetCache
+        const prevImgMap = spriteRegistry.images;
+        try {
+          const fakeImg = { complete: true, width: 768, height: 128, src: 'unit_guard_walk.webp' };
+          spriteRegistry.images = new Map([['unit_guard_walk', fakeImg]]);
+          const warmed = prewarmOutlinedSheet('unit_guard_walk', 'player', 6);
+          check(warmed && isOutlinedSheetCached('unit_guard_walk', 'player', 6), 'Expected prewarmOutlinedSheet to cache sheet');
+          clearTintedSheetCache();
+          check(
+            isOutlinedSheetCached('unit_guard_walk', 'player', 6) === true,
+            'clearTintedSheetCache() must preserve outlinedSheetCache entries'
+          );
+        } finally {
+          spriteRegistry.images = prevImgMap;
+        }
+
+        // Track 1 Audio: preloadAudioForBoot (OfflineAudioContext -> rawAudioBuffers) & 0ms unlock path
+        {
+          const prevFetch = globalThis.fetch;
+          const prevAudioCtx = globalThis.window.AudioContext;
+          const prevOfflineCtx = globalThis.window.OfflineAudioContext;
+          const prevSoundCtx = soundEngine.ctx;
+          const prevMusicBus = soundEngine.musicBus;
+          const prevSfxBus = soundEngine.sfxBus;
+          const prevNoiseBuf = soundEngine.noiseBuffer;
+          const prevBootPromise = soundEngine.bootPreloadPromise;
+          const prevSfxPreloaded = soundEngine.sfxPreloaded;
+          const prevUserSfxMuted = soundEngine.userSfxMuted;
+          const prevUserMusicMuted = soundEngine.userMusicMuted;
+          const prevRawMap = new Map(soundEngine.rawAudioBuffers);
+          const prevSfxMap = new Map(soundEngine.sfxBuffers);
+          const prevMusicMap = new Map(soundEngine.musicBuffers);
+
+          const makeFakeNode = () => ({
+            gain: { value: 1, setValueAtTime: () => {}, linearRampToValueAtTime: () => {}, cancelScheduledValues: () => {} },
+            threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 },
+            connect: () => {}, disconnect: () => {},
+          });
+          class FakeLiveCtx {
+            constructor() { this.state = 'running'; this.sampleRate = 48000; this.currentTime = 0; this.destination = {}; }
+            createDynamicsCompressor() { return makeFakeNode(); }
+            createGain() { return makeFakeNode(); }
+            createBuffer(_ch, len, sr) {
+              return { numberOfChannels: 1, length: len, sampleRate: sr, duration: len / sr, getChannelData: () => new Float32Array(len) };
+            }
+            async decodeAudioData() {
+              return { numberOfChannels: 1, length: 1024, sampleRate: 48000, duration: 1024 / 48000, getChannelData: () => new Float32Array(1024) };
+            }
+            resume() { return Promise.resolve(); }
+            suspend() { return Promise.resolve(); }
+            close() { return Promise.resolve(); }
+          }
+          class FakeOfflineAllowCtx {
+            async decodeAudioData() {
+              const len = 48000;
+              return { numberOfChannels: 1, length: len, sampleRate: 48000, duration: 1, getChannelData: () => new Float32Array(len) };
+            }
+          }
+          class FakeOfflineBlockCtx {
+            async decodeAudioData() {
+              throw new Error('Autoplay blocked pre-gesture decode');
+            }
+          }
+
+          let bootFetchCount = 0;
+          globalThis.fetch = async () => {
+            bootFetchCount++;
+            return {
+              ok: true,
+              headers: new Map([['content-type', 'audio/wav']]),
+              arrayBuffer: async () => new ArrayBuffer(32),
+            };
+          };
+          globalThis.window.AudioContext = FakeLiveCtx;
+
+          try {
+            // Case A: OfflineAudioContext succeeds -> 0ms unlock() decode storm
+            soundEngine.ctx = null;
+            soundEngine.musicBus = null;
+            soundEngine.sfxBus = null;
+            soundEngine.bootPreloadPromise = null;
+            soundEngine.rawAudioBuffers.clear();
+            soundEngine.sfxBuffers.clear();
+            soundEngine.musicBuffers.clear();
+            soundEngine.sfxPreloaded = false;
+            globalThis.window.OfflineAudioContext = FakeOfflineAllowCtx;
+
+            let bootAudioProg = 0;
+            await soundEngine.preloadAudioForBoot((r) => { bootAudioProg = r; });
+            check(
+              bootAudioProg === 1 &&
+                bootFetchCount === 52 &&
+                soundEngine.sfxBuffers.size === 51 &&
+                soundEngine.musicBuffers.has('castle'),
+              `preloadAudioForBoot (allow) expected 52 fetches, 51 sfxBuffers & castle music (fetches=${bootFetchCount}, sfx=${soundEngine.sfxBuffers.size}, prog=${bootAudioProg})`
+            );
+            bootFetchCount = 0;
+            soundEngine.setUserMusicMuted(true);
+            soundEngine.setUserSfxMuted(false);
+            soundEngine.unlock();
+            check(
+              soundEngine.sfxPreloaded === true && bootFetchCount === 0,
+              `unlock() after pre-decode must perform 0 fetches/decodes (bootFetchCount=${bootFetchCount})`
+            );
+
+            // Case B: OfflineAudioContext blocks pre-gesture decode -> keeps rawAudioBuffers, never marks 'missing'
+            soundEngine.bootPreloadPromise = null;
+            soundEngine.rawAudioBuffers.clear();
+            soundEngine.sfxBuffers.clear();
+            soundEngine.musicBuffers.clear();
+            soundEngine.sfxPreloaded = false;
+            globalThis.window.OfflineAudioContext = FakeOfflineBlockCtx;
+            await soundEngine.preloadAudioForBoot();
+            check(
+              soundEngine.sfxBuffers.size === 0 &&
+                soundEngine.rawAudioBuffers.size === 52 &&
+                soundEngine.rawAudioBuffers.has('sfx:ui_click') &&
+                soundEngine.rawAudioBuffers.has('music:castle'),
+              `Blocked OfflineAudioContext must preserve all 52 rawAudioBuffers without marking 'missing' (sfx=${soundEngine.sfxBuffers.size}, raw=${soundEngine.rawAudioBuffers.size})`
+            );
+          } finally {
+            soundEngine.sfxPreloadGeneration++;
+            soundEngine.ctx = prevSoundCtx;
+            soundEngine.musicBus = prevMusicBus;
+            soundEngine.sfxBus = prevSfxBus;
+            soundEngine.noiseBuffer = prevNoiseBuf;
+            soundEngine.bootPreloadPromise = prevBootPromise;
+            soundEngine.sfxPreloaded = prevSfxPreloaded;
+            soundEngine.userSfxMuted = prevUserSfxMuted;
+            soundEngine.userMusicMuted = prevUserMusicMuted;
+            soundEngine.rawAudioBuffers.clear();
+            for (const [k, v] of prevRawMap.entries()) soundEngine.rawAudioBuffers.set(k, v);
+            soundEngine.sfxBuffers.clear();
+            for (const [k, v] of prevSfxMap.entries()) soundEngine.sfxBuffers.set(k, v);
+            soundEngine.musicBuffers.clear();
+            for (const [k, v] of prevMusicMap.entries()) soundEngine.musicBuffers.set(k, v);
+            globalThis.fetch = prevFetch;
+            globalThis.window.AudioContext = prevAudioCtx;
+            if (prevOfflineCtx === undefined) delete globalThis.window.OfflineAudioContext;
+            else globalThis.window.OfflineAudioContext = prevOfflineCtx;
+          }
+        }
+
+        // 2. Track 2: World-Aligned Order, Canonical Palette & Keyword Silver Entity Color
+        check(
+          JSON.stringify(ALL_FACTION_IDS) === JSON.stringify(['crownward', 'sylvan', 'solar', 'orcs', 'pyre']),
+          `ALL_FACTION_IDS world-aligned order mismatch`
+        );
+        check(
+          JSON.stringify(ALL_COMMANDER_IDS) ===
+            JSON.stringify(['monarch', 'aurelia', 'lyra', 'oakheart', 'leos', 'solon', 'grimgut', 'tinkerspark', 'ignis', 'vex']),
+          `ALL_COMMANDER_IDS world-aligned order mismatch`
+        );
+        check(ALL_CARD_IDS.length === 35, `Expected 35 cards in ALL_CARD_IDS, got ${ALL_CARD_IDS.length}`);
+        for (const cid of ALL_CARD_IDS) {
+          const def = CARD_DEFS[cid];
+          check(
+            def.accentColor === FACTION_DEFS[def.faction].accentColor,
+            `CARD_DEFS.${cid}.accentColor must match FACTION_DEFS.${def.faction}.accentColor`
+          );
+        }
+        check(
+          kwMod.DECREE_KEYWORD_COLORS.entity === '#cbd5e1' &&
+            FACTION_DEFS.orcs.accentColor === '#c8523b' &&
+            FACTION_DEFS.orcs.textColor === '#e6765f',
+          'Canonical Orcs palette (#c8523b/#e6765f) and entity silver (#cbd5e1) mismatch'
+        );
+
+        // 3. Track 4: Exhaustive 35-Card getCardStatsAtLevel() Lv.3/Lv.5 Matrix
+        const statsChecks = [
+          ['guard', (s1, s3, s5) => s3.firstHitShield === true && s5.armorPct === 0.25 && s1.firstHitShield === false],
+          ['squire_trio', (s1, s3, s5) => s1.spawnCount === 3 && s3.spawnCount === 4 && s5.speed === Math.round(CARD_DEFS.squire_trio.speed * 1.18) && Math.abs(s5.attackCooldown - CARD_DEFS.squire_trio.attackCooldown / 1.18) < 1e-6],
+          ['royal_cleric', (s1, s3, s5) => Math.abs(s3.attackCooldown - CARD_DEFS.royal_cleric.attackCooldown) < 1e-6 && s5.damage === Math.round(Math.round(CARD_DEFS.royal_cleric.baseDamage * 1.72) * 1.25)],
+          ['sun_knight', (s1, s3, s5) => s1.stunOnHit === 0 && s3.stunOnHit === 0.8 && s5.armorPct === 0.25],
+          ['arrow_rain', (_s1, s3, s5) => s3.spellRadius === Math.round(CARD_DEFS.arrow_rain.spellRadius * 1.22) && s5.damage === Math.round(Math.round(CARD_DEFS.arrow_rain.baseDamage * 1.72) * 1.3)],
+          ['frost_nova', (s1, s3, s5) => Math.abs(s3.freezeDuration - (s1.freezeDuration + 0.8)) < 1e-6 && s5.damage === Math.round(Math.round(CARD_DEFS.frost_nova.baseDamage * 1.72) * 1.35)],
+          ['human_shrine', (_s1, _s3, s5) => s5.attackRange === Math.round(CARD_DEFS.human_shrine.attackRange * 1.25)],
+          ['elf_sprites', (s1, s3, s5) => s1.spawnCount === 3 && s3.spawnCount === 4 && s5.speed === Math.round(CARD_DEFS.elf_sprites.speed * 1.2) && Math.abs(s5.attackCooldown - CARD_DEFS.elf_sprites.attackCooldown) < 1e-6],
+          ['elf_archer', (_s1, s3, s5) => s3.damage === Math.round(Math.round(CARD_DEFS.elf_archer.baseDamage * 1.36) * 1.25) && s5.attackRange === Math.round(CARD_DEFS.elf_archer.attackRange * 1.2)],
+          ['elf_dancer', (_s1, s3, s5) => Math.abs(s3.attackCooldown - CARD_DEFS.elf_dancer.attackCooldown / 1.25) < 1e-6 && s5.damage === Math.round(Math.round(CARD_DEFS.elf_dancer.baseDamage * 1.72) * 1.25)],
+          ['elf_stag', (s1, s3, s5) => s1.stunOnHit === 0 && s3.stunOnHit === 0.7 && s5.speed === Math.round(CARD_DEFS.elf_stag.speed * 1.2)],
+          ['elf_treant', (s1, s3, s5) => s1.stunOnHit === 0 && s3.stunOnHit === 0.6 && s5.armorPct === 0.25],
+          ['elf_volley', (_s1, _s3, s5) => s5.damage === Math.round(Math.round(CARD_DEFS.elf_volley.baseDamage * 1.72) * 1.3)],
+          ['elf_watchtower', (_s1, _s3, s5) => Math.abs(s5.attackCooldown - CARD_DEFS.elf_watchtower.attackCooldown / 1.25) < 1e-6],
+          ['spartan_hoplites', (s1, s3, s5) => s1.firstHitShield === false && s3.firstHitShield === true && s5.armorPct === 0.25],
+          ['spartan_javelin', (_s1, s3, s5) => s3.damage === Math.round(Math.round(CARD_DEFS.spartan_javelin.baseDamage * 1.36) * 1.25) && s5.attackRange === Math.round(CARD_DEFS.spartan_javelin.attackRange * 1.2)],
+          ['spartan_captain', (_s1, s3, s5) => Math.abs(s3.attackCooldown - CARD_DEFS.spartan_captain.attackCooldown / 1.2) < 1e-6 && s3.damage === Math.round(CARD_DEFS.spartan_captain.baseDamage * 1.36) && s5.splashRadius === Math.round(CARD_DEFS.spartan_captain.splashRadius * 1.3)],
+          ['spartan_chariot', (s1, s3, s5) => s1.gateDmgMult === 1 && s3.gateDmgMult === 1.35 && s5.stunOnHit === 0.9],
+          ['spartan_ballista', (_s1, s3, s5) => s3.damage === Math.round(Math.round(CARD_DEFS.spartan_ballista.baseDamage * 1.36) * 1.25) && s5.gateDmgMult === 1.25],
+          ['spartan_flare', (_s1, _s3, s5) => s5.damage === Math.round(Math.round(CARD_DEFS.spartan_flare.baseDamage * 1.72) * 1.3)],
+          ['spartan_turret', (_s1, _s3, s5) => s5.splashRadius === Math.round(CARD_DEFS.spartan_turret.splashRadius * 1.25)],
+          ['goblin_swarm', (s1, s3, s5) => s1.spawnCount === 3 && s3.spawnCount === 4 && s5.speed === Math.round(CARD_DEFS.goblin_swarm.speed * 1.18) && Math.abs(s5.attackCooldown - CARD_DEFS.goblin_swarm.attackCooldown / 1.18) < 1e-6],
+          ['crossbow', (_s1, s3, s5) => s3.damage === Math.round(Math.round(CARD_DEFS.crossbow.baseDamage * 1.36) * 1.25) && s5.attackRange === Math.round(CARD_DEFS.crossbow.attackRange * 1.2)],
+          ['sapper_duo', (_s1, s3, s5) => s3.splashRadius === Math.round(CARD_DEFS.sapper_duo.splashRadius * 1.3) && s5.speed === Math.round(CARD_DEFS.sapper_duo.speed * 1.2)],
+          ['orc_brute', (_s1, s3, s5) => s3.knockbackForce === Math.round(CARD_DEFS.orc_brute.knockbackForce * 1.45) && s5.splashRadius === Math.round(CARD_DEFS.orc_brute.splashRadius * 1.25)],
+          ['warlord', (s1, s3, s5) => s1.stunOnHit === 0 && s3.stunOnHit === 0.7 && s5.gateDmgMult === 1.3],
+          ['barrel_roll', (_s1, _s3, s5) => s5.damage === Math.round(Math.round(CARD_DEFS.barrel_roll.baseDamage * 1.72) * 1.3)],
+          ['orc_hut', (s1, s3, s5) => s1.spawnCount === 2 && s3.spawnCount === 2 && s5.spawnCount === 2],
+          ['wiz_sparks', (s1, s3, s5) => s1.spawnCount === 3 && s3.spawnCount === 4 && s5.damage === Math.round(Math.round(CARD_DEFS.wiz_sparks.baseDamage * 1.72) * 1.2) && Math.abs(s5.attackCooldown - CARD_DEFS.wiz_sparks.attackCooldown) < 1e-6],
+          ['wiz_pyro', (_s1, s3, s5) => s3.damage === Math.round(Math.round(CARD_DEFS.wiz_pyro.baseDamage * 1.36) * 1.25) && s5.splashRadius === Math.round(CARD_DEFS.wiz_pyro.splashRadius * 1.25)],
+          ['wiz_prism', (_s1, s3, s5) => s3.damage === Math.round(Math.round(CARD_DEFS.wiz_prism.baseDamage * 1.36) * 1.25) && Math.abs(s3.attackCooldown - CARD_DEFS.wiz_prism.attackCooldown) < 1e-6 && Math.abs(s5.attackCooldown - CARD_DEFS.wiz_prism.attackCooldown / 1.2) < 1e-6],
+          ['wiz_golem', (s1, s3, s5) => s1.stunOnHit === 0 && s3.stunOnHit === 0.6 && s5.armorPct === 0.25],
+          ['wiz_phoenix', (s1, s3, s5) => s1.stunOnHit === 0 && s3.stunOnHit === 0.7 && s5.gateDmgMult === 1.3],
+          ['wiz_fireball', (_s1, _s3, s5) => s5.damage === Math.round(Math.round(CARD_DEFS.wiz_fireball.baseDamage * 1.72) * 1.35)],
+          ['wiz_manawell', (s1, s3, s5) => s1.damage === 1 && s3.damage === 1 && s5.damage === 2],
+        ];
+        check(statsChecks.length === 35, `Expected 35 card stat checks, got ${statsChecks.length}`);
+        for (const [cardId, fn] of statsChecks) {
+          const s1 = getCardStatsAtLevel(cardId, 1);
+          const s3 = getCardStatsAtLevel(cardId, 3);
+          const s5 = getCardStatsAtLevel(cardId, 5);
+          check(fn(s1, s3, s5), `getCardStatsAtLevel Lv.1/3/5 audit failed for ${cardId}: s1=${JSON.stringify(s1)}, s3=${JSON.stringify(s3)}, s5=${JSON.stringify(s5)}`);
+        }
+
+        // 4. Track 4: Live ExpeditionEngine spawnPlayerBuilding() Non-Doubling Probe
+        const bSave = createDefaultSave();
+        bSave.cardLevels.elf_watchtower = 5;
+        bSave.cardLevels.human_shrine = 5;
+        bSave.cardLevels.spartan_turret = 5;
+        bSave.equippedDeck = ['elf_watchtower', 'human_shrine', 'spartan_turret', 'guard', 'squire_trio'];
+        const { engine: engBldg } = createHeadlessEngine(ExpeditionEngine, bSave, 'elven_greatwood', 3);
+        try {
+          engBldg.ownedPerks.clear();
+          const watchStats = getCardStatsAtLevel('elf_watchtower', 5);
+          engBldg.spawnPlayerBuilding('elf_watchtower', 0, 210, 820, watchStats);
+          const watchBldg = engBldg.buildings[engBldg.buildings.length - 1];
+          check(
+            Math.abs(watchBldg.pulseInterval - watchStats.attackCooldown) < 1e-6,
+            `elf_watchtower Lv.5 pulseInterval must equal stats.attackCooldown (${watchStats.attackCooldown}, no double division), got ${watchBldg.pulseInterval}`
+          );
+
+          const shrineStats = getCardStatsAtLevel('human_shrine', 5);
+          engBldg.spawnPlayerBuilding('human_shrine', 0, 210, 860, shrineStats);
+          const shrineBldg = engBldg.buildings[engBldg.buildings.length - 1];
+          check(
+            shrineBldg.range === shrineStats.attackRange,
+            `human_shrine Lv.5 range must equal stats.attackRange (${shrineStats.attackRange}, no double *1.25), got ${shrineBldg.range}`
+          );
+
+          const turretStats = getCardStatsAtLevel('spartan_turret', 5);
+          engBldg.spawnPlayerBuilding('spartan_turret', 1, 630, 860, turretStats);
+          const turretBldg = engBldg.buildings[engBldg.buildings.length - 1];
+          check(
+            turretBldg.splashRadius === turretStats.splashRadius,
+            `spartan_turret Lv.5 splashRadius must equal stats.splashRadius (${turretStats.splashRadius}, no double *1.25), got ${turretBldg.splashRadius}`
+          );
+        } finally {
+          engBldg.destroy();
+        }
+      });
+
+      // =======================================================================
+      // Probe R28: Pass 1 — Zero Phantom Keep/Gate Projectiles & Frame-0 Damage
+      // =======================================================================
+      await runProbe('Probe R28: Zero Phantom Keep/Gate Projectiles & Zero Frame-0 Damage', async () => {
+        // 1. Target dies mid-windup before 0.34 hit frame -> zero phantom gate projectiles
+        const saveA = createDefaultSave();
+        saveA.equippedDeck = ['elf_archer', 'guard', 'squire_trio', 'arrow_rain', 'frost_nova'];
+        const { engine: engA } = createHeadlessEngine(ExpeditionEngine, saveA, 'elven_greatwood', 3);
+        try {
+          engA.pendingSpawns = [];
+          engA.units = [];
+          engA.projectiles = [];
+          const arcStats = getCardStatsAtLevel('elf_archer', 1);
+          engA.spawnPlayerCardUnits('elf_archer', 0, 210, 720, { ...arcStats, spawnCount: 1 }, true);
+          const archer = engA.units[0];
+          engA.spawnEnemyUnit(0, 'goblin');
+          const foe = engA.units[1];
+          foe.x = 210;
+          foe.y = 580;
+          foe.hp = 10;
+          archer.attackCd = 0;
+
+          const initGateHp = engA.gateHp;
+          engA.updateSimulation(0.05); // Begins attack windup on foe
+          check(
+            archer.state === 'attack' && archer.targetUnitId === foe.id && !archer.attackHitDealt,
+            `Archer must enter attack windup on foe before hit frame`
+          );
+          // Kill target mid-windup before hit frame 0.34
+          foe.hp = 0;
+          engA.rebuildUnitCaches();
+          engA.executeUnitAttack(archer);
+          check(
+            engA.projectiles.length === 0 && engA.gateHp === initGateHp,
+            `Mid-windup target death must NOT launch a phantom Keep/Gate projectile (projs=${engA.projectiles.length}, gate=${engA.gateHp}/${initGateHp})`
+          );
+        } finally {
+          engA.destroy();
+        }
+
+        // 2. Neutral LaneCache: zero frame-0 damage, real targetCacheId projectile, mid-windup death guard
+        const { engine: engC } = createHeadlessEngine(ExpeditionEngine, saveA, 'elven_greatwood', 3);
+        try {
+          engC.pendingSpawns = [];
+          engC.units = [];
+          engC.projectiles = [];
+          engC.spawnEnemyUnit(1, 'orc');
+          engC.units[0].y = 200;
+          engC.units[0].hp = 99999;
+          engC.units[0].stunTimer = 999;
+
+          engC.caches = [{ id: 901, lane: 0, x: 210, y: 660, kind: 'mana_crystal', hp: 200, maxHp: 200, radius: 22, hitFlash: 0 }];
+          const arcStats = getCardStatsAtLevel('elf_archer', 1);
+          engC.spawnPlayerCardUnits('elf_archer', 0, 210, 790, { ...arcStats, spawnCount: 1 }, true);
+          const archer = engC.units.find((u) => u.team === 'player');
+          archer.attackCd = 0;
+
+          const initGateHp = engC.gateHp;
+          engC.updateSimulation(0.05);
+          check(
+            archer.state === 'attack' && archer.targetCacheId === 901 && engC.caches[0].hp === 200,
+            `Archer targeting LaneCache must deal 0 frame-0 damage (state=${archer.state}, targetCacheId=${archer.targetCacheId}, hp=${engC.caches[0].hp})`
+          );
+
+          // Advance past hit frame 0.34 -> launches real projectile with targetCacheId
+          stepSim(engC, 0.25, 0.05);
+          const cacheProj = engC.projectiles.find((p) => p.team === 'player');
+          check(
+            Boolean(cacheProj) && cacheProj.targetCacheId === 901 && cacheProj.targetBuilding === undefined && cacheProj.targetUnitId === undefined,
+            `Archer cache projectile must set targetCacheId=901 with no phantom targetBuilding/targetUnitId`
+          );
+          stepSim(engC, 0.45, 0.05);
+          check(
+            engC.caches[0].hp < 200 && engC.gateHp === initGateHp,
+            `Archer projectile must damage LaneCache without touching gateHp (cache=${engC.caches[0].hp}/200, gate=${engC.gateHp}/${initGateHp})`
+          );
+
+          // Mid-windup cache death prevents phantom shot
+          engC.projectiles = [];
+          archer.attackCd = 0;
+          archer.state = 'attack';
+          archer.targetCacheId = 901;
+          engC.caches[0].hp = 0;
+          engC.executeUnitAttack(archer);
+          check(
+            engC.projectiles.length === 0,
+            `Dead LaneCache mid-windup must emit 0 projectiles (got ${engC.projectiles.length})`
+          );
+        } finally {
+          engC.destroy();
+        }
+
+        // 3. Deployed Player Building: zero frame-0 damage, real targetPlayerBuildingId projectile & sapper mid-windup guard
+        const saveB = createDefaultSave();
+        saveB.equippedDeck = ['human_shrine', 'guard', 'squire_trio', 'arrow_rain', 'frost_nova'];
+        const { engine: engB } = createHeadlessEngine(ExpeditionEngine, saveB, 'elven_greatwood', 3);
+        try {
+          engB.pendingSpawns = [];
+          engB.units = [];
+          engB.projectiles = [];
+          engB.spawnPlayerBuilding('human_shrine', 0, 210, 820, getCardStatsAtLevel('human_shrine', 1));
+          const bldg = engB.buildings[0];
+          const initBldgHp = bldg.hp;
+          const initKeepHp = engB.keepHp;
+
+          // Enemy archer targeting deployed building
+          engB.spawnEnemyUnit(0, 'archer');
+          const eArc = engB.units[0];
+          eArc.x = 210;
+          eArc.y = 670;
+          eArc.attackCd = 0;
+          const expectedDecay1 = (bldg.maxHp / bldg.duration) * 0.05;
+          engB.updateSimulation(0.05);
+          check(
+            eArc.state === 'attack' &&
+              eArc.targetPlayerBuildingId === bldg.id &&
+              !eArc.attackHitDealt &&
+              Math.abs(bldg.hp - (initBldgHp - expectedDecay1)) < 0.05,
+            `Enemy archer targeting player building must deal 0 frame-0 damage (hp=${bldg.hp}, expected=${initBldgHp - expectedDecay1})`
+          );
+          stepSim(engB, 0.25, 0.05);
+          const bldgProj = engB.projectiles.find((p) => p.team === 'enemy');
+          check(
+            Boolean(bldgProj) && bldgProj.targetPlayerBuildingId === bldg.id && bldgProj.targetBuilding === undefined,
+            `Enemy projectile aimed at player building must set targetPlayerBuildingId with no phantom Keep target`
+          );
+          stepSim(engB, 0.45, 0.05);
+          check(
+            bldg.hp < initBldgHp - 15 && engB.keepHp === initKeepHp,
+            `Enemy projectile must damage player building without touching keepHp`
+          );
+
+          // Enemy sapper mid-windup death guard when building dies before detonation
+          engB.units = [];
+          engB.spawnEnemyUnit(0, 'sapper');
+          const eSap = engB.units[0];
+          eSap.x = 210;
+          eSap.y = 785;
+          eSap.attackCd = 0;
+          bldg.hp = 500;
+          const expectedSapperDecay = (bldg.maxHp / bldg.duration) * 0.05;
+          engB.updateSimulation(0.05);
+          check(
+            eSap.state === 'attack' &&
+              eSap.targetPlayerBuildingId === bldg.id &&
+              !eSap.attackHitDealt &&
+              Math.abs(bldg.hp - (500 - expectedSapperDecay)) < 0.05,
+            `Enemy sapper targeting player building must deal 0 frame-0 damage (hp=${bldg.hp})`
+          );
+          bldg.hp = 0;
+          engB.executeUnitAttack(eSap);
+          check(
+            eSap.hp > 0 && engB.keepHp === initKeepHp,
+            `Enemy sapper must NOT suicide when targeted player building dies mid-windup (sapperHp=${eSap.hp})`
+          );
+        } finally {
+          engB.destroy();
+        }
+      });
+
+      // =======================================================================
+      // Probe R29: Pass 1 — Keep Lv.1–5 Decree Rarity Clamping & Notice UI
+      // =======================================================================
+      await runProbe('Probe R29: Keep Lv.1-5 Decree Rarity Clamping & Smart Next Step', async () => {
+        check(
+          JSON.stringify(PERK_RARITY_ORDER) === JSON.stringify(['common', 'uncommon', 'rare', 'epic', 'heroic']),
+          `PERK_RARITY_ORDER mismatch: ${JSON.stringify(PERK_RARITY_ORDER)}`
+        );
+        const expectedByKeep = [
+          [1, 'common'],
+          [2, 'uncommon'],
+          [3, 'rare'],
+          [4, 'epic'],
+          [5, 'heroic'],
+          [6, 'heroic'],
+        ];
+        for (const [lv, expRar] of expectedByKeep) {
+          check(
+            getMaxDecreeRarityForKeepLevel(lv) === expRar,
+            `getMaxDecreeRarityForKeepLevel(${lv}) expected '${expRar}', got '${getMaxDecreeRarityForKeepLevel(lv)}'`
+          );
+        }
+        check(
+          clampDecreeRarity('heroic', 'common') === 'common' &&
+            clampDecreeRarity('epic', 'uncommon') === 'uncommon' &&
+            clampDecreeRarity('common', 'rare') === 'common' &&
+            clampDecreeRarity('heroic', 'heroic') === 'heroic',
+          'clampDecreeRarity failed boundary clamping'
+        );
+        check(
+          CASTLE_BUILDINGS.keep.levelDescriptions[0].includes('3 starting Mana') &&
+            CASTLE_BUILDINGS.keep.levelDescriptions[0].includes('Common Decrees') &&
+            CASTLE_BUILDINGS.keep.levelDescriptions[1].includes('Uncommon Decrees') &&
+            CASTLE_BUILDINGS.keep.levelDescriptions[2].includes('Rare Decrees') &&
+            CASTLE_BUILDINGS.keep.levelDescriptions[3].includes('Epic Decrees') &&
+            CASTLE_BUILDINGS.keep.levelDescriptions[4].includes('Heroic Decrees'),
+          'CASTLE_BUILDINGS.keep.levelDescriptions must preserve 3 starting Mana and advertise Decree Rarity unlocks'
+        );
+
+        const rank = (r) => PERK_RARITY_ORDER.indexOf(r);
+        for (let keepLv = 1; keepLv <= 5; keepLv++) {
+          const sv = createDefaultSave();
+          sv.castleLevels.keep = keepLv;
+          const { engine, getHud } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 1);
+          try {
+            const h = getHud();
+            const expectedMax = getMaxDecreeRarityForKeepLevel(keepLv);
+            check(
+              h.keepLevel === keepLv && h.maxDecreeRarity === expectedMax,
+              `Keep Lv.${keepLv} HUD snapshot mismatch: keepLevel=${h.keepLevel}, maxDecreeRarity=${h.maxDecreeRarity}`
+            );
+            let sawHeroic = false;
+            for (let i = 0; i < 35; i++) {
+              engine.ownedPerks.clear();
+              engine.rollPerkChoices(false, true); // Boss wave upper-tail roll
+              for (const choice of engine.perkChoices) {
+                check(
+                  rank(choice.rolledRarity) <= rank(expectedMax),
+                  `Keep Lv.${keepLv} Boss roll exceeded max rarity '${expectedMax}': got '${choice.rolledRarity}'`
+                );
+                if (choice.rolledRarity === 'heroic') sawHeroic = true;
+              }
+            }
+            if (keepLv === 5) {
+              check(sawHeroic, 'Keep Lv.5 Boss wave rolls over 35 trials should include heroic');
+            }
+          } finally {
+            engine.destroy();
+          }
+        }
+
+        const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+        const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+        check(
+          expHudSrc.includes('decree-rarity-cap-notice') &&
+            expHudSrc.includes('hud.keepLevel < 5') &&
+            appSrc.includes('Uncommon Decrees') &&
+            appSrc.includes('Rare Decrees') &&
+            appSrc.includes('Epic Decrees') &&
+            appSrc.includes('Heroic Decrees'),
+          'ExpeditionHUD.tsx and App.tsx must wire .decree-rarity-cap-notice and Keep rarity Smart Next Step copy'
+        );
+      });
+
+      // =======================================================================
+      // Probe R30: Pass 1 — human_aegis_nova, Crownward (2/4/6) & Shield Chill Gate
+      // =======================================================================
+      await runProbe('Probe R30: human_aegis_nova, Crownward (2/4/6) & Universal Shield Chill Gate', async () => {
+        const sv = createDefaultSave();
+        sv.equippedDeck = ['guard', 'squire_trio', 'elf_archer', 'goblin_swarm', 'spartan_javelin', 'wiz_pyro'];
+        const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 3);
+        try {
+          // 1. Crownward (2) = 12%, (4) = 20% + 3%/s regen after 3s OOC, (6) = 30% + 8% AoE heal once per spawn
+          engine.ownedPerks.clear();
+          engine.spawnPlayerCardUnits('guard', 0, 210, 760, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+          const g2 = engine.units[engine.units.length - 1];
+          check(
+            g2.maxShieldHp === Math.round(g2.maxHp * 0.12),
+            `Crownward (2) expected 12% shield (${Math.round(g2.maxHp * 0.12)}), got ${g2.maxShieldHp}`
+          );
+
+          engine.ownedPerks.set('crownward_emblem', 2); // 2 cards + 2 emblem = 4 (Tier 4)
+          engine.spawnPlayerCardUnits('guard', 0, 210, 760, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+          const g4 = engine.units[engine.units.length - 1];
+          check(
+            g4.maxShieldHp === Math.round(g4.maxHp * 0.2),
+            `Crownward (4) expected 20% shield (${Math.round(g4.maxHp * 0.2)}), got ${g4.maxShieldHp}`
+          );
+          g4.shieldHp = 0;
+          g4.outOfCombatTimer = 3.1;
+          g4.stunTimer = 0;
+          engine.pendingSpawns = [];
+          engine.units = [g4];
+          engine.spawnEnemyUnit(1, 'orc');
+          engine.units[1].hp = 99999;
+          engine.units[1].stunTimer = 999;
+          engine.updateSimulation(1.0);
+          check(
+            Math.abs(g4.shieldHp - g4.maxShieldHp * 0.03) < 0.2,
+            `Crownward (4) OOC >= 3s must regen 3%/s shield (${(g4.maxShieldHp * 0.03).toFixed(2)}), got ${g4.shieldHp.toFixed(2)}`
+          );
+
+          // 2. human_aegis_nova: aliveSec < 0.5 blocks, >= 0.5 fires once-per-spawn off maxShieldHp * (0.25 + 0.1*lv) through armor, 85px, -55 kb
+          sv.equippedDeck = ['guard', 'squire_trio', 'royal_cleric', 'sun_knight', 'elf_archer', 'goblin_swarm'];
+          engine.ownedPerks.set('crownward_emblem', 2); // 4 cards + 2 emblem = 6 (Tier 6: 30% shield)
+          engine.ownedPerks.set('human_aegis_nova', 2); // 0.45 * maxShieldHp
+          engine.units = [];
+          engine.spawnPlayerCardUnits('guard', 0, 210, 760, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('squire_trio', 0, 260, 760, { ...getCardStatsAtLevel('squire_trio', 1), spawnCount: 1 }, true);
+          const g6 = engine.units[0];
+          const injuredAlly = engine.units[1];
+          check(
+            g6.maxShieldHp === Math.round(g6.maxHp * 0.3),
+            `Crownward (6) expected 30% shield (${Math.round(g6.maxHp * 0.3)}), got ${g6.maxShieldHp}`
+          );
+          injuredAlly.maxHp = 1000;
+          injuredAlly.hp = 500;
+
+          engine.spawnEnemyUnit(0, 'orc');
+          engine.spawnEnemyUnit(0, 'orc');
+          const nearFoe = engine.units[2];
+          const farFoe = engine.units[3];
+          nearFoe.x = g6.x + 50; nearFoe.y = g6.y; nearFoe.maxHp = 1000; nearFoe.hp = 1000; nearFoe.armorPct = 0.2; nearFoe.kbVy = 0;
+          farFoe.x = g6.x + 100; farFoe.y = g6.y; farFoe.maxHp = 1000; farFoe.hp = 1000; farFoe.armorPct = 0;
+
+          // aliveSec < 0.5 -> Aegis Nova must NOT trigger
+          g6.aliveSec = 0.2;
+          engine.damageUnit(g6, g6.shieldHp + 1);
+          check(
+            g6.aegisNovaTriggered === false && nearFoe.hp === 1000,
+            `human_aegis_nova must NOT trigger when aliveSec < 0.5 (hp=${nearFoe.hp})`
+          );
+          // Also verify Crownward (6) AoE heal pulse fired once (aegisPulseTriggered = true) and doesn't repeat
+          check(
+            g6.aegisPulseTriggered === true && Math.abs(injuredAlly.hp - 580) < 0.1,
+            `Crownward (6) shield break must heal nearby ally 8% Max HP (500 -> 580), got ${injuredAlly.hp}`
+          );
+
+          // Restore shield, advance aliveSec >= 0.5, break shield -> Aegis Nova fires once + AoE heal does NOT repeat
+          g6.shieldHp = g6.maxShieldHp;
+          g6.aliveSec = 0.6;
+          injuredAlly.hp = 500;
+          nearFoe.kbVy = 0;
+          engine.damageUnit(g6, g6.shieldHp + 1);
+          const expectedNovaRaw = Math.round(g6.maxShieldHp * 0.45);
+          const expectedNovaAfterArmor = expectedNovaRaw * 0.8;
+          check(
+            g6.aegisNovaTriggered === true &&
+              Math.abs((1000 - nearFoe.hp) - expectedNovaAfterArmor) < 0.5 &&
+              nearFoe.kbVy === -55 &&
+              farFoe.hp === 1000 &&
+              injuredAlly.hp === 500,
+            `human_aegis_nova Lv.2 must deal ${expectedNovaAfterArmor} after 20% armor within 85px with -55 kbVy, leave 100px foe untouched, and not re-fire Crownward (6) pulse (got dmg=${1000 - nearFoe.hp}, kbVy=${nearFoe.kbVy}, farHp=${farFoe.hp}, allyHp=${injuredAlly.hp})`
+          );
+
+          // Restore shield again -> Aegis Nova must NOT trigger a 2nd time on same unit
+          g6.shieldHp = g6.maxShieldHp;
+          engine.damageUnit(g6, g6.shieldHp + 1);
+          check(
+            Math.abs((1000 - nearFoe.hp) - expectedNovaAfterArmor) < 0.5,
+            'human_aegis_nova must be capped to once per unit spawn'
+          );
+
+          // Non-Crownward unit (warlord) with Frost Shield must NOT trigger human_aegis_nova
+          engine.ownedPerks.set('frost_shields', 2);
+          engine.spawnPlayerCardUnits('warlord', 0, 210, 760, { ...getCardStatsAtLevel('warlord', 1), spawnCount: 1 }, true);
+          const warlord = engine.units[engine.units.length - 1];
+          warlord.aliveSec = 1.0;
+          nearFoe.x = warlord.x + 30; nearFoe.y = warlord.y; nearFoe.hp = 1000;
+          engine.damageUnit(warlord, warlord.shieldHp + 1);
+          check(
+            warlord.aegisNovaTriggered === false && nearFoe.hp === 1000,
+            'human_aegis_nova must NOT trigger on non-Crownward unit (warlord)'
+          );
+
+          // 3. Universal Shield Melee Chill Gate
+          engine.ownedPerks.clear();
+          engine.ownedPerks.set('crownward_emblem', 1); // Royal Shield active, frost_shields = 0
+          engine.units = [];
+          engine.spawnPlayerCardUnits('guard', 0, 210, 760, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('squire_trio', 0, 210, 780, { ...getCardStatsAtLevel('squire_trio', 1), spawnCount: 1 }, true);
+          engine.spawnEnemyUnit(0, 'goblin');
+          engine.spawnEnemyUnit(0, 'archer');
+          const [guardU, squireU, meleeFoe, rangedFoe] = engine.units;
+          engine.damageUnit(guardU, 5, 0, 0, meleeFoe);
+          check(meleeFoe.slowTimer === 0, 'Base Crownward Royal Shield with frost_shields=0 must NOT chill melee');
+
+          engine.ownedPerks.set('frost_shields', 1);
+          engine.damageUnit(squireU, 5, 0, 0, meleeFoe);
+          check(meleeFoe.slowTimer === 0, 'Squire with frost_shields > 0 must NOT chill melee (guard/warlord only)');
+
+          engine.damageUnit(guardU, 5, 0, 0, rangedFoe);
+          check(rangedFoe.slowTimer === 0, 'frost_shields must NOT chill ranged attackers');
+
+          engine.damageUnit(guardU, 5, 0, 0, meleeFoe);
+          check(
+            meleeFoe.slowTimer >= 2.2 && meleeFoe.slowFactor >= 0.35,
+            `frost_shields on guard must chill melee attacker (slowTimer=${meleeFoe.slowTimer}, slowFactor=${meleeFoe.slowFactor})`
+          );
+
+          const meleeFoe2 = { ...meleeFoe, id: 99999, slowTimer: 0, slowFactor: 0 };
+          engine.spawnPlayerCardUnits('warlord', 0, 210, 760, { ...getCardStatsAtLevel('warlord', 1), spawnCount: 1 }, true);
+          const warU = engine.units[engine.units.length - 1];
+          engine.damageUnit(warU, 5, 0, 0, meleeFoe2);
+          check(
+            meleeFoe2.slowTimer >= 2.2 && meleeFoe2.slowFactor >= 0.35,
+            `frost_shields on warlord must chill melee attacker`
+          );
+        } finally {
+          engine.destroy();
+        }
+      });
+
+      // =======================================================================
+      // Probe R31: Pass 1 — human_lance_impact, royal_cleric, divine_mend & field_medic
+      // =======================================================================
+      await runProbe('Probe R31: human_lance_impact First-Hit, Cleric Scaling, Divine Mend & Field Medic', async () => {
+        const sv = createDefaultSave();
+        sv.equippedDeck = ['guard', 'royal_cleric', 'elf_archer', 'goblin_swarm', 'spartan_javelin'];
+        const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 3);
+        try {
+          engine.pendingSpawns = [];
+          engine.ownedPerks.set('human_lance_impact', 2); // +44% first-hit dmg + 0.75s stun
+          engine.ownedPerks.set('vanguard_steel', 5); // +50% dmg (excluded for healers)
+          engine.ownedPerks.set('role_eagle_eye', 5); // +70% dmg (excluded for healers)
+          engine.ownedPerks.set('frost_shields', 1); // 15% frost shield
+          // 2 Crownward cards in deck -> Crownward (2) = 12% Royal Shield
+          engine.ownedPerks.set('role_field_medic', 2); // +20% Royal Shield ONLY (+36% heal)
+          engine.ownedPerks.set('human_divine_mend', 8); // Clamped to 2.5s haste
+
+          const guardStats = getCardStatsAtLevel('guard', 1);
+          const squireStats = getCardStatsAtLevel('squire_trio', 1);
+          const sunStats = getCardStatsAtLevel('sun_knight', 1);
+          const clericStats = getCardStatsAtLevel('royal_cleric', 1);
+          const arcStats = getCardStatsAtLevel('elf_archer', 1);
+
+          engine.units = [];
+          engine.spawnPlayerCardUnits('guard', 0, 210, 760, { ...guardStats, spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('squire_trio', 0, 210, 760, { ...squireStats, spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('sun_knight', 0, 210, 760, { ...sunStats, spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('royal_cleric', 0, 210, 760, { ...clericStats, spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('elf_archer', 0, 210, 760, { ...arcStats, spawnCount: 1 }, true);
+          const [guardU, squireU, sunU, clericU, archerU] = engine.units;
+
+          check(
+            guardU.firstHitBonusReady === true &&
+              squireU.firstHitBonusReady === true &&
+              sunU.firstHitBonusReady === true &&
+              clericU.firstHitBonusReady === false &&
+              archerU.firstHitBonusReady === false,
+            'firstHitBonusReady must be true only on guard/squire_trio/sun_knight'
+          );
+
+          // guard.damage should NOT include human_lance_impact permanently
+          const expectedGuardDmg = Math.round(guardStats.damage * 1.5); // vanguard_steel Lv5 only
+          check(
+            guardU.damage === expectedGuardDmg,
+            `human_lance_impact must NOT permanently increase spawn damage (expected ${expectedGuardDmg}, got ${guardU.damage})`
+          );
+
+          // royal_cleric excluded from vanguard_steel & role_eagle_eye
+          check(
+            clericU.damage === clericStats.damage &&
+              archerU.damage === Math.round(arcStats.damage * (1 + 0.5 + 0.7)),
+            `royal_cleric must stay at base damage (${clericStats.damage}, got ${clericU.damage}) while elf_archer scales (${archerU.damage})`
+          );
+
+          // role_field_medic +10%/lv applies to Royal Shield (0.12 * 1.2) ONLY, NOT frost_shields (0.15)
+          const expectedShield = Math.round(guardU.maxHp * (0.15 + 0.12 * 1.2));
+          check(
+            guardU.maxShieldHp === expectedShield,
+            `role_field_medic Lv2 expected shield ${expectedShield} (0.15 frost + 0.12*1.2 royal), got ${guardU.maxShieldHp}`
+          );
+
+          // human_lance_impact: whiff on dead target preserves firstHitBonusReady; 1st hit +44% & 0.75s stun; 2nd hit base dmg & 0 stun
+          engine.spawnEnemyUnit(0, 'orc');
+          const foe = engine.units[engine.units.length - 1];
+          foe.maxHp = 5000;
+          foe.hp = 0;
+          foe.armorPct = 0;
+          guardU.targetUnitId = foe.id;
+          engine.executeUnitAttack(guardU);
+          check(
+            guardU.firstHitBonusReady === true,
+            'firstHitBonusReady must stay true if target dies mid-windup before hit'
+          );
+
+          foe.hp = 5000;
+          foe.stunTimer = 0;
+          engine.executeUnitAttack(guardU);
+          const firstHitDmg = 5000 - foe.hp;
+          check(
+            firstHitDmg === Math.round(guardU.damage * 1.44) &&
+              foe.stunTimer >= 0.75 &&
+              guardU.firstHitBonusReady === false,
+            `Lance 1st hit expected dmg=${Math.round(guardU.damage * 1.44)}, stun>=0.75, ready=false; got dmg=${firstHitDmg}, stun=${foe.stunTimer}, ready=${guardU.firstHitBonusReady}`
+          );
+
+          foe.hp = 5000;
+          foe.stunTimer = 0;
+          engine.executeUnitAttack(guardU);
+          const secondHitDmg = 5000 - foe.hp;
+          check(
+            secondHitDmg === guardU.damage && foe.stunTimer === 0,
+            `Lance 2nd hit expected base dmg=${guardU.damage} & stun=0; got dmg=${secondHitDmg}, stun=${foe.stunTimer}`
+          );
+
+          // human_divine_mend capped at 2.5s on heal orb & tooltip
+          check(
+            getPerkDescAtLevel('human_divine_mend', 8).includes('+2.5s Haste'),
+            `getPerkDescAtLevel('human_divine_mend', 8) must cap at +2.5s Haste`
+          );
+          guardU.hasteTimer = 0;
+          guardU.hp = 100;
+          engine.projectiles.push({
+            team: 'player',
+            x: guardU.x,
+            y: guardU.y,
+            startX: clericU.x,
+            startY: clericU.y,
+            targetX: guardU.x,
+            targetY: guardU.y,
+            targetUnitId: guardU.id,
+            attackerId: clericU.id,
+            isHeal: true,
+            kind: 'arcane',
+            style: 'heal_orb',
+            progress: 0.99,
+            duration: 0.2,
+            damage: clericU.damage,
+            slowFactor: 0,
+            slowDuration: 0,
+            splashRadius: 0,
+          });
+          engine.updateProjectiles(0.1);
+          check(
+            Math.abs(guardU.hasteTimer - 2.5) < 0.01,
+            `human_divine_mend Lv.8 hasteTimer must cap at 2.5s, got ${guardU.hasteTimer}`
+          );
+        } finally {
+          engine.destroy();
+        }
+      });
+
+      // =======================================================================
+      // Probe R32: Pass 1 — isSwarm Tagging & Boss/Miniboss Draft Slot 3
+      // =======================================================================
+      await runProbe('Probe R32: isSwarm (spawnCount>=3 && manaCost<=2) & Slot 3 Non-Double Faction', async () => {
+        const swarmCards = Object.values(CARD_DEFS)
+          .filter((d) => d.kind === 'unit' && d.spawnCount >= 3 && d.manaCost <= 2)
+          .map((d) => d.id)
+          .sort();
+        check(
+          JSON.stringify(swarmCards) === JSON.stringify(['elf_sprites', 'goblin_swarm', 'squire_trio', 'wiz_sparks']),
+          `Swarm cards expected ['elf_sprites','goblin_swarm','squire_trio','wiz_sparks'], got ${JSON.stringify(swarmCards)}`
+        );
+
+        const sv = createDefaultSave();
+        sv.equippedDeck = ['guard', 'sun_knight', 'spartan_hoplites', 'spartan_javelin', 'royal_cleric'];
+        const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 5);
+        try {
+          // Non-swarm deck must never be offered role_swarm_rush
+          for (let i = 0; i < 30; i++) {
+            engine.ownedPerks.clear();
+            engine.rollPerkChoices(true, false);
+            check(
+              !engine.perkChoices.some((c) => c.perk.id === 'role_swarm_rush'),
+              'Deck without spawnCount>=3 && manaCost<=2 must not be offered role_swarm_rush'
+            );
+          }
+
+          // Boss/Miniboss Slot 3 must pick universal (not a 2nd faction boon) when universal boons exist
+          for (const [isMini, isBoss] of [
+            [true, false],
+            [false, true],
+          ]) {
+            for (let i = 0; i < 20; i++) {
+              engine.ownedPerks.clear();
+              engine.rollPerkChoices(isMini, isBoss);
+              const slot3 = engine.perkChoices[2];
+              check(
+                slot3 && slot3.perk.category === 'universal',
+                `Miniboss/Boss Slot 3 must pick 'universal', got ${slot3?.perk?.id} (${slot3?.perk?.category})`
+              );
+            }
+          }
+
+          // Verify role_swarm_rush applies +10%/lv atkSpd & +8%/lv moveSpd ONLY to isSwarm cards
+          engine.ownedPerks.clear();
+          engine.ownedPerks.set('role_swarm_rush', 2); // +20% atkSpd, +16% moveSpd
+          const sqStats = getCardStatsAtLevel('squire_trio', 1);
+          const sunStats = getCardStatsAtLevel('sun_knight', 1);
+          engine.units = [];
+          engine.spawnPlayerCardUnits('squire_trio', 0, 210, 760, { ...sqStats, spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('sun_knight', 0, 210, 760, { ...sunStats, spawnCount: 1 }, true);
+          const sqU = engine.units[0];
+          const sunU = engine.units[1];
+          check(
+            Math.abs(sqU.speed - sqStats.speed * 1.16) < 0.01 &&
+              Math.abs(sqU.attackCooldown - sqStats.attackCooldown / 1.2) < 0.001 &&
+              Math.abs(sunU.speed - sunStats.speed) < 0.01 &&
+              Math.abs(sunU.attackCooldown - sunStats.attackCooldown) < 0.001,
+            `role_swarm_rush Lv2 must buff squire_trio (+16% spd, +20% atkSpd) and leave sun_knight unchanged`
+          );
+        } finally {
+          engine.destroy();
+        }
+      });
+
+      // =======================================================================
+      // Probe R33: Pass 1 — In-Lane Cache Sight Pull, Sapper Exemption, HP & Hero Skills
+      // =======================================================================
+      await runProbe('Probe R33: Cache Sight Pull, Sapper Exemption, 90+12W HP & Hero Skills', async () => {
+        const sv = createDefaultSave();
+        sv.equippedDeck = ['guard', 'sapper_duo', 'squire_trio', 'arrow_rain', 'frost_nova'];
+        const { engine: eng1 } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 1);
+        try {
+          // Verify cache HP formula 90 + waveNum * 12 (on W1 caches spawned with 102 HP)
+          eng1.beginWave(1);
+          if (eng1.caches.length > 0) {
+            check(
+              eng1.caches[0].maxHp === 90 + 1 * 12,
+              `W1 cache maxHp expected 102 (90+12*1), got ${eng1.caches[0].maxHp}`
+            );
+          }
+          eng1.beginWave(4);
+          eng1.caches = [
+            { id: 700, lane: 0, x: 210, y: 660, kind: 'supply_crate', hp: 138, maxHp: 138, radius: 22, hitFlash: 0 },
+          ];
+          eng1.pendingSpawns = [];
+          eng1.units = [];
+          eng1.spawnEnemyUnit(1, 'orc');
+          eng1.units[0].y = 200;
+          eng1.units[0].hp = 99999;
+          eng1.units[0].stunTimer = 999;
+
+          // Non-sapper guard with reduced sightRange=120 still pulls toward cache at distance 185 (<= Math.max(sightRange, 190))
+          eng1.spawnPlayerCardUnits('guard', 0, 210, 845, { ...getCardStatsAtLevel('guard', 1), spawnCount: 1 }, true);
+          const guard = eng1.units[1];
+          guard.sightRange = 120;
+          const y0 = guard.y;
+          stepSim(eng1, 0.5, 0.05);
+          check(guard.y < y0, 'Guard within 190px of same-lane cache must advance toward it');
+
+          // Sapper ignores neutral LaneCache even at distance 80px
+          eng1.spawnPlayerCardUnits('sapper_duo', 0, 210, 740, { ...getCardStatsAtLevel('sapper_duo', 1), spawnCount: 1 }, true);
+          const sapper = eng1.units[2];
+          sapper.attackCd = 0;
+          eng1.updateSimulation(0.05);
+          check(
+            sapper.targetCacheId === null && sapper.hp > 0,
+            `Sapper must ignore neutral LaneCache (targetCacheId=${sapper.targetCacheId}, hp=${sapper.hp})`
+          );
+        } finally {
+          eng1.destroy();
+        }
+
+        // Hero Skills damage caches inside AoE / lane
+        for (const [cmdId, kitId] of [
+          ['monarch', 'crossbow'],
+          ['lyra', 'crossbow'],
+          ['tinkerspark', 'crossbow'],
+          ['ignis', 'crossbow'],
+          ['solon', 'crossbow'],
+        ]) {
+          const skSv = createDefaultSave();
+          skSv.equippedCommander = cmdId;
+          skSv.equippedKit = kitId;
+          const { engine: engSk } = createHeadlessEngine(ExpeditionEngine, skSv, 'elven_greatwood', 3);
+          try {
+            engSk.pendingSpawns = [];
+            engSk.units = [];
+            engSk.caches = [
+              { id: 800, lane: 0, x: 210, y: 600, kind: 'supply_crate', hp: 500, maxHp: 500, radius: 22, hitFlash: 0 },
+            ];
+            engSk.spawnEnemyUnit(0, 'orc');
+            engSk.units[0].x = 210;
+            engSk.units[0].y = 600;
+            engSk.units[0].hp = 99999;
+            engSk.units[0].stunTimer = 999;
+            engSk.rebuildUnitCaches();
+            engSk.skill1Cd = 0;
+            engSk.triggerSkill1();
+            check(
+              engSk.caches[0].hp < 500,
+              `Commander '${cmdId}' Hero Skill must damage LaneCache in AoE/lane (hp=${engSk.caches[0].hp}/500)`
+            );
+          } finally {
+            engSk.destroy();
+          }
+        }
+      });
+
+      // =======================================================================
+      // Probe R34: Pass 1 — Single Hero Skill Cooldown Indicator
+      // =======================================================================
+      await runProbe('Probe R34: Single Hero Skill Cooldown Indicator (.skill-charge-fill + Flat .skill-cd-sweep)', async () => {
+        const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+        const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+        check(
+          expHudSrc.includes("'--charge-pct'") &&
+            expHudSrc.includes('skill-charge-fill') &&
+            expHudSrc.includes('skill-cd-sweep') &&
+            !expHudSrc.includes('--cd-pct') &&
+            !expHudSrc.includes('cdPct'),
+          'ExpeditionHUD.tsx must use --charge-pct on .skill-charge-fill and remove --cd-pct/cdPct wipe'
+        );
+        const sweepRule = cssSrc.match(/\.skill-cd-sweep\s*\{([^}]*)\}/)?.[1] ?? '';
+        check(
+          Boolean(sweepRule) &&
+            /rgba\(\s*10\s*,\s*8\s*,\s*14\s*,\s*0\.56\s*\)/.test(sweepRule) &&
+            !/--cd-pct|linear-gradient/.test(sweepRule),
+          '.skill-cd-sweep in src/styles.css must be a flat uniform dark scrim without --cd-pct gradient'
+        );
+      });
+
+      // =======================================================================
+      // Probe R35: Pass 1 — W20/W30 Checkpoint Headstart Survivability Under Mode B
+      // =======================================================================
+      await runProbe('Probe R35: W20 & W30 Checkpoint Headstart Survivability Under Mode B', async () => {
+        const runHeadstart = (startWave, keepLv, cardLv) => {
+          const sv = createDefaultSave();
+          sv.castleLevels = { keep: keepLv, warCollege: keepLv, treasury: keepLv, forge: keepLv, masons: keepLv, spire: keepLv };
+          sv.unlockedCards = ['guard', 'squire_trio', 'royal_cleric', 'sun_knight', 'arrow_rain', 'frost_nova', 'elf_sprites', 'elf_archer'];
+          sv.equippedDeck = [...sv.unlockedCards];
+          for (const cid of sv.equippedDeck) sv.cardLevels[cid] = cardLv;
+
+          const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', startWave);
+          try {
+            let cleared = false;
+            for (let step = 0; step < 2400; step++) {
+              if (engine.phase === 'wave_clear' || engine.phase === 'perk_draft') {
+                cleared = true;
+                break;
+              }
+              if (engine.phase === 'defeat' || engine.phase === 'victory') break;
+              if (engine.skill1Cd <= 0 && engine.enemyUnits.some((u) => u.hp > 0)) {
+                engine.triggerSkill1();
+              }
+              const enemies = engine.units.filter((u) => u.team === 'enemy' && u.hp > 0);
+              const targetEnemy = enemies.length > 0 ? enemies.reduce((b, c) => (c.y > b.y ? c : b), enemies[0]) : null;
+              const laneX = engine.getLaneX(targetEnemy ? targetEnemy.lane : 0, 840);
+              for (let idx = 0; idx < engine.hand.length; idx++) {
+                const cid = engine.hand[idx];
+                if (engine.mana >= engine.getEffectiveManaCost(cid, idx)) {
+                  if (CARD_DEFS[cid].kind === 'spell') {
+                    if (enemies.length >= 2 || (targetEnemy && targetEnemy.y > 680)) {
+                      if (engine.tryDeployCardAt(idx, targetEnemy ? targetEnemy.x : laneX, targetEnemy ? targetEnemy.y : 640)) break;
+                    }
+                  } else if (engine.tryDeployCardAt(idx, laneX, 800)) {
+                    break;
+                  }
+                }
+              }
+              engine.updateSimulation(0.05);
+            }
+            return { cleared, keepHp: engine.keepHp, keepMaxHp: engine.keepMaxHp, phase: engine.phase };
+          } finally {
+            engine.destroy();
+          }
+        };
+
+        const r20 = runHeadstart(20, 2, 2);
+        const r30 = runHeadstart(30, 3, 3);
+        advise(`Mode B W20 headstart: ${JSON.stringify(r20)}; W30 headstart: ${JSON.stringify(r30)}`);
+        check(r20.cleared && r20.keepHp > 0, `W20 checkpoint headstart must survive & clear under Mode B, got ${JSON.stringify(r20)}`);
+        check(r30.cleared && r30.keepHp > 0, `W30 checkpoint headstart must survive & clear under Mode B, got ${JSON.stringify(r30)}`);
       });
     } finally {
       restoreGlobals();

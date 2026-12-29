@@ -92,6 +92,7 @@ interface OutlinedSheetEntry {
 
 const OUTLINE_PAD = 8;
 const MAX_TINT_CACHE_ENTRIES = 128;
+const MAX_OUTLINED_CACHE_ENTRIES = 128;
 const outlinedSheetCache = new Map<string, OutlinedSheetEntry>();
 const tintSheetCache = new Map<string, HTMLCanvasElement>();
 let scratchInkCanvas: HTMLCanvasElement | null = null;
@@ -99,7 +100,6 @@ let scratchRimCanvas: HTMLCanvasElement | null = null;
 
 export function clearTintedSheetCache(): void {
   tintSheetCache.clear();
-  outlinedSheetCache.clear();
 }
 
 function getSolidTintedSheet(
@@ -230,6 +230,8 @@ function getOutlinedSpriteSheet(
   const cacheKey = `${spriteKey}:${frameCount}:${team}`;
   const existing = outlinedSheetCache.get(cacheKey);
   if (existing && existing.srcW === sheet.width && existing.srcH === sheet.height) {
+    outlinedSheetCache.delete(cacheKey);
+    outlinedSheetCache.set(cacheKey, existing);
     return existing;
   }
 
@@ -309,8 +311,75 @@ function getOutlinedSpriteSheet(
     srcW: sheet.width,
     srcH: sheet.height,
   };
+  if (!outlinedSheetCache.has(cacheKey) && outlinedSheetCache.size >= MAX_OUTLINED_CACHE_ENTRIES) {
+    const oldestKey = outlinedSheetCache.keys().next().value;
+    if (oldestKey !== undefined) outlinedSheetCache.delete(oldestKey);
+  }
   outlinedSheetCache.set(cacheKey, entry);
   return entry;
+}
+
+export function isOutlinedSheetCached(
+  spriteKey: string,
+  team: 'player' | 'enemy',
+  frameCount?: number
+): boolean {
+  const sheet = spriteRegistry.get(spriteKey);
+  if (!sheet || !sheet.complete || sheet.width <= 0 || sheet.height <= 0) {
+    return false;
+  }
+  const frames =
+    frameCount ?? Math.max(1, Math.round(sheet.width / Math.max(1, sheet.height)));
+  const cacheKey = `${spriteKey}:${frames}:${team}`;
+  const existing = outlinedSheetCache.get(cacheKey);
+  return Boolean(existing && existing.srcW === sheet.width && existing.srcH === sheet.height);
+}
+
+export interface OutlinedSheetPrewarmEntry {
+  spriteKey: string;
+  team: 'player' | 'enemy';
+  frameCount?: number;
+}
+
+function yieldAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 16);
+    }
+  });
+}
+
+export async function prewarmOutlinedSheetsAsync(
+  entries: readonly OutlinedSheetPrewarmEntry[],
+  onProgress?: (ratio: number) => void,
+  budgetMs = 6
+): Promise<void> {
+  const total = entries.length;
+  if (total === 0) {
+    onProgress?.(1);
+    return;
+  }
+  if (typeof document === 'undefined') {
+    onProgress?.(1);
+    return;
+  }
+
+  let sliceStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  for (let i = 0; i < total; i++) {
+    const entry = entries[i];
+    if (!isOutlinedSheetCached(entry.spriteKey, entry.team, entry.frameCount)) {
+      prewarmOutlinedSheet(entry.spriteKey, entry.team, entry.frameCount);
+    }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - sliceStart >= budgetMs && i + 1 < total) {
+      onProgress?.((i + 1) / total);
+      await yieldAnimationFrame();
+      sliceStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+  }
+  onProgress?.(1);
 }
 
 export function prewarmOutlinedSheet(

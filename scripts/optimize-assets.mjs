@@ -71,6 +71,33 @@ function hasFfmpeg() {
   }
 }
 
+const WORLD_THUMB_SOURCES = [
+  ['bg_elven_greatwood.webp', 'thumb_elven_greatwood.webp'],
+  ['bg_spartan_sun_gorge.webp', 'thumb_spartan_sun_gorge.webp'],
+  ['bg_orc_war_marsh.webp', 'thumb_orc_war_marsh.webp'],
+  ['bg_wizard_ember_spire.webp', 'thumb_wizard_ember_spire.webp'],
+];
+
+async function generateWorldThumbs() {
+  let generated = 0;
+  for (const [srcFile, outFile] of WORLD_THUMB_SOURCES) {
+    const srcPath = path.join(SPRITES_DIR, srcFile);
+    const outPath = path.join(SPRITES_DIR, outFile);
+    if (!(await exists(srcPath))) {
+      console.warn(`WARN missing source for thumbnail: ${srcFile}`);
+      continue;
+    }
+    const outBuf = await sharp(srcPath)
+      .resize(360, 120, { fit: 'cover', position: 'centre' })
+      .webp({ quality: 82, effort: 6 })
+      .toBuffer();
+    await fs.writeFile(outPath, outBuf);
+    generated++;
+    console.log(`THUMB ${outFile.padEnd(31)} 360x120  ${(outBuf.length / 1024).toFixed(1)} KB`);
+  }
+  console.log(`World thumbnails generated: ${generated}/${WORLD_THUMB_SOURCES.length}`);
+}
+
 async function optimizeSprites() {
   const before = await measureSprites();
   const files = (await fs.readdir(SPRITES_DIR)).filter((f) => f.endsWith('.webp')).sort();
@@ -80,6 +107,7 @@ async function optimizeSprites() {
   let archivedCount = 0;
 
   for (const file of files) {
+    if (file.startsWith('thumb_')) continue;
     const srcPath = path.join(SPRITES_DIR, file);
     const archivePath = path.join(ARCHIVE_SPRITES_DIR, file);
     const buf = await fs.readFile(srcPath);
@@ -193,6 +221,7 @@ async function optimizeAudio() {
 
 async function main() {
   await optimizeSprites();
+  await generateWorldThumbs();
   if (process.argv.includes('--audio')) {
     await optimizeAudio();
   }

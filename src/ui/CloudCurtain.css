@@ -1,0 +1,375 @@
+/* Reusable Asymmetric Cartoon Cloud Curtain (Boot + Non-Warmed World Switch) */
+.cloud-reveal-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  overflow: hidden;
+  animation: none;
+}
+
+.cloud-reveal-overlay.is-closed,
+.cloud-reveal-overlay.is-closing {
+  pointer-events: auto;
+}
+
+.cloud-reveal-overlay.is-parting {
+  pointer-events: none;
+}
+
+.cloud-curtain-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, rgba(255, 244, 214, 0.94) 0%, rgba(235, 214, 173, 0.96) 55%, rgba(208, 182, 138, 0.98) 100%);
+  will-change: opacity;
+}
+
+.cloud-reveal-overlay.is-closed .cloud-curtain-backdrop {
+  opacity: 1;
+}
+
+.cloud-reveal-overlay.is-closing .cloud-curtain-backdrop {
+  animation: cloudCurtainBackdropIn 300ms ease-out forwards;
+}
+
+.cloud-reveal-overlay.is-parting .cloud-curtain-backdrop {
+  animation: cloudCurtainBackdropOut 620ms ease-out forwards;
+}
+
+.cloud-bank {
+  position: absolute;
+  top: -12%;
+  bottom: -12%;
+  width: 66%;
+  background: none;
+  filter: drop-shadow(0 8px 18px rgba(34, 21, 15, 0.24));
+  will-change: transform, opacity;
+}
+
+.cloud-bank-left {
+  left: -10%;
+  background: none;
+  animation: none;
+}
+
+.cloud-bank-right {
+  right: -10%;
+  background: none;
+  animation: none;
+}
+
+.cloud-reveal-overlay.is-closed .cloud-bank-left,
+.cloud-reveal-overlay.is-closed .cloud-bank-right {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+}
+
+.cloud-reveal-overlay.is-closing .cloud-bank-left {
+  animation: cloudBankCloseLeft 310ms cubic-bezier(0.22, 0.78, 0.3, 1) forwards;
+}
+
+.cloud-reveal-overlay.is-closing .cloud-bank-right {
+  animation: cloudBankCloseRight 310ms cubic-bezier(0.22, 0.78, 0.3, 1) forwards;
+}
+
+.cloud-reveal-overlay.is-parting .cloud-bank-left {
+  animation: cloudBankPartLeft 900ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.cloud-reveal-overlay.is-parting .cloud-bank-right {
+  animation: cloudBankPartRight 900ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+/* 8 instanced cartoon cloud puffs (4 per bank) with asymmetric flip/scale/rotate/stagger */
+.cloud-puff-wrap {
+  position: absolute;
+  will-change: transform, opacity;
+}
+
+.cloud-puff-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* Left Bank: 4 staggered puffs */
+.cloud-bank-left .cloud-puff-1 {
+  top: -4%;
+  left: 4%;
+  width: 96%;
+}
+.cloud-bank-left .cloud-puff-1 .cloud-puff-svg {
+  transform: rotate(-4deg) scale(1.14, 1.06);
+}
+
+.cloud-bank-left .cloud-puff-2 {
+  top: 22%;
+  left: 16%;
+  width: 98%;
+}
+.cloud-bank-left .cloud-puff-2 .cloud-puff-svg {
+  transform: scaleX(-1) rotate(-3deg) scale(1.12, 1.18);
+}
+
+.cloud-bank-left .cloud-puff-3 {
+  top: 49%;
+  left: 0%;
+  width: 102%;
+}
+.cloud-bank-left .cloud-puff-3 .cloud-puff-svg {
+  transform: rotate(5deg) scale(1.18, 1.08);
+}
+
+.cloud-bank-left .cloud-puff-4 {
+  bottom: -4%;
+  left: 14%;
+  width: 94%;
+}
+.cloud-bank-left .cloud-puff-4 .cloud-puff-svg {
+  transform: scaleX(-1) rotate(4deg) scale(1.1, 1.14);
+}
+
+/* Right Bank: 4 staggered puffs */
+.cloud-bank-right .cloud-puff-1 {
+  top: -3%;
+  right: 8%;
+  width: 96%;
+}
+.cloud-bank-right .cloud-puff-1 .cloud-puff-svg {
+  transform: scaleX(-1) rotate(-5deg) scale(1.15, 1.08);
+}
+
+.cloud-bank-right .cloud-puff-2 {
+  top: 20%;
+  right: 2%;
+  width: 100%;
+}
+.cloud-bank-right .cloud-puff-2 .cloud-puff-svg {
+  transform: rotate(4deg) scale(1.14, 1.16);
+}
+
+.cloud-bank-right .cloud-puff-3 {
+  top: 48%;
+  right: 12%;
+  width: 98%;
+}
+.cloud-bank-right .cloud-puff-3 .cloud-puff-svg {
+  transform: scaleX(-1) rotate(6deg) scale(1.16, 1.08);
+}
+
+.cloud-bank-right .cloud-puff-4 {
+  bottom: -5%;
+  right: 4%;
+  width: 96%;
+}
+.cloud-bank-right .cloud-puff-4 .cloud-puff-svg {
+  transform: rotate(-3deg) scale(1.12, 1.14);
+}
+
+/* Individual puff stagger during parting */
+.cloud-reveal-overlay.is-parting .cloud-bank-left .cloud-puff-wrap {
+  animation: cloudPuffDriftLeft 880ms cubic-bezier(0.24, 0.64, 0.34, 1) both;
+}
+
+.cloud-reveal-overlay.is-parting .cloud-bank-right .cloud-puff-wrap {
+  animation: cloudPuffDriftRight 880ms cubic-bezier(0.24, 0.64, 0.34, 1) both;
+}
+
+.cloud-reveal-overlay.is-parting .cloud-puff-1 {
+  animation-delay: 0ms;
+}
+
+.cloud-reveal-overlay.is-parting .cloud-puff-2 {
+  animation-delay: 45ms;
+}
+
+.cloud-reveal-overlay.is-parting .cloud-puff-3 {
+  animation-delay: 85ms;
+}
+
+.cloud-reveal-overlay.is-parting .cloud-puff-4 {
+  animation-delay: 25ms;
+}
+
+/* Centered status pill when label or progress is provided */
+.cloud-curtain-status {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  min-width: min(260px, 82vw);
+  max-width: min(340px, 88vw);
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: rgba(24, 18, 22, 0.92);
+  border: 2px solid rgba(255, 213, 79, 0.68);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  color: #fff6dc;
+}
+
+.cloud-curtain-label {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #ffe49e;
+}
+
+.cloud-curtain-bar {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  border: 1px solid rgba(255, 213, 79, 0.3);
+}
+
+.cloud-curtain-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f3c14b 0%, #ffe999 50%, #f3c14b 100%);
+  background-size: 200% 100%;
+  transition: width 0.14s ease-out;
+  animation: bootShimmer 1.2s linear infinite;
+}
+
+/* Boot screen shimmer override */
+.boot-bar-fill {
+  background: linear-gradient(90deg, #f3c14b 0%, #fff0a8 50%, #f3c14b 100%);
+  background-size: 200% 100%;
+  animation: bootShimmer 1.25s linear infinite;
+}
+
+.boot-stage-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffe49e;
+  letter-spacing: 0.02em;
+  min-height: 20px;
+}
+
+@keyframes bootShimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes cloudCurtainBackdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes cloudCurtainBackdropOut {
+  0%,
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cloudBankCloseLeft {
+  0% {
+    transform: translate3d(-115%, 0, 0);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes cloudBankCloseRight {
+  0% {
+    transform: translate3d(115%, 0, 0);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes cloudBankPartLeft {
+  0%,
+  8% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-120%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes cloudBankPartRight {
+  0%,
+  8% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(120%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes cloudPuffDriftLeft {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-14%, -2%, 0);
+  }
+}
+
+@keyframes cloudPuffDriftRight {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(14%, 2%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cloud-reveal-overlay.is-closed,
+  .cloud-reveal-overlay.is-closing {
+    display: block;
+    animation: none;
+    opacity: 1;
+  }
+
+  .cloud-reveal-overlay.is-parting {
+    display: none;
+  }
+
+  .cloud-curtain-backdrop,
+  .cloud-bank-left,
+  .cloud-bank-right,
+  .cloud-puff-wrap,
+  .cloud-curtain-bar-fill,
+  .boot-bar-fill {
+    animation: none !important;
+    transition: none !important;
+  }
+}

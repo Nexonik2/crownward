@@ -5,13 +5,13 @@ export type ExpeditionId =
   | 'spartan_sun_gorge'
   | 'orc_war_marsh'
   | 'wizard_ember_spire';
-export type FactionId = 'crownward' | 'orcs' | 'sylvan' | 'solar' | 'pyre';
+export type FactionId = 'crownward' | 'sylvan' | 'solar' | 'orcs' | 'pyre';
 
 export const ALL_FACTION_IDS: FactionId[] = [
   'crownward',
-  'orcs',
   'sylvan',
   'solar',
+  'orcs',
   'pyre',
 ];
 
@@ -20,24 +20,24 @@ export const STARTER_FACTIONS: FactionId[] = ['crownward'];
 export type CommanderId =
   | 'monarch'
   | 'aurelia'
-  | 'grimgut'
-  | 'tinkerspark'
   | 'lyra'
   | 'oakheart'
   | 'leos'
   | 'solon'
+  | 'grimgut'
+  | 'tinkerspark'
   | 'ignis'
   | 'vex';
 
 export const ALL_COMMANDER_IDS: CommanderId[] = [
   'monarch',
   'aurelia',
-  'grimgut',
-  'tinkerspark',
   'lyra',
   'oakheart',
   'leos',
   'solon',
+  'grimgut',
+  'tinkerspark',
   'ignis',
   'vex',
 ];
@@ -61,14 +61,6 @@ export type CardId =
   | 'arrow_rain'
   | 'frost_nova'
   | 'human_shrine'
-  // Orcs (7)
-  | 'goblin_swarm'
-  | 'crossbow'
-  | 'sapper_duo'
-  | 'orc_brute'
-  | 'warlord'
-  | 'barrel_roll'
-  | 'orc_hut'
   // Elves (7)
   | 'elf_sprites'
   | 'elf_archer'
@@ -85,6 +77,14 @@ export type CardId =
   | 'spartan_ballista'
   | 'spartan_flare'
   | 'spartan_turret'
+  // Orcs (7)
+  | 'goblin_swarm'
+  | 'crossbow'
+  | 'sapper_duo'
+  | 'orc_brute'
+  | 'warlord'
+  | 'barrel_roll'
+  | 'orc_hut'
   // Wizards (7)
   | 'wiz_sparks'
   | 'wiz_pyro'
@@ -95,6 +95,7 @@ export type CardId =
   | 'wiz_manawell';
 
 export const ALL_CARD_IDS: CardId[] = [
+  // Humans (7)
   'guard',
   'squire_trio',
   'royal_cleric',
@@ -102,13 +103,7 @@ export const ALL_CARD_IDS: CardId[] = [
   'arrow_rain',
   'frost_nova',
   'human_shrine',
-  'goblin_swarm',
-  'crossbow',
-  'sapper_duo',
-  'orc_brute',
-  'warlord',
-  'barrel_roll',
-  'orc_hut',
+  // Elves (7)
   'elf_sprites',
   'elf_archer',
   'elf_dancer',
@@ -116,6 +111,7 @@ export const ALL_CARD_IDS: CardId[] = [
   'elf_treant',
   'elf_volley',
   'elf_watchtower',
+  // Spartans (7)
   'spartan_hoplites',
   'spartan_javelin',
   'spartan_captain',
@@ -123,6 +119,15 @@ export const ALL_CARD_IDS: CardId[] = [
   'spartan_ballista',
   'spartan_flare',
   'spartan_turret',
+  // Orcs (7)
+  'goblin_swarm',
+  'crossbow',
+  'sapper_duo',
+  'orc_brute',
+  'warlord',
+  'barrel_roll',
+  'orc_hut',
+  // Wizards (7)
   'wiz_sparks',
   'wiz_pyro',
   'wiz_prism',

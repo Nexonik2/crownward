@@ -6,9 +6,12 @@ import {
   FACTION_DEFS,
   getCheckpointBaselineSummary,
   getLevelBandRarity,
+  getMaxDecreeRarityForKeepLevel,
   getPerkDescAtLevel,
   PERK_DEFS,
+  PERK_RARITY_ORDER,
   PerkDef,
+  PerkRarity,
   RESOURCE_META,
 } from '../game/data';
 import { ExpeditionHudSnapshot, ExpeditionResult } from '../game/expeditionEngine';
@@ -163,12 +166,31 @@ export const CommanderPortrait: React.FC<{ commanderId: CommanderId; size?: numb
   );
 };
 
-export const CardPortrait: React.FC<{ cardId: CardId; size?: number; fluid?: boolean }> = ({
+export const CardPortrait: React.FC<{
+  cardId: CardId;
+  size?: number;
+  fluid?: boolean;
+  showFactionCrest?: boolean;
+  showFactionFrame?: boolean;
+}> = ({
   cardId,
   size = 52,
   fluid = false,
+  showFactionCrest = false,
+  showFactionFrame = false,
 }) => {
   const def = CARD_DEFS[cardId];
+  const factionDef = FACTION_DEFS[def.faction];
+  const frameClass = showFactionFrame ? `faction-frame-${def.faction}` : '';
+  const crestEl = showFactionCrest ? (
+    <span
+      className={`faction-crest-micro faction-${def.faction}`}
+      aria-hidden="true"
+    >
+      <GameIcon id={factionDef.icon} size={Math.max(10, Math.round(size * 0.22))} />
+    </span>
+  ) : null;
+
   if (def.kind === 'building') {
     const key =
       (def.buildingSpriteKey && spriteRegistry.get(def.buildingSpriteKey)
@@ -176,12 +198,14 @@ export const CardPortrait: React.FC<{ cardId: CardId; size?: number; fluid?: boo
         : def.buildingFallbackSpriteKey) ?? 'tower_archer_lv3';
     return (
       <div
+        className={frameClass}
         style={{
+          position: 'relative',
           width: fluid ? '100%' : size,
           height: fluid ? '100%' : size,
           aspectRatio: '1 / 1',
           borderRadius: 10,
-          border: `1.5px solid ${def.accentColor}`,
+          border: showFactionFrame ? undefined : `1.5px solid ${factionDef.accentColor}`,
           background: 'radial-gradient(circle, rgba(255,255,255,0.14), rgba(0,0,0,0.4))',
           display: 'flex',
           alignItems: 'center',
@@ -203,6 +227,7 @@ export const CardPortrait: React.FC<{ cardId: CardId; size?: number; fluid?: boo
             display: 'block',
           }}
         />
+        {crestEl}
       </div>
     );
   }
@@ -210,36 +235,50 @@ export const CardPortrait: React.FC<{ cardId: CardId; size?: number; fluid?: boo
     const hasSpellArt = Boolean(def.spellSpriteKey && spriteRegistry.get(def.spellSpriteKey));
     if (hasSpellArt) {
       return (
-        <img
-          src={`./sprites/${def.spellSpriteKey}.webp`}
-          alt={def.name}
-          width={size}
-          height={size}
+        <div
+          className={frameClass}
           style={{
+            position: 'relative',
             width: fluid ? '100%' : size,
             height: fluid ? '100%' : size,
             aspectRatio: '1 / 1',
-            objectFit: 'cover',
             borderRadius: 10,
-            border: `1.5px solid ${def.accentColor}`,
+            border: showFactionFrame ? undefined : `1.5px solid ${factionDef.accentColor}`,
+            overflow: 'hidden',
             flexShrink: 0,
-            display: 'block',
           }}
-        />
+        >
+          <img
+            src={`./sprites/${def.spellSpriteKey}.webp`}
+            alt={def.name}
+            width={size}
+            height={size}
+            style={{
+              width: '100%',
+              height: '100%',
+              aspectRatio: '1 / 1',
+              objectFit: 'cover',
+              display: 'block',
+            }}
+          />
+          {crestEl}
+        </div>
       );
     }
     return (
       <div
-        className="card-spell-portrait"
+        className={`card-spell-portrait ${frameClass}`}
         style={{
+          position: 'relative',
           width: fluid ? '100%' : size,
           height: fluid ? '100%' : size,
           aspectRatio: '1 / 1',
           fontSize: Math.round(size * 0.56),
-          borderColor: def.accentColor,
+          borderColor: showFactionFrame ? undefined : factionDef.accentColor,
         }}
       >
         <GameIcon id={def.spellIcon ?? 'spark'} size={Math.round(size * 0.6)} />
+        {crestEl}
       </div>
     );
   }
@@ -247,8 +286,9 @@ export const CardPortrait: React.FC<{ cardId: CardId; size?: number; fluid?: boo
   const resolvedKey = hasReal ? def.walkSpriteKey! : def.fallbackWalkKey ?? def.walkSpriteKey!;
   return (
     <div
-      className="card-sprite-portrait"
+      className={`card-sprite-portrait ${frameClass}`}
       style={{
+        position: 'relative',
         width: fluid ? '100%' : size,
         height: fluid ? '100%' : size,
         aspectRatio: '1 / 1',
@@ -256,7 +296,9 @@ export const CardPortrait: React.FC<{ cardId: CardId; size?: number; fluid?: boo
         filter: !hasReal && def.placeholderTint ? def.placeholderTint : undefined,
       }}
       aria-label={def.name}
-    />
+    >
+      {crestEl}
+    </div>
   );
 };
 
@@ -621,7 +663,13 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 <button
                   key={syn.factionId}
                   type="button"
-                  className={`hud-pill synergy-hud-pill pointer-auto tier-${syn.tier}`}
+                  className={`hud-pill synergy-hud-pill pointer-auto faction-${syn.factionId} tier-${syn.tier}`}
+                  style={
+                    {
+                      '--syn-accent': fd.accentColor,
+                      '--syn-text': fd.textColor,
+                    } as React.CSSProperties
+                  }
                   aria-expanded={isOpen}
                   aria-label={`${fd.traitName} (${syn.count}/6)`}
                   onPointerEnter={(e) => {
@@ -737,7 +785,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
               : fd.tier2Desc;
           return (
             <div className="synergy-tooltip-popover pointer-auto card-panel" role="tooltip">
-              <div className="synergy-tooltip-title">
+              <div className="synergy-tooltip-title" style={{ color: fd.textColor }}>
                 <GameIcon id={fd.icon} size={15} />
                 <span>
                   {fd.name} · {fd.traitName} ({activeSynergy.tier})
@@ -947,12 +995,12 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     <button
                       key={`${item.cardId}-${idx}`}
                       type="button"
-                      className={`battle-card ${item.affordable ? 'affordable' : 'locked'} ${
+                      className={`battle-card faction-frame-${def.faction} ${item.affordable ? 'affordable' : 'locked'} ${
                         isSelected ? 'selected' : ''
                       } ${isDragging ? 'dragging' : ''} ${
                         isTutorialFocus ? 'is-tutorial-focus' : ''
                       }`}
-                      style={{ '--card-accent': def.accentColor } as React.CSSProperties}
+                      style={{ '--card-accent': FACTION_DEFS[def.faction].accentColor } as React.CSSProperties}
                       onPointerDown={(e) => {
                         if (e.isPrimary === false || dragRef.current !== null) return;
                         if (!item.affordable) {
@@ -976,6 +1024,12 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       </span>
                       <div className="battle-card-portrait-wrap">
                         <CardPortrait cardId={item.cardId} size={72} fluid />
+                        <span
+                          className={`faction-crest-micro faction-${def.faction}`}
+                          aria-hidden="true"
+                        >
+                          <GameIcon id={FACTION_DEFS[def.faction].icon} size={10} />
+                        </span>
                       </div>
                       <span className="battle-card-name">{def.name}</span>
                     </button>
@@ -986,10 +1040,6 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
 
             {(() => {
               const onCooldown = hud.skill1Cd > 0;
-              const cdPct =
-                onCooldown && hud.skill1MaxCd > 0
-                  ? Math.max(0, Math.min(100, (hud.skill1Cd / hud.skill1MaxCd) * 100))
-                  : 0;
               const chargePct =
                 onCooldown && hud.skill1MaxCd > 0
                   ? Math.max(0, Math.min(100, (1 - hud.skill1Cd / hud.skill1MaxCd) * 100))
@@ -1029,7 +1079,6 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     aria-label={`${hud.commanderName}: ${hud.skill1Name} — Auto-aims, 0 Mana`}
                     style={
                       {
-                        '--cd-pct': `${cdPct.toFixed(1)}%`,
                         '--charge-pct': `${chargePct.toFixed(1)}%`,
                       } as React.CSSProperties
                     }
@@ -1163,6 +1212,20 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                         ))}
                     </div>
                   )}
+                {hud.keepLevel < 5 && (() => {
+                  const currentRarity: PerkRarity = PERK_RARITY_ORDER.includes(hud.maxDecreeRarity)
+                    ? hud.maxDecreeRarity
+                    : getMaxDecreeRarityForKeepLevel(hud.keepLevel);
+                  const nextRarity = getMaxDecreeRarityForKeepLevel(hud.keepLevel + 1);
+                  const currentLabel =
+                    currentRarity.charAt(0).toUpperCase() + currentRarity.slice(1);
+                  const nextLabel = nextRarity.charAt(0).toUpperCase() + nextRarity.slice(1);
+                  return (
+                    <div className="decree-rarity-cap-notice">
+                      Max Decree Rarity: {currentLabel} · Upgrade Royal Keep to unlock {nextLabel}
+                    </div>
+                  );
+                })()}
               </div>
 
               {hud.bossChest && (
@@ -1265,6 +1328,23 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       </span>
                       <div className="perk-title-row">
                         <span className="perk-title">{perk.name}</span>
+                        {perk.factionId && (() => {
+                          const fd = FACTION_DEFS[perk.factionId];
+                          return (
+                            <span
+                              className={`perk-faction-chip faction-${perk.factionId}`}
+                              style={
+                                {
+                                  '--chip-accent': fd.accentColor,
+                                  '--chip-text': fd.textColor,
+                                } as React.CSSProperties
+                              }
+                            >
+                              <GameIcon id={fd.icon} size={12} />
+                              <span>{fd.name}</span>
+                            </span>
+                          );
+                        })()}
                         <span className={`perk-inline-tag ${tagClass}`}>{inlineTag}</span>
                       </div>
                       <div className="perk-desc-panel" style={{ flexDirection: 'column', gap: 6 }}>

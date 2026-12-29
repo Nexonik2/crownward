@@ -1,13 +1,28 @@
 import React from 'react';
 
-export type DecreeKeywordCategory = 'stat' | 'offense' | 'defense' | 'tempo' | 'entity';
+export type DecreeKeywordCategory =
+  | 'stat'
+  | 'offense'
+  | 'defense'
+  | 'tempo'
+  | 'entity'
+  | 'faction_crownward'
+  | 'faction_sylvan'
+  | 'faction_solar'
+  | 'faction_orcs'
+  | 'faction_pyre';
 
 export const DECREE_KEYWORD_COLORS: Record<DecreeKeywordCategory, string> = {
   stat: '#fde047',
   offense: '#ff8a65',
   defense: '#4ade80',
   tempo: '#38bdf8',
-  entity: '#d8b4fe',
+  entity: '#cbd5e1',
+  faction_crownward: '#6ec0ff',
+  faction_sylvan: '#4ee5ad',
+  faction_solar: '#ffd066',
+  faction_orcs: '#e6765f',
+  faction_pyre: '#c8a6ff',
 };
 
 export interface DecreeToken {
@@ -23,16 +38,63 @@ interface PhraseSpec {
 // Ordered longest-first at runtime so multi-word phrases always beat single words
 // (e.g. "knockback resistance" -> defense before "knockback" -> offense;
 // "Enemy Wave Gate" / "Enemy Gate" -> entity before "Gate";
+// "Royal Keep" -> defense, "Royal Frenzy" -> tempo, "Royal Shield" -> faction_crownward;
 // "blast radius" -> tempo before "radius"; "Siege Champions" before "Champions").
 const PHRASE_SPECS: PhraseSpec[] = [
+  // Faction: Humans (Crownward — Sky Blue #6ec0ff)
+  { phrase: 'Clerics & Shrines', category: 'faction_crownward' },
+  { phrase: 'Royal Shields', category: 'faction_crownward' },
+  { phrase: 'Royal Shield', category: 'faction_crownward' },
+  { phrase: 'Royal Guards', category: 'faction_crownward' },
+  { phrase: 'Human Melee', category: 'faction_crownward' },
+  { phrase: 'Sun Knights', category: 'faction_crownward' },
+  { phrase: 'Crownward', category: 'faction_crownward' },
+  { phrase: 'Squires', category: 'faction_crownward' },
+  { phrase: 'Clerics', category: 'faction_crownward' },
+  { phrase: 'Shrines', category: 'faction_crownward' },
+  { phrase: 'Humans', category: 'faction_crownward' },
+  { phrase: 'Guards', category: 'faction_crownward' },
+
+  // Faction: Elves (Sylvan — Emerald #4ee5ad)
+  { phrase: "Hunter's Marks", category: 'faction_sylvan' },
+  { phrase: 'Hunter’s Marks', category: 'faction_sylvan' },
+  { phrase: "Hunter's Mark", category: 'faction_sylvan' },
+  { phrase: 'Hunter’s Mark', category: 'faction_sylvan' },
+  { phrase: 'Sylvan', category: 'faction_sylvan' },
+  { phrase: 'Elves', category: 'faction_sylvan' },
+
+  // Faction: Spartans (Solar — Sun Gold #ffd066)
+  { phrase: 'Linked Spartans', category: 'faction_solar' },
+  { phrase: 'Spartan Siege', category: 'faction_solar' },
+  { phrase: 'Shield Wall', category: 'faction_solar' },
+  { phrase: 'Ballistas', category: 'faction_solar' },
+  { phrase: 'Spartans', category: 'faction_solar' },
+  { phrase: 'Chariots', category: 'faction_solar' },
+  { phrase: 'Spartan', category: 'faction_solar' },
+  { phrase: 'Turrets', category: 'faction_solar' },
+
+  // Faction: Orcs (War-Iron Rust #e6765f)
+  { phrase: 'Brutes & Champions', category: 'faction_orcs' },
+  { phrase: 'Goblins & Sappers', category: 'faction_orcs' },
+  { phrase: 'Crossbow Rangers', category: 'faction_orcs' },
+  { phrase: 'Powder Sappers', category: 'faction_orcs' },
+  { phrase: 'Goblin Raiders', category: 'faction_orcs' },
+  { phrase: 'Goblin Raider', category: 'faction_orcs' },
+  { phrase: 'Powder Sapper', category: 'faction_orcs' },
+  { phrase: 'Rampage', category: 'faction_orcs' },
+  { phrase: 'Sappers', category: 'faction_orcs' },
+  { phrase: 'Brutes', category: 'faction_orcs' },
+  { phrase: 'Orcs', category: 'faction_orcs' },
+
+  // Faction: Wizards (Pyre — Arcane Violet #c8a6ff)
+  { phrase: 'Spellfire', category: 'faction_pyre' },
+  { phrase: 'Wizards', category: 'faction_pyre' },
+
   // Defense (Emerald Green)
   { phrase: 'Knockback Resistance', category: 'defense' },
   { phrase: 'knockback resistance', category: 'defense' },
   { phrase: 'Damage Shared', category: 'defense' },
-  { phrase: 'Royal Shields', category: 'defense' },
-  { phrase: 'Royal Shield', category: 'defense' },
   { phrase: 'Frost Shield', category: 'defense' },
-  { phrase: 'Shield Wall', category: 'defense' },
   { phrase: 'Break Armor', category: 'defense' },
   { phrase: 'Royal Aegis', category: 'defense' },
   { phrase: 'Royal Forge', category: 'defense' },
@@ -61,10 +123,6 @@ const PHRASE_SPECS: PhraseSpec[] = [
   { phrase: 'chills', category: 'defense' },
 
   // Offense (Coral-Orange)
-  { phrase: "Hunter's Marks", category: 'offense' },
-  { phrase: 'Hunter’s Marks', category: 'offense' },
-  { phrase: "Hunter's Mark", category: 'offense' },
-  { phrase: 'Hunter’s Mark', category: 'offense' },
   { phrase: 'AoE Splash Damage', category: 'offense' },
   { phrase: 'splash shockwave', category: 'offense' },
   { phrase: 'Piercing Bolt', category: 'offense' },
@@ -99,7 +157,6 @@ const PHRASE_SPECS: PhraseSpec[] = [
   { phrase: 'knock back', category: 'offense' },
   { phrase: 'Knockback', category: 'offense' },
   { phrase: 'knockback', category: 'offense' },
-  { phrase: 'Spellfire', category: 'offense' },
   { phrase: 'detonates', category: 'offense' },
   { phrase: 'Piercing', category: 'offense' },
   { phrase: 'piercing', category: 'offense' },
@@ -145,7 +202,6 @@ const PHRASE_SPECS: PhraseSpec[] = [
   { phrase: 'discount', category: 'tempo' },
   { phrase: 'Lifetime', category: 'tempo' },
   { phrase: 'lifetime', category: 'tempo' },
-  { phrase: 'Rampage', category: 'tempo' },
   { phrase: 'faster', category: 'tempo' },
   { phrase: 'Radius', category: 'tempo' },
   { phrase: 'radius', category: 'tempo' },
@@ -157,32 +213,22 @@ const PHRASE_SPECS: PhraseSpec[] = [
   { phrase: 'range', category: 'tempo' },
   { phrase: 'Mana', category: 'tempo' },
 
-  // Entity (Soft Violet)
+  // Entity (Warm Silver #cbd5e1)
   { phrase: 'Rightmost Hand Card', category: 'entity' },
   { phrase: 'rightmost hand card', category: 'entity' },
   { phrase: 'Wave & Boss Chests', category: 'entity' },
-  { phrase: 'Brutes & Champions', category: 'entity' },
   { phrase: 'Guards & Champions', category: 'entity' },
   { phrase: 'Deployed Buildings', category: 'entity' },
   { phrase: 'Consecrated Banner', category: 'entity' },
-  { phrase: 'Goblins & Sappers', category: 'entity' },
-  { phrase: 'Clerics & Shrines', category: 'entity' },
   { phrase: 'Commander Skills', category: 'entity' },
   { phrase: 'Boss War Chests', category: 'entity' },
   { phrase: 'Castle resources', category: 'entity' },
-  { phrase: 'Crossbow Rangers', category: 'entity' },
   { phrase: 'Enemy Wave Gate', category: 'entity' },
   { phrase: 'Siege Champions', category: 'entity' },
-  { phrase: 'Linked Spartans', category: 'entity' },
   { phrase: 'All Your Units', category: 'entity' },
-  { phrase: 'Powder Sappers', category: 'entity' },
-  { phrase: 'Goblin Raiders', category: 'entity' },
-  { phrase: 'Goblin Raider', category: 'entity' },
-  { phrase: 'Powder Sapper', category: 'entity' },
   { phrase: 'Allied Shields', category: 'entity' },
   { phrase: 'Nearby Enemies', category: 'entity' },
   { phrase: 'nearby enemies', category: 'entity' },
-  { phrase: 'Spartan Siege', category: 'entity' },
   { phrase: 'Sniper Towers', category: 'entity' },
   { phrase: 'Royal Monarch', category: 'entity' },
   { phrase: 'Nearby Allies', category: 'entity' },
@@ -192,17 +238,14 @@ const PHRASE_SPECS: PhraseSpec[] = [
   { phrase: 'player units', category: 'entity' },
   { phrase: 'Ranged Units', category: 'entity' },
   { phrase: 'Ranged units', category: 'entity' },
-  { phrase: 'Royal Guards', category: 'entity' },
   { phrase: 'Allied Units', category: 'entity' },
   { phrase: 'Forge Weapon', category: 'entity' },
   { phrase: 'Heavy Units', category: 'entity' },
   { phrase: 'Heavy units', category: 'entity' },
   { phrase: 'Melee Units', category: 'entity' },
-  { phrase: 'Human Melee', category: 'entity' },
   { phrase: 'Swarm Cards', category: 'entity' },
   { phrase: 'Swarm cards', category: 'entity' },
   { phrase: 'Castle Loot', category: 'entity' },
-  { phrase: 'Sun Knights', category: 'entity' },
   { phrase: 'Barrel Roll', category: 'entity' },
   { phrase: 'Sapling Tank', category: 'entity' },
   { phrase: 'Battle Horn', category: 'entity' },
@@ -213,32 +256,16 @@ const PHRASE_SPECS: PhraseSpec[] = [
   { phrase: 'enemy pack', category: 'entity' },
   { phrase: 'Time Warp', category: 'entity' },
   { phrase: 'Buildings', category: 'entity' },
-  { phrase: 'Crownward', category: 'entity' },
   { phrase: 'Champions', category: 'entity' },
-  { phrase: 'Ballistas', category: 'entity' },
-  { phrase: 'Chariots', category: 'entity' },
-  { phrase: 'Spartans', category: 'entity' },
-  { phrase: 'Spartan', category: 'entity' },
-  { phrase: 'Wizards', category: 'entity' },
-  { phrase: 'Squires', category: 'entity' },
-  { phrase: 'Clerics', category: 'entity' },
-  { phrase: 'Shrines', category: 'entity' },
-  { phrase: 'Sappers', category: 'entity' },
-  { phrase: 'Turrets', category: 'entity' },
   { phrase: 'Enemies', category: 'entity' },
   { phrase: 'enemies', category: 'entity' },
-  { phrase: 'Humans', category: 'entity' },
-  { phrase: 'Guards', category: 'entity' },
-  { phrase: 'Brutes', category: 'entity' },
   { phrase: 'Bosses', category: 'entity' },
   { phrase: 'Spells', category: 'entity' },
   { phrase: 'Skills', category: 'entity' },
   { phrase: 'Allies', category: 'entity' },
   { phrase: 'allies', category: 'entity' },
-  { phrase: 'Elves', category: 'entity' },
   { phrase: 'Gates', category: 'entity' },
   { phrase: 'Spell', category: 'entity' },
-  { phrase: 'Orcs', category: 'entity' },
 ];
 
 const PHRASE_CATEGORY_MAP = new Map<string, DecreeKeywordCategory>();
