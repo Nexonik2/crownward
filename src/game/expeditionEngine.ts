@@ -7,6 +7,8 @@ import {
   drawCompositeFlashMask,
   drawKOUnitSprite,
   ENEMY_WALK_ANIM,
+  getShieldBubbleStamp,
+  getTeamRingStamp,
   isOutlinedSheetCached,
   prewarmOutlinedSheet,
   SOLDIER_WALK_ANIM,
@@ -22,6 +24,7 @@ import {
 } from './audio';
 import {
   ActiveSynergy,
+  ASCENDED_PERK_DEFS,
   BATTLE_KEEP_PLATFORM_ANCHORS,
   BIOME_ENEMY_PROFILES,
   BiomeProjectileStyle,
@@ -29,6 +32,7 @@ import {
   clampDecreeRarity,
   COMMANDER_DEFS,
   computeDeckSynergies,
+  computeTreePoints,
   ENEMY_DEFS,
   ENEMY_TOWER_DEFS,
   EnemyTowerProjectileStyle,
@@ -43,7 +47,10 @@ import {
   getEnemyGateSpriteKey,
   getMaxDecreeRarityForKeepLevel,
   getOverflowGrantReward,
+  getPerkDefById,
   getPerkDescAtLevel,
+  getRelicDropChance,
+  getRelicsForWorld,
   getWaveTier,
   LaneSpawnCluster,
   MAX_PERK_LEVEL,
@@ -91,16 +98,21 @@ export function getCardSummonArchetype(cardId: CardId): SummonArchetype {
     case 'elf_archer':
     case 'spartan_javelin':
     case 'spartan_ballista':
+    case 'human_arbalest':
+    case 'elf_shadow_archer':
+    case 'spartan_oracle':
       return 'ranged';
     case 'sun_knight':
     case 'elf_stag':
     case 'spartan_chariot':
       return 'cavalry';
     case 'sapper_duo':
+    case 'orc_bombardier':
       return 'siege';
     case 'wiz_pyro':
     case 'wiz_prism':
     case 'wiz_phoenix':
+    case 'wiz_arcanist':
       return 'arcane';
     case 'royal_cleric':
       return 'healer';
@@ -122,6 +134,12 @@ export function getUnitAttackSound(u: {
 }): { attack: AttackSoundType; damage: DamageSoundType } {
   if (u.isHealer) return { attack: 'heal_orb', damage: 'arcane' };
   if (u.isSapper) return { attack: 'boulder', damage: 'explosive' };
+
+  if (u.cardId === 'orc_bombardier') return { attack: 'boulder', damage: 'explosive' };
+  if (u.cardId === 'spartan_oracle') return { attack: 'javelin', damage: 'arcane' };
+  if (u.cardId === 'human_arbalest') return { attack: 'crossbow', damage: 'pierce' };
+  if (u.cardId === 'elf_shadow_archer') return { attack: 'bow', damage: 'pierce' };
+  if (u.cardId === 'wiz_arcanist') return { attack: 'arcane', damage: 'arcane' };
 
   if (u.isRanged) {
     if (u.team === 'enemy' && u.biomeProjectileStyle) {
@@ -195,6 +213,10 @@ export interface PerkChoiceWithImpact {
   levelDesc: string;
   impactLabel: string;
   synergyLevel: 'high' | 'active' | 'future';
+  isAscended?: boolean;
+  isNewDiscovery?: boolean;
+  ascendedComboLabel?: string;
+  secondaryFactionId?: FactionId;
 }
 
 export interface OwnedPerkEntry {
@@ -207,6 +229,7 @@ export interface BossChestBanner {
   waveNumber: number;
   resources: Resources;
   checkpointNewlyUnlocked: boolean;
+  relicFoundId?: string | null;
 }
 
 export interface HandCardSnapshot {
@@ -265,6 +288,7 @@ export interface ExpeditionHudSnapshot {
   bossChest: BossChestBanner | null;
   perkChoices: PerkChoiceWithImpact[];
   ownedPerks: OwnedPerkEntry[];
+  discoveredAscendedCount: number;
   runScore: number;
   enemiesKilled: number;
   isPaused: boolean;
@@ -311,6 +335,9 @@ export interface ExpeditionResult {
   critsTriggered: number;
   runScore: number;
   harvested: Resources;
+  unbankedDelta: Resources;
+  relicsFound: string[];
+  relicPityCounter: number;
 }
 
 export interface ArenaOutlineSpec {
@@ -364,9 +391,18 @@ export interface ExpeditionCallbacks {
   onWaveCheckpoint: (
     checkpoint: SavedRunCheckpoint,
     clearedWave: number,
-    isBossWave: boolean
+    isBossWave: boolean,
+    unbankedDelta?: Resources,
+    relicPityCounter?: number
   ) => void;
   onRunComplete: (result: ExpeditionResult) => void;
+  onRelicFound?: (
+    relicId: string,
+    level: number,
+    isNew: boolean,
+    nextPityCounter: number
+  ) => void;
+  onAscendedDiscovered?: (perkId: string) => void;
 }
 
 interface BattleUnit {
@@ -389,7 +425,10 @@ interface BattleUnit {
   rampageTimer: number;
   rampageHealCd: number;
   hasteTimer: number;
+  oracleHasteTimer: number;
+  drumHasteTimer?: number;
   markStacks: number;
+  elfFirstMarkUsed?: boolean;
   arcaneCharges: number;
   phalanxLinked: boolean;
   attackCounter: number;
@@ -412,6 +451,7 @@ interface BattleUnit {
   knockbackForce: number;
   gateDmgMult: number;
   stunOnHit: number;
+  chargeStunDur: number;
   isRanged: boolean;
   isSapper: boolean;
   isBoss: boolean;
@@ -453,6 +493,13 @@ interface BattleUnit {
   anim: WalkAnimState;
   facingLeft: boolean;
   gateAttackAngle?: number;
+  mergeTier: 0 | 1 | 2;
+  holyAuraUsed: boolean;
+  volatileVanguardTriggered: boolean;
+  wasMarkedCritDefeat: boolean;
+  testudoDeflectCd: number;
+  syncThrustCd: number;
+  titanPulseCd: number;
 }
 
 interface KOUnit {
@@ -500,6 +547,8 @@ interface Projectile {
   isPiercing?: boolean;
   pierceMult?: number;
   isHeal?: boolean;
+  isProc?: boolean;
+  isPhantomProc?: boolean;
   kind: 'arrow' | 'arcane' | 'enemy_bolt' | 'turret_bolt';
   style?: ProjectileStyle;
   damageType?: DamageSoundType;
@@ -510,6 +559,15 @@ interface Projectile {
   slowDuration: number;
   splashRadius: number;
   knockbackY?: number;
+  knockbackForce?: number;
+  attackerCardId?: CardId;
+  attackerFaction?: FactionId;
+  bonusMarks?: number;
+  chainCount?: number;
+  chainDmgMult?: number;
+  bonusVsBurnMult?: number;
+  appliesShatter?: boolean;
+  gateDmgMult?: number;
   burnDps?: number;
   burnDuration?: number;
 }
@@ -757,10 +815,27 @@ export function isCompactBattleViewport(
   return viewportW < 560 || (viewportH !== undefined && viewportH <= 540);
 }
 
-export function getRampageDmgPerStack(orcTier: number): number {
-  if (orcTier >= 6) return 0.16;
-  if (orcTier >= 4) return 0.1;
-  if (orcTier >= 2) return 0.06;
+export function getRampageDmgPerStack(orcTier: number, isOrc = true): number {
+  if (isOrc) {
+    if (orcTier >= 6) return 0.16;
+    if (orcTier >= 4) return 0.1;
+    if (orcTier >= 2) return 0.04;
+    return 0;
+  }
+  if (orcTier >= 6) return 0.08;
+  if (orcTier >= 4) return 0.05;
+  return 0;
+}
+
+export function getRampageSpeedPerStack(orcTier: number, isOrc = true): number {
+  if (isOrc) {
+    if (orcTier >= 6) return 0.34;
+    if (orcTier >= 4) return 0.22;
+    if (orcTier >= 2) return 0.1;
+    return 0;
+  }
+  if (orcTier >= 6) return 0.17;
+  if (orcTier >= 4) return 0.11;
   return 0;
 }
 
@@ -893,6 +968,7 @@ export class ExpeditionEngine {
   private frenzySurgeTimer = 0;
   private cardsPlayedForDiscount = 0;
   private hornHasteTimer = 0;
+  private spellfireNonWizBuffTimer = 0;
   private bannerZones: BannerZone[] = [];
   private buildings: DeployedBuilding[] = [];
   private caches: LaneCache[] = [];
@@ -981,10 +1057,32 @@ export class ExpeditionEngine {
   private frostShards: FrostShardVfx[] = [];
 
   private ownedPerks = new Map<string, number>();
+  private discoveredAscendedSet = new Set<string>();
+  private revealedNewAscendedIds = new Set<string>();
+  private prevEligibleAscendedIds = new Set<string>();
+  private pendingEchoSpells: Array<{
+    delay: number;
+    cardId: CardId;
+    x: number;
+    y: number;
+    stats: ReturnType<typeof getCardStatsAtLevel>;
+  }> = [];
+  private supernovaConfluxCd = 0;
+  private humanCardsPlayedForJudgment = 0;
+  private spellsCastForBladeSwarm = 0;
+  private siegeEngineersCd = 0;
+  private mergeTimer = 0;
   private perkChoices: Array<{ perk: PerkDef; rolledRarity: PerkRarity; levelGain: number }> = [];
   private bossChest: BossChestBanner | null = null;
   private lastWaveHarvest: { resources: Resources; gateBreaker: boolean } | null = null;
   private harvested: Resources = { coins: 0, wood: 0, stone: 0, gems: 0 };
+  private bankedHarvested: Resources = { coins: 0, wood: 0, stone: 0, gems: 0 };
+  private equippedRelicLevels = new Map<string, number>();
+  private ownedRelicsSnapshot: Record<string, number> = {};
+  private relicPityCounter = 0;
+  private relicsFoundThisRun: string[] = [];
+  private phoenixFeatherUsed = false;
+  private relicKillCounter = 0;
   private runScore = 0;
   private enemiesKilled = 0;
   private checkpointsUnlocked = new Set<number>();
@@ -1027,26 +1125,42 @@ export class ExpeditionEngine {
     this.def = EXPEDITIONS[expeditionId];
     this.save = save;
     this.callbacks = callbacks;
-    this.bestWaveSoFar = save.expeditionBestWave[expeditionId] ?? 0;
+    this.discoveredAscendedSet = new Set<string>(save.discoveredAscendedIds ?? []);
+    this.bestWaveSoFar = save.expeditionBestWave?.[expeditionId] ?? 0;
+
+    const ownedRelics = save.ownedRelics ?? {};
+    this.ownedRelicsSnapshot = { ...ownedRelics };
+    for (const relicId of save.equippedRelics ?? []) {
+      const lv = ownedRelics[relicId];
+      if (typeof lv === 'number' && lv > 0) {
+        this.equippedRelicLevels.set(relicId, Math.max(1, Math.min(3, Math.floor(lv))));
+      }
+    }
+    this.relicPityCounter = Math.max(0, Math.floor(save.relicPityCounter ?? 0));
 
     // Base Keep HP & Monarch Skill cooldown
-    const keepLv = save.castleLevels.keep;
+    const keepLv = save.castleLevels?.keep ?? 1;
     const keepMult = 1 + (keepLv === 5 ? 0.75 : keepLv === 4 ? 0.5 : (keepLv - 1) * 0.15);
-    const wardBonus = save.equippedBlessings.includes('masonry_ward') ? 1.2 : 1;
-    this.keepMaxHp = Math.round(1150 * keepMult * wardBonus);
+    const blessings = save.equippedBlessings ?? [];
+    const wardBonus = blessings.includes('masonry_ward') ? 1.2 : 1;
+    const oakLv = this.getRelicLevel('relic_oak_heartwood');
+    const oakHpMult = [1, 1.12, 1.2, 1.3][Math.min(3, oakLv)];
+    this.keepMaxHp = Math.round(1150 * keepMult * wardBonus * oakHpMult);
     this.keepHp = this.keepMaxHp;
 
     const rawCmd = save.equippedCommander;
     this.activeCommander =
       rawCmd && COMMANDER_DEFS[rawCmd]?.implemented ? rawCmd : 'monarch';
     const cmdDef = COMMANDER_DEFS[this.activeCommander];
-    const kit = ROYAL_KITS[save.equippedKit];
-    const spireLv = save.castleLevels.spire;
+    const kit = ROYAL_KITS[save.equippedKit ?? 'crossbow'];
+    const spireLv = save.castleLevels?.spire ?? 1;
     this.maxMana = 10 + (spireLv >= 5 ? 2 : spireLv >= 3 ? 1 : 0);
     const cdMult = spireLv >= 5 ? 0.7 : spireLv === 4 ? 0.78 : spireLv === 3 ? 0.85 : spireLv === 2 ? 0.92 : 1;
-    const blessingCdMult = save.equippedBlessings.includes('windstride_crest') ? 0.85 : 1;
+    const blessingCdMult = blessings.includes('windstride_crest') ? 0.85 : 1;
+    const hourglassLv = this.getRelicLevel('relic_ember_hourglass');
+    const hourglassCdMult = [1, 0.88, 0.8, 0.72][Math.min(3, hourglassLv)];
     const baseCd = this.activeCommander === 'monarch' ? kit.skillCooldown : cmdDef.activeCooldown;
-    this.skill1MaxCd = Math.max(3.0, baseCd * cdMult * blessingCdMult);
+    this.skill1MaxCd = Math.max(3.0, baseCd * cdMult * blessingCdMult * hourglassCdMult);
 
     this.initClouds();
     this.initDeck();
@@ -1058,6 +1172,10 @@ export class ExpeditionEngine {
       this.keepMaxHp = Math.max(this.keepMaxHp, resumeCheckpoint.keepMaxHp);
       this.keepHp = Math.min(this.keepMaxHp, Math.max(1, resumeCheckpoint.keepHp));
       this.harvested = { ...resumeCheckpoint.harvested };
+      this.bankedHarvested = resumeCheckpoint.bankedHarvested
+        ? { ...resumeCheckpoint.bankedHarvested }
+        : { coins: 0, wood: 0, stone: 0, gems: 0 };
+      this.phoenixFeatherUsed = Boolean(resumeCheckpoint.phoenixFeatherUsed);
       this.runScore = resumeCheckpoint.runScore;
       this.enemiesKilled = resumeCheckpoint.enemiesKilled;
       for (const [k, v] of Object.entries(resumeCheckpoint.ownedPerks)) {
@@ -1108,9 +1226,10 @@ export class ExpeditionEngine {
   }
 
   private initDeck(): void {
+    const equippedDeck = this.save.equippedDeck ?? [];
     const rawDeck =
-      this.save.equippedDeck.length >= 4
-        ? this.save.equippedDeck.filter((id) => Boolean(CARD_DEFS[id]))
+      equippedDeck.length >= 4
+        ? equippedDeck.filter((id) => Boolean(CARD_DEFS[id]))
         : [...STARTER_CARDS];
     // Deterministic-ish shuffle for fresh start variety
     const pool = [...rawDeck];
@@ -1153,11 +1272,58 @@ export class ExpeditionEngine {
     return this.isAmbushActive() ? DEPLOY_MIN_Y_AMBUSH : DEPLOY_MIN_Y_NORMAL;
   }
 
+  private getRelicLevel(relicId: string): number {
+    return this.equippedRelicLevels.get(relicId) ?? 0;
+  }
+
+  private getSatchelMult(): number {
+    const lv = this.getRelicLevel('relic_goblin_satchel');
+    return [1, 1.12, 1.22, 1.35][Math.min(3, lv)];
+  }
+
+  private consumeUnbankedDelta(): Resources {
+    const delta: Resources = {
+      coins: Math.max(0, this.harvested.coins - this.bankedHarvested.coins),
+      wood: Math.max(0, this.harvested.wood - this.bankedHarvested.wood),
+      stone: Math.max(0, this.harvested.stone - this.bankedHarvested.stone),
+      gems: Math.max(0, this.harvested.gems - this.bankedHarvested.gems),
+    };
+    this.bankedHarvested = { ...this.harvested };
+    return delta;
+  }
+
+  private getDeckFactionCardCounts(): Record<FactionId, number> {
+    const counts: Record<FactionId, number> = {
+      crownward: 0,
+      sylvan: 0,
+      solar: 0,
+      orcs: 0,
+      pyre: 0,
+    };
+    for (const id of this.save.equippedDeck ?? []) {
+      const def = CARD_DEFS[id];
+      if (def) counts[def.faction]++;
+    }
+    return counts;
+  }
+
+  private getFactionMasteryLevel(faction: FactionId): number {
+    const lv = this.save.factionMasteryLevels?.[faction] ?? 1;
+    return Math.max(1, Math.min(5, Math.floor(lv)));
+  }
+
+  private isFactionMasteryLv3Active(faction: FactionId): boolean {
+    if (this.getFactionMasteryLevel(faction) < 3) return false;
+    return this.getDeckFactionCardCounts()[faction] >= 2;
+  }
+
   private getStartingMana(): number {
-    const keepLv = this.save.castleLevels.keep;
+    const keepLv = this.save.castleLevels?.keep ?? 1;
     const bonus = (keepLv - 1) * 0.5;
-    const purseBonus = this.save.equippedBlessings.includes('royal_purse') ? 1.5 : 0;
-    return Math.min(this.maxMana, 3 + bonus + purseBonus);
+    const purseBonus = (this.save.equippedBlessings ?? []).includes('royal_purse') ? 1.5 : 0;
+    const hornLv = this.getRelicLevel('relic_sunforged_horn');
+    const hornBonus = [0, 0.8, 1.4, 2.0][Math.min(3, hornLv)];
+    return Math.min(this.maxMana, 3 + bonus + purseBonus + hornBonus);
   }
 
   private prewarmArenaSheets(): void {
@@ -1244,23 +1410,29 @@ export class ExpeditionEngine {
     if (this.frenzySurgeTimer > 0) {
       const surgeLv = this.getPerkLevel('frenzy_surge');
       const surgeBonus = [0, 0.25, 0.4, 0.55, 0.7, 0.85][Math.min(5, surgeLv)];
-      frenzyMult = Math.max(frenzyMult, 1 + surgeBonus);
+      frenzyMult += surgeBonus;
     }
     const leylineBonus = this.leylinePlayerInside ? 0.35 : 0;
-    return 0.62 * springMult * commanderBonus * frenzyMult + leylineBonus;
+    const conduitLv = this.getRelicLevel('relic_arcane_conduit');
+    const conduitMult = [1, 1.1, 1.18, 1.28][Math.min(3, conduitLv)];
+    return (0.62 * springMult * commanderBonus * frenzyMult + leylineBonus) * conduitMult;
   }
 
   private getActiveSynergies(): ActiveSynergy[] {
+    const rawDeck = this.save.equippedDeck ?? [];
     const deck =
-      this.save.equippedDeck.length >= 4
-        ? this.save.equippedDeck.filter((id) => Boolean(CARD_DEFS[id]))
+      rawDeck.length >= 4
+        ? rawDeck.filter((id) => Boolean(CARD_DEFS[id]))
         : [...STARTER_CARDS];
+    const counts = this.getDeckFactionCardCounts();
+    const masteryEmblem = (fid: FactionId): number =>
+      this.getFactionMasteryLevel(fid) >= 5 && counts[fid] >= 3 ? 1 : 0;
     return computeDeckSynergies(deck, {
-      crownward: this.getPerkLevel('crownward_emblem'),
-      orcs: this.getPerkLevel('orc_emblem'),
-      sylvan: this.getPerkLevel('elf_emblem'),
-      solar: this.getPerkLevel('spartan_emblem'),
-      pyre: this.getPerkLevel('wizard_emblem'),
+      crownward: this.getPerkLevel('crownward_emblem') + masteryEmblem('crownward'),
+      orcs: this.getPerkLevel('orc_emblem') + masteryEmblem('orcs'),
+      sylvan: this.getPerkLevel('elf_emblem') + masteryEmblem('sylvan'),
+      solar: this.getPerkLevel('spartan_emblem') + masteryEmblem('solar'),
+      pyre: this.getPerkLevel('wizard_emblem') + masteryEmblem('pyre'),
     });
   }
 
@@ -1287,24 +1459,39 @@ export class ExpeditionEngine {
   }
 
   private getFrenzyReason(): string {
-    if (this.frenzySurgeTimer > 0) return 'Royal Frenzy';
-    if (this.currentWave?.isBoss) return 'Boss Frenzy';
-    if (this.waveElapsed >= 32) return 'Overtime';
-    if (this.currentWave?.isMiniboss) return 'Miniboss Surge';
-    return '';
+    const surgeActive = this.frenzySurgeTimer > 0;
+    const baseLabel =
+      this.timeWarpTimer > 0
+        ? 'Time Warp'
+        : this.currentWave?.isBoss
+        ? surgeActive
+          ? 'Boss'
+          : 'Boss Frenzy'
+        : this.waveElapsed >= 32
+        ? 'Overtime'
+        : this.currentWave?.isMiniboss
+        ? surgeActive
+          ? 'Miniboss'
+          : 'Miniboss Surge'
+        : '';
+    if (baseLabel && surgeActive) {
+      return `${baseLabel} + Royal Frenzy`;
+    }
+    if (surgeActive) return 'Royal Frenzy';
+    return baseLabel;
   }
 
   private getTreasuryMultiplier(): number {
-    const tLv = this.save.castleLevels.treasury;
+    const tLv = this.save.castleLevels?.treasury ?? 1;
     const castleMult =
       tLv >= 5 ? 1.7 : tLv === 4 ? 1.48 : tLv === 3 ? 1.3 : tLv === 2 ? 1.15 : 1;
     const tithePerk = 1 + 0.09 * this.getPerkLevel('bountiful_tithe');
-    const crownTithe = this.save.equippedBlessings.includes('crown_tithe') ? 1.2 : 1;
+    const crownTithe = (this.save.equippedBlessings ?? []).includes('crown_tithe') ? 1.2 : 1;
     return castleMult * tithePerk * crownTithe;
   }
 
   private getWarCollegeMult(): number {
-    const wcLv = this.save.castleLevels.warCollege;
+    const wcLv = this.save.castleLevels?.warCollege ?? 1;
     return 1 + (wcLv - 1) * 0.1;
   }
 
@@ -1342,6 +1529,7 @@ export class ExpeditionEngine {
     this.bannerZones = [];
     this.frenzySurgeTimer = 0;
     this.hornHasteTimer = 0;
+    this.spellfireNonWizBuffTimer = 0;
     this.shieldWallTimer = 0;
     this.timeWarpTimer = 0;
     this.vexDiscountCd = 0;
@@ -1351,6 +1539,12 @@ export class ExpeditionEngine {
     this.cardsPlayedForFrenzy = 0;
     this.cardsPlayedForDiscount = 0;
     this.spellsCastForWeaver = 0;
+    this.pendingEchoSpells = [];
+    this.supernovaConfluxCd = 0;
+    this.humanCardsPlayedForJudgment = 0;
+    this.spellsCastForBladeSwarm = 0;
+    this.siegeEngineersCd = 0;
+    this.mergeTimer = 0;
     this.dropVfx = [];
     this.frostShards = [];
     this.laneWarnings = [];
@@ -1814,10 +2008,10 @@ export class ExpeditionEngine {
 
     if (def.kind === 'spell') {
       this.spellsCastThisRun++;
-      // Wizard Spellfire mana refund (0.5 / 1.0 / 1.5)
+      // Wizard Spellfire mana refund (0.4 / 1.0 / 1.2)
       const pyreTier = this.getSynergyTier('pyre');
       if (pyreTier >= 2) {
-        const refund = pyreTier >= 6 ? 1.5 : pyreTier >= 4 ? 1.0 : 0.5;
+        const refund = pyreTier >= 6 ? 1.2 : pyreTier >= 4 ? 1.0 : 0.4;
         this.mana = Math.min(this.maxMana, this.mana + refund);
       }
       // Role Boon: Spellweaver refunds 1 Mana every 3rd spell
@@ -1835,6 +2029,39 @@ export class ExpeditionEngine {
         this.vexDiscountCd = 6.0;
       }
       this.castSpellCard(cardId, x, y, stats);
+
+      // Ascended: Spellblade Swarm (every 2nd non-echo Spell cast drops 2 Swarm copies)
+      if (this.getPerkLevel('asc_mix_spellblade_swarm') > 0) {
+        this.spellsCastForBladeSwarm++;
+        if (this.spellsCastForBladeSwarm % 2 === 0) {
+          const swarmCardId =
+            this.save.equippedDeck.find((cid) => {
+              const cd = CARD_DEFS[cid];
+              return cd?.kind === 'unit' && cd.spawnCount >= 3 && cd.manaCost <= 2;
+            }) ?? 'squire_trio';
+          const swarmStats = getCardStatsAtLevel(
+            swarmCardId,
+            this.save.cardLevels[swarmCardId] ?? 1
+          );
+          const swarmLane: 0 | 1 =
+            lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : x < 420 ? 0 : 1;
+          const sx =
+            lockedLane === 1 ? Math.min(412, x) : lockedLane === 0 ? Math.max(428, x) : x;
+          let sy = Math.min(DEPLOY_MAX_Y, Math.max(DEPLOY_MIN_Y_SPELL + 10, y));
+          if (isInsideKeepFootprint(sx, sy, 4)) {
+            sy = KEEP_FOOTPRINT.minY - 8;
+          }
+          this.spawnPlayerCardUnits(
+            swarmCardId,
+            swarmLane,
+            sx,
+            sy,
+            { ...swarmStats, spawnCount: 2 },
+            true
+          );
+          this.spawnFloatingText(sx, sy - 42, '+2 SWARM!', '#a8ffd0');
+        }
+      }
     } else if (def.kind === 'building') {
       const lane: 0 | 1 = lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : x < 420 ? 0 : 1;
       this.spawnPlayerBuilding(cardId, lane, x, deployY, stats);
@@ -1845,6 +2072,74 @@ export class ExpeditionEngine {
       this.spawnPlayerCardUnits(cardId, lane, x, y, stats);
       soundEngine.playUnitSummon(def.faction, getCardSummonArchetype(cardId));
       this.spawnRing(x, y, 56, def.accentColor, 3.5);
+
+      // Ascended: Siege Engineers (bonus shot from combat turrets when playing a Ranged card, 3s CD)
+      if (
+        def.isRanged &&
+        this.getPerkLevel('asc_mix_siege_engineers') > 0 &&
+        this.siegeEngineersCd <= 0
+      ) {
+        let firedAny = false;
+        for (const b of this.buildings) {
+          if (b.hp <= 0 || (b.kind !== 'sniper' && b.kind !== 'splash')) continue;
+          if (this.fireTurretBuildingShot(b)) firedAny = true;
+        }
+        if (firedAny) {
+          this.siegeEngineersCd = 3.0;
+        }
+      }
+    }
+
+    // Ascended: Judgment of the Crown (every 3rd Human card played)
+    if (
+      def.faction === 'crownward' &&
+      this.getPerkLevel('asc_human_crown_judgment') > 0
+    ) {
+      this.humanCardsPlayedForJudgment++;
+      if (this.humanCardsPlayedForJudgment % 3 === 0) {
+        this.syncUnitCachesIfDirty();
+        let px = 420;
+        let py = 560;
+        let bestCount = -1;
+        let bestY = -1;
+        for (let i = 0; i < this.enemyUnits.length; i++) {
+          const e = this.enemyUnits[i];
+          if (e.hp <= 0) continue;
+          let count = 0;
+          for (let j = 0; j < this.enemyUnits.length; j++) {
+            const o = this.enemyUnits[j];
+            if (o.hp <= 0) continue;
+            const dx = o.x - e.x;
+            const dy = o.y - e.y;
+            if (dx * dx + dy * dy <= 12100) count++;
+          }
+          if (count > bestCount || (count === bestCount && e.y > bestY)) {
+            bestCount = count;
+            bestY = e.y;
+            px = e.x;
+            py = e.y;
+          }
+        }
+        const pillarDmg = Math.round(90 + this.waveNumber * 8);
+        this.spawnRing(px, py, 110, '#ffe082', 6);
+        this.spawnStarburst(px, py, 85, '#fff9d6', 12);
+        this.spawnFloatingText(px, py - 46, 'CROWN JUDGMENT!', '#ffe082');
+        for (let i = 0; i < this.enemyUnits.length; i++) {
+          const e = this.enemyUnits[i];
+          if (e.hp <= 0) continue;
+          if (Math.hypot(e.x - px, e.y - py) <= 110 + e.radius) {
+            this.applyMitigatedProcDamage(e, pillarDmg, { applyShatter: true });
+            e.stunTimer = Math.max(e.stunTimer, 1.1);
+          }
+        }
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const ally = this.playerUnits[i];
+          if (ally.hp <= 0 || ally.faction !== 'crownward') continue;
+          if (Math.hypot(ally.x - px, ally.y - py) <= 160) {
+            ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.12);
+          }
+        }
+      }
     }
 
     // Track Royal Frenzy surge perk
@@ -1871,7 +2166,9 @@ export class ExpeditionEngine {
     cardId: CardId,
     x: number,
     y: number,
-    stats: ReturnType<typeof getCardStatsAtLevel>
+    stats: ReturnType<typeof getCardStatsAtLevel>,
+    powerMult = 1,
+    isEcho = false
   ): void {
     const def = CARD_DEFS[cardId];
     const surgeLv = this.getPerkLevel('spell_surge');
@@ -1879,11 +2176,33 @@ export class ExpeditionEngine {
     const overflowLv = this.getPerkLevel('wiz_ember_overflow');
     const kegLv = cardId === 'barrel_roll' ? this.getPerkLevel('orc_volatile_kegs') : 0;
     const ignisMult = this.activeCommander === 'ignis' ? 1.2 : 1.0;
-    const dmgMult = (1 + 0.14 * surgeLv + 0.14 * weaverLv + 0.12 * overflowLv + 0.2 * kegLv) * ignisMult;
+    const lensLv = this.getRelicLevel('relic_solar_lens');
+    const lensMult = [1, 1.14, 1.24, 1.36][Math.min(3, lensLv)];
+    const dmgMult =
+      (1 + 0.14 * surgeLv + 0.14 * weaverLv + 0.12 * overflowLv + 0.2 * kegLv) *
+      ignisMult *
+      lensMult *
+      powerMult;
     const radiusMult = 1 + Math.min(0.7, 0.04 * surgeLv + 0.25 * kegLv);
     const radius = stats.spellRadius * radiusMult;
     const damage = Math.round(stats.damage * dmgMult);
     const cardLv = this.save.cardLevels[cardId] ?? 1;
+
+    if (!isEcho) {
+      const pyreTier = this.getSynergyTier('pyre');
+      if (pyreTier >= 4) {
+        this.spellfireNonWizBuffTimer = pyreTier >= 6 ? 5.0 : 4.0;
+      }
+      const hourglassLv = this.getRelicLevel('relic_ember_hourglass');
+      if (hourglassLv > 0) {
+        const trim = [0, 0.5, 0.8, 1.2][Math.min(3, hourglassLv)];
+        this.skill1Cd = Math.max(0, this.skill1Cd - trim);
+      }
+      if (this.getPerkLevel('asc_wiz_arcane_echo') > 0) {
+        this.pendingEchoSpells.push({ delay: 1.2, cardId, x, y, stats });
+        this.skill1Cd = Math.max(0, this.skill1Cd - 1.5);
+      }
+    }
 
     soundEngine.playSpellCast(cardId);
     if (cardId === 'frost_nova') {
@@ -1926,7 +2245,7 @@ export class ExpeditionEngine {
         Math.min(DEPLOY_MAX_Y, y + 12),
         {
           ...gobStats,
-          spawnCount: cardLv >= 3 ? 3 : 2,
+          spawnCount: Math.max(1, Math.round((cardLv >= 3 ? 3 : 2) * powerMult)),
         },
         true
       );
@@ -1972,6 +2291,9 @@ export class ExpeditionEngine {
       if (u.hp <= 0) continue;
       if (Math.hypot(u.x - x, u.y - y) <= radius + u.radius) {
         this.damageUnit(u, damage, 0, cardId === 'barrel_roll' ? -160 : -60, undefined, false, spellDmgType);
+        if (lensLv > 0) {
+          u.shatterTimer = Math.max(u.shatterTimer, 2.5);
+        }
         if (this.activeCommander === 'ignis' || cardId === 'wiz_fireball') {
           u.burnTimer = Math.max(u.burnTimer, 3.0);
           u.burnDps = Math.max(u.burnDps, Math.round(damage * 0.22));
@@ -2093,10 +2415,15 @@ export class ExpeditionEngine {
           : def.buildingKind === 'spawner' || def.buildingKind === 'manawell'
           ? def.baseDamage
           : Math.round(stats.damage * wcMult * (1 + 0.14 * eagleLv + 0.22 * salvoLv)),
-      range:
-        def.buildingKind === 'sniper'
-          ? Math.round(stats.attackRange * (1 + 0.15 * eagleLv))
-          : stats.attackRange,
+      range: (() => {
+        const baseRange =
+          def.buildingKind === 'sniper'
+            ? Math.round(stats.attackRange * (1 + 0.15 * eagleLv))
+            : stats.attackRange;
+        return baseRange > 0 && this.getPerkLevel('asc_mix_siege_engineers') > 0
+          ? Math.round(baseRange * 1.3)
+          : baseRange;
+      })(),
       splashRadius: stats.splashRadius,
       knockbackForce: stats.knockbackForce,
       level,
@@ -2119,13 +2446,21 @@ export class ExpeditionEngine {
     const wcMult = this.getWarCollegeMult();
     const isHeavy = def.baseHp >= 250;
     const isSwarm = def.spawnCount >= 3 && def.manaCost <= 2;
+    const aegisRelicLv = !def.isRanged ? this.getRelicLevel('relic_bronze_aegis') : 0;
+    const aegisRelicHpMult = [1, 1.1, 1.16, 1.24][Math.min(3, aegisRelicLv)];
+    const aegisRelicArmor = [0, 0.08, 0.14, 0.2][Math.min(3, aegisRelicLv)];
+    const quiverLv = def.isRanged ? this.getRelicLevel('relic_starleaf_quiver') : 0;
+    const quiverAtkSpdMult = [1, 1.1, 1.18, 1.28][Math.min(3, quiverLv)];
+    const quiverRangeMult = [1, 1.08, 1.14, 1.22][Math.min(3, quiverLv)];
+    const powderMult = [1, 1.15, 1.25, 1.38][Math.min(3, this.getRelicLevel('relic_marsh_powderhorn'))];
     const hpPerk =
-      1 +
-      0.12 * this.getPerkLevel('iron_bastion') +
-      (isHeavy ? 0.18 * this.getPerkLevel('role_juggernaut') : 0) +
-      (def.unitKind === 'orc' || def.unitKind === 'boss'
-        ? 0.18 * this.getPerkLevel('orc_ironhide_charge')
-        : 0);
+      (1 +
+        0.12 * this.getPerkLevel('iron_bastion') +
+        (isHeavy ? 0.18 * this.getPerkLevel('role_juggernaut') : 0) +
+        (def.unitKind === 'orc' || def.unitKind === 'boss'
+          ? 0.18 * this.getPerkLevel('orc_ironhide_charge')
+          : 0)) *
+      aegisRelicHpMult;
     const dmgPerk = def.isHealer
       ? 1
       : 1 +
@@ -2139,15 +2474,20 @@ export class ExpeditionEngine {
     const elfStrideLv = def.faction === 'sylvan' ? this.getPerkLevel('elf_forest_stride') : 0;
     const wizRekindleLv = def.faction === 'pyre' ? this.getPerkLevel('wiz_phoenix_rekindle') : 0;
     const swarmRushLv = isSwarm ? this.getPerkLevel('role_swarm_rush') : 0;
-    const atkSpdMult = 1 + 0.07 * hasteLv + 0.12 * elfStrideLv + 0.18 * wizRekindleLv + 0.1 * swarmRushLv;
+    const atkSpdMult =
+      (1 + 0.07 * hasteLv + 0.12 * elfStrideLv + 0.18 * wizRekindleLv + 0.1 * swarmRushLv) *
+      quiverAtkSpdMult;
     const moveSpdMult = 1 + Math.min(0.6, 0.03 * hasteLv + 0.15 * elfStrideLv + 0.08 * swarmRushLv);
     const siegeMult =
-      1 +
-      0.16 * this.getPerkLevel('siege_breaker') +
-      (def.faction === 'solar' && (def.isPiercing || def.targetGateOnly)
-        ? 0.22 * this.getPerkLevel('spartan_siege_salvo')
-        : 0);
+      (1 +
+        0.16 * this.getPerkLevel('siege_breaker') +
+        (def.faction === 'solar' && (def.isPiercing || def.targetGateOnly)
+          ? 0.22 * this.getPerkLevel('spartan_siege_salvo')
+          : 0)) *
+      powderMult;
     const medicShieldMult = 1 + 0.1 * this.getPerkLevel('role_field_medic');
+    const cwMasteryShieldMult =
+      def.faction === 'crownward' && this.isFactionMasteryLv3Active('crownward') ? 1.15 : 1;
 
     const frostShieldLv = this.getPerkLevel('frost_shields');
     const frostShieldPct =
@@ -2158,12 +2498,16 @@ export class ExpeditionEngine {
     const aegisPct =
       def.faction === 'crownward'
         ? cwTier >= 6
-          ? 0.3
+          ? 0.32
           : cwTier >= 4
           ? 0.2
           : cwTier >= 2
-          ? 0.12
+          ? 0.08
           : 0
+        : cwTier >= 6
+        ? 0.16
+        : cwTier >= 4
+        ? 0.1
         : 0;
 
     const grimgutHeavy =
@@ -2203,7 +2547,9 @@ export class ExpeditionEngine {
       }
       const maxHp = Math.round(stats.hp * wcMult * hpPerk);
       const damage = Math.round(stats.damage * wcMult * dmgPerk);
-      const maxShieldHp = Math.round(maxHp * (frostShieldPct + aegisPct * medicShieldMult));
+      const maxShieldHp = Math.round(
+        maxHp * (frostShieldPct + aegisPct * medicShieldMult) * cwMasteryShieldMult
+      );
 
       const unit: BattleUnit = {
         id: this.nextEntityId++,
@@ -2225,8 +2571,11 @@ export class ExpeditionEngine {
         rampageTimer: 0,
         rampageHealCd: 0,
         hasteTimer: 0,
+        oracleHasteTimer: 0,
+        drumHasteTimer: 0,
         markStacks: 0,
-        arcaneCharges: def.faction === 'pyre' ? 1 : 0,
+        arcaneCharges:
+          def.faction === 'pyre' ? (this.isFactionMasteryLv3Active('pyre') ? 2 : 1) : 0,
         phalanxLinked: false,
         attackCounter: 0,
         chargeReady: Boolean(def.isCharger),
@@ -2234,7 +2583,7 @@ export class ExpeditionEngine {
         burnDps: 0,
         shatterTimer: 0,
         firstHitShield: stats.firstHitShield,
-        armorPct: stats.armorPct,
+        armorPct: Math.min(0.65, stats.armorPct + aegisRelicArmor),
         damage,
         speed: stats.speed * moveSpdMult,
         attackRange:
@@ -2242,7 +2591,8 @@ export class ExpeditionEngine {
             ? Math.round(
                 stats.attackRange *
                   (this.activeCommander === 'lyra' ? 1.18 : 1) *
-                  (1 + 0.15 * this.getPerkLevel('role_eagle_eye'))
+                  (1 + 0.15 * this.getPerkLevel('role_eagle_eye')) *
+                  quiverRangeMult
               )
             : stats.attackRange,
         sightRange: def.sightRange,
@@ -2265,6 +2615,7 @@ export class ExpeditionEngine {
         gateDmgMult:
           stats.gateDmgMult * siegeMult * (this.activeCommander === 'solon' && def.targetGateOnly ? 1.25 : 1),
         stunOnHit: stats.stunOnHit,
+        chargeStunDur: stats.chargeStunDur,
         isRanged: Boolean(def.isRanged),
         isSapper: Boolean(def.isSapper),
         isBoss: Boolean(def.isBoss),
@@ -2302,6 +2653,13 @@ export class ExpeditionEngine {
         solarDmgBuffTimer: 0,
         anim: { phase: Math.random(), isMoving: true },
         facingLeft: false,
+        mergeTier: 0,
+        holyAuraUsed: false,
+        volatileVanguardTriggered: false,
+        wasMarkedCritDefeat: false,
+        testudoDeflectCd: 0,
+        syncThrustCd: 0,
+        titanPulseCd: 4.0,
       };
       this.units.push(unit);
       this.registerUnitInCaches(unit);
@@ -2370,6 +2728,7 @@ export class ExpeditionEngine {
       rampageTimer: 0,
       rampageHealCd: 0,
       hasteTimer: 0,
+      oracleHasteTimer: 0,
       markStacks: 0,
       arcaneCharges: 0,
       phalanxLinked: false,
@@ -2393,6 +2752,7 @@ export class ExpeditionEngine {
       knockbackForce,
       gateDmgMult: 1,
       stunOnHit: 0,
+      chargeStunDur: 0,
       isRanged,
       isSapper,
       isBoss: Boolean(def.isBoss),
@@ -2431,6 +2791,13 @@ export class ExpeditionEngine {
       solarDmgBuffTimer: 0,
       anim: { phase: Math.random(), isMoving: true },
       facingLeft: lane === 1,
+      mergeTier: 0,
+      holyAuraUsed: false,
+      volatileVanguardTriggered: false,
+      wasMarkedCritDefeat: false,
+      testudoDeflectCd: 0,
+      syncThrustCd: 0,
+      titanPulseCd: 4.0,
     };
     this.units.push(enemyUnit);
     this.registerUnitInCaches(enemyUnit);
@@ -2444,12 +2811,14 @@ export class ExpeditionEngine {
   public triggerSkill1(): void {
     if (this.phase !== 'wave' || this.skill1Cd > 0) return;
     this.syncUnitCachesIfDirty();
-    const kit = ROYAL_KITS[this.save.equippedKit];
+    const kit = ROYAL_KITS[this.save.equippedKit ?? 'crossbow'];
     const surgeLv = this.getPerkLevel('spell_surge');
-    const forgeLv = this.save.castleLevels.forge;
+    const forgeLv = this.save.castleLevels?.forge ?? 1;
     const forgeMult =
       forgeLv >= 5 ? 1.55 : forgeLv === 4 ? 1.38 : forgeLv === 3 ? 1.24 : forgeLv === 2 ? 1.12 : 1;
-    const dmg = Math.round(95 * forgeMult * (1 + 0.14 * surgeLv));
+    const lensLv = this.getRelicLevel('relic_solar_lens');
+    const lensMult = [1, 1.14, 1.24, 1.36][Math.min(3, lensLv)];
+    const dmg = Math.round(95 * forgeMult * (1 + 0.14 * surgeLv) * lensMult);
     const radiusMult = 1 + Math.min(0.65, 0.04 * surgeLv);
     const cmdPos = this.getCommanderWorldPos();
 
@@ -2540,6 +2909,7 @@ export class ExpeditionEngine {
           if (e.hp > 0 && Math.hypot(e.x - kx, e.y - ky) <= kegR + e.radius) {
             this.damageUnit(e, Math.round(dmg * 0.85), (e.x - kx) * 1.1, -135);
             e.stunTimer = Math.max(e.stunTimer, 0.9);
+            if (lensLv > 0) e.shatterTimer = Math.max(e.shatterTimer, 2.5);
           }
         }
         for (let j = 0; j < this.enemyTowers.length; j++) {
@@ -2576,6 +2946,7 @@ export class ExpeditionEngine {
         if (e.hp > 0 && Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
           this.damageUnit(e, dmg, 0, -40);
           e.markStacks = Math.min(3, e.markStacks + 2);
+          if (lensLv > 0) e.shatterTimer = Math.max(e.shatterTimer, 2.5);
         }
       }
       for (let j = 0; j < this.enemyTowers.length; j++) {
@@ -2711,6 +3082,7 @@ export class ExpeditionEngine {
             this.damageUnit(e, Math.round(dmg * 0.9), 0, -110);
             e.burnTimer = Math.max(e.burnTimer, 3.0);
             e.burnDps = Math.max(e.burnDps, 20);
+            if (lensLv > 0) e.shatterTimer = Math.max(e.shatterTimer, 2.5);
           }
         }
         for (let j = 0; j < this.enemyTowers.length; j++) {
@@ -2782,6 +3154,7 @@ export class ExpeditionEngine {
         if (e.hp > 0 && Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
           this.damageUnit(e, dmg, (e.x - tx) * 1.1, -175);
           e.stunTimer = Math.max(e.stunTimer, 1.5);
+          if (lensLv > 0) e.shatterTimer = Math.max(e.shatterTimer, 2.5);
         }
       }
       for (let j = 0; j < this.enemyTowers.length; j++) {
@@ -2813,6 +3186,7 @@ export class ExpeditionEngine {
           this.damageUnit(e, dmg, 0, -45);
           e.slowTimer = Math.max(e.slowTimer, 3.8);
           e.slowFactor = Math.max(e.slowFactor, 0.48);
+          if (lensLv > 0) e.shatterTimer = Math.max(e.shatterTimer, 2.5);
         }
       }
       for (let j = 0; j < this.enemyTowers.length; j++) {
@@ -2847,6 +3221,7 @@ export class ExpeditionEngine {
           e.stunTimer = Math.max(e.stunTimer, 2.5);
           e.slowTimer = Math.max(e.slowTimer, 4.0);
           e.slowFactor = Math.max(e.slowFactor, 0.55);
+          if (lensLv > 0) e.shatterTimer = Math.max(e.shatterTimer, 2.5);
         }
       }
       for (let j = 0; j < this.enemyTowers.length; j++) {
@@ -2883,38 +3258,47 @@ export class ExpeditionEngine {
       : Math.min(picked.perk.maxLevel, prevLvForSfx + picked.levelGain);
     const threshold = picked.perk.activationThreshold ?? 0;
     const unlockedAmbush = threshold > 0 && prevLvForSfx < threshold && nextLvForSfx >= threshold;
-    const sfxRarity =
-      picked.rolledRarity === 'heroic' || picked.rolledRarity === 'epic'
-        ? 'heroic'
-        : picked.rolledRarity === 'rare'
-        ? 'rare'
-        : 'common';
-    soundEngine.playBoonPick(sfxRarity, {
-      unlockedAmbush,
-      isOverflowGrant: Boolean(picked.perk.isRepeatableFallback),
-    });
-    if (picked.perk.isRepeatableFallback) {
-      const reward = getOverflowGrantReward(perkId, this.waveNumber, picked.rolledRarity);
-      this.harvested.coins += reward.coins;
-      this.harvested.wood += reward.wood;
-      this.harvested.stone += reward.stone;
-      this.harvested.gems += reward.gems;
-      if (reward.healPct > 0) {
-        const heal = Math.round(this.keepMaxHp * (reward.healPct / 100));
-        this.keepHp = Math.min(this.keepMaxHp, this.keepHp + heal);
+    if (picked.perk.isAscended) {
+      this.ownedPerks.set(perkId, 1);
+      if (!this.discoveredAscendedSet.has(perkId)) {
+        this.discoveredAscendedSet.add(perkId);
+        this.callbacks.onAscendedDiscovered?.(perkId);
       }
+      soundEngine.playAscendedDiscovery(false);
     } else {
-      const prevLv = this.getPerkLevel(perkId);
-      const nextLv = Math.min(picked.perk.maxLevel, prevLv + picked.levelGain);
-      this.ownedPerks.set(perkId, nextLv);
+      const sfxRarity =
+        picked.rolledRarity === 'heroic' || picked.rolledRarity === 'epic'
+          ? 'heroic'
+          : picked.rolledRarity === 'rare'
+          ? 'rare'
+          : 'common';
+      soundEngine.playBoonPick(sfxRarity, {
+        unlockedAmbush,
+        isOverflowGrant: Boolean(picked.perk.isRepeatableFallback),
+      });
+      if (picked.perk.isRepeatableFallback) {
+        const reward = getOverflowGrantReward(perkId, this.waveNumber, picked.rolledRarity);
+        this.harvested.coins += reward.coins;
+        this.harvested.wood += reward.wood;
+        this.harvested.stone += reward.stone;
+        this.harvested.gems += reward.gems;
+        if (reward.healPct > 0) {
+          const heal = Math.round(this.keepMaxHp * (reward.healPct / 100));
+          this.keepHp = Math.min(this.keepMaxHp, this.keepHp + heal);
+        }
+      } else {
+        const prevLv = this.getPerkLevel(perkId);
+        const nextLv = Math.min(picked.perk.maxLevel, prevLv + picked.levelGain);
+        this.ownedPerks.set(perkId, nextLv);
 
-      // Immediate effects on pick
-      if (perkId === 'keep_masonry') {
-        const delta = nextLv - prevLv;
-        const newMax = Math.round(this.keepMaxHp * (1 + 0.12 * delta));
-        const heal = Math.round(newMax * Math.min(0.6, 0.12 + nextLv * 0.02));
-        this.keepMaxHp = newMax;
-        this.keepHp = Math.min(this.keepMaxHp, this.keepHp + heal);
+        // Immediate effects on pick
+        if (perkId === 'keep_masonry') {
+          const delta = nextLv - prevLv;
+          const newMax = Math.round(this.keepMaxHp * (1 + 0.12 * delta));
+          const heal = Math.round(newMax * Math.min(0.6, 0.12 + nextLv * 0.02));
+          this.keepMaxHp = newMax;
+          this.keepHp = Math.min(this.keepMaxHp, this.keepHp + heal);
+        }
       }
     }
 
@@ -2923,6 +3307,29 @@ export class ExpeditionEngine {
       this.isHeadstartDraft = false;
       this.beginWave(this.waveNumber);
     } else {
+      if (this.waveNumber < 100) {
+        const unbankedDelta = this.consumeUnbankedDelta();
+        const updatedCheckpoint: SavedRunCheckpoint = {
+          expeditionId: this.expeditionId,
+          waveNumber: this.waveNumber + 1,
+          startWave: this.startWave,
+          keepHp: Math.max(1, Math.round(this.keepHp)),
+          keepMaxHp: Math.max(100, Math.round(this.keepMaxHp)),
+          ownedPerks: Object.fromEntries(this.ownedPerks.entries()),
+          harvested: { ...this.harvested },
+          bankedHarvested: { ...this.bankedHarvested },
+          phoenixFeatherUsed: this.phoenixFeatherUsed,
+          runScore: this.runScore,
+          enemiesKilled: this.enemiesKilled,
+        };
+        this.callbacks.onWaveCheckpoint(
+          updatedCheckpoint,
+          this.waveNumber,
+          false,
+          unbankedDelta,
+          this.relicPityCounter
+        );
+      }
       this.beginWave(this.waveNumber + 1);
     }
   }
@@ -2938,6 +3345,7 @@ export class ExpeditionEngine {
     this.resultEmitted = true;
     this.waveBanner = null;
     this.phase = victory || cashedOut ? 'victory' : 'defeat';
+    const unbankedDelta = this.consumeUnbankedDelta();
     this.callbacks.onRunComplete({
       expeditionId: this.expeditionId,
       victory,
@@ -2952,6 +3360,9 @@ export class ExpeditionEngine {
       critsTriggered: this.critsTriggeredThisRun,
       runScore: this.runScore,
       harvested: { ...this.harvested },
+      unbankedDelta,
+      relicsFound: [...this.relicsFoundThisRun],
+      relicPityCounter: this.relicPityCounter,
     });
     this.pushHudSnapshot();
   }
@@ -3268,9 +3679,27 @@ export class ExpeditionEngine {
     if (this.skill1Cd > 0) this.skill1Cd = Math.max(0, this.skill1Cd - dt);
     if (this.frenzySurgeTimer > 0) this.frenzySurgeTimer = Math.max(0, this.frenzySurgeTimer - dt);
     if (this.hornHasteTimer > 0) this.hornHasteTimer = Math.max(0, this.hornHasteTimer - dt);
+    if (this.spellfireNonWizBuffTimer > 0) {
+      this.spellfireNonWizBuffTimer = Math.max(0, this.spellfireNonWizBuffTimer - dt);
+    }
     if (this.shieldWallTimer > 0) this.shieldWallTimer = Math.max(0, this.shieldWallTimer - dt);
     if (this.timeWarpTimer > 0) this.timeWarpTimer = Math.max(0, this.timeWarpTimer - dt);
     if (this.vexDiscountCd > 0) this.vexDiscountCd = Math.max(0, this.vexDiscountCd - dt);
+    if (this.supernovaConfluxCd > 0) {
+      this.supernovaConfluxCd = Math.max(0, this.supernovaConfluxCd - dt);
+    }
+    if (this.siegeEngineersCd > 0) {
+      this.siegeEngineersCd = Math.max(0, this.siegeEngineersCd - dt);
+    }
+
+    for (let i = this.pendingEchoSpells.length - 1; i >= 0; i--) {
+      const echo = this.pendingEchoSpells[i];
+      echo.delay -= dt;
+      if (echo.delay <= 0) {
+        this.pendingEchoSpells.splice(i, 1);
+        this.castSpellCard(echo.cardId, echo.x, echo.y, echo.stats, 0.5, true);
+      }
+    }
 
     // Elder Oakheart Passive: free Sapling tank every 12s in busiest lane
     if (this.activeCommander === 'oakheart') {
@@ -3378,6 +3807,11 @@ export class ExpeditionEngine {
     this.resolveMassSeparation(dt);
     this.updateProjectiles(dt);
     this.updateCaches(dt);
+    this.mergeTimer -= dt;
+    if (this.mergeTimer <= 0) {
+      this.mergeTimer = 0.35;
+      this.tryMergePlayerUnits();
+    }
 
     const gateImmuneNow = this.isEnemyGateImmune();
     if (this.wasGateImmune && !gateImmuneNow) {
@@ -3386,6 +3820,35 @@ export class ExpeditionEngine {
       this.spawnFloatingText(420, ENEMY_GATE_Y + 8, 'GATE VULNERABLE!', '#ffecb3');
     } else {
       this.wasGateImmune = gateImmuneNow;
+    }
+
+    // Keep regeneration (Oak Heartwood relic)
+    const oakLv = this.getRelicLevel('relic_oak_heartwood');
+    if (oakLv > 0 && this.keepHp > 0 && this.keepHp < this.keepMaxHp) {
+      const oakRegen = [0, 0.005, 0.009, 0.014][Math.min(3, oakLv)];
+      this.keepHp = Math.min(this.keepMaxHp, this.keepHp + this.keepMaxHp * oakRegen * dt);
+    }
+
+    // Phoenix Feather once-per-run Keep KO prevention
+    const phoenixLv = this.getRelicLevel('relic_phoenix_feather');
+    if (this.keepHp <= 0 && !this.phoenixFeatherUsed && phoenixLv > 0) {
+      this.phoenixFeatherUsed = true;
+      const reviveFrac = [0, 0.25, 0.38, 0.5][Math.min(3, phoenixLv)];
+      this.keepHp = Math.max(1, Math.round(this.keepMaxHp * reviveFrac));
+      this.keepHitFlash = 0.28;
+      const burstDmg = 220 + this.waveNumber * 20;
+      soundEngine.playBombardImpact();
+      this.triggerShake(0.32, 8);
+      this.spawnRing(KEEP_X, KEEP_Y - 24, 340, '#ff8a42', 7);
+      this.spawnStarburst(KEEP_X, KEEP_Y - 24, 180, '#ffe082', 14);
+      this.spawnFloatingText(KEEP_X, KEEP_Y - 96, 'PHOENIX REVIVE!', '#ffd54f');
+      for (let i = 0; i < this.enemyUnits.length; i++) {
+        const foe = this.enemyUnits[i];
+        if (foe.hp <= 0) continue;
+        foe.stunTimer = Math.max(foe.stunTimer, 2.5);
+        this.applyMitigatedProcDamage(foe, burstDmg, { applyShatter: true });
+        foe.kbVy -= 220;
+      }
     }
 
     // Defeat check
@@ -3409,6 +3872,98 @@ export class ExpeditionEngine {
     } else if (this.pendingSpawns.length === 0 && !enemiesAlive) {
       this.onWaveCleared(false);
     }
+  }
+
+  private tryMergePlayerUnits(): void {
+    this.syncUnitCachesIfDirty();
+    if (this.playerUnits.length < 24) return;
+
+    let bestA: BattleUnit | null = null;
+    let bestB: BattleUnit | null = null;
+    let bestDistSq = 140 * 140 + 0.001;
+
+    for (let i = 0; i < this.playerUnits.length; i++) {
+      const a = this.playerUnits[i];
+      if (a.hp <= 0 || !a.cardId || a.mergeTier >= 2 || a.aliveSec < 0.4 || a.isSapper || a.isBoss) {
+        continue;
+      }
+      for (let j = i + 1; j < this.playerUnits.length; j++) {
+        const b = this.playerUnits[j];
+        if (
+          b.hp <= 0 ||
+          b.cardId !== a.cardId ||
+          b.mergeTier !== a.mergeTier ||
+          b.lane !== a.lane ||
+          b.aliveSec < 0.4 ||
+          b.isSapper ||
+          b.isBoss
+        ) {
+          continue;
+        }
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestA = a;
+          bestB = b;
+        }
+      }
+    }
+
+    if (!bestA || !bestB) return;
+
+    let u1 = bestA;
+    let u2 = bestB;
+    if (u2.y < u1.y) {
+      u1 = bestB;
+      u2 = bestA;
+    }
+
+    u1.mergeTier = (u1.mergeTier + 1) as 1 | 2;
+    u1.maxHp = Math.round(u1.maxHp + u2.maxHp);
+    u1.hp = Math.min(u1.maxHp, u1.hp + u2.hp);
+    u1.maxShieldHp = Math.round(u1.maxShieldHp + u2.maxShieldHp);
+    u1.shieldHp = Math.min(u1.maxShieldHp, u1.shieldHp + u2.shieldHp);
+    u1.damage = Math.round((u1.damage + u2.damage) * 1.025);
+    u1.mass *= 1.45;
+    u1.rampageStacks = Math.max(u1.rampageStacks, u2.rampageStacks);
+    u1.rampageTimer = Math.max(u1.rampageTimer, u2.rampageTimer);
+    u1.arcaneCharges = Math.min(3, Math.max(u1.arcaneCharges, u2.arcaneCharges));
+    u1.hasteTimer = Math.max(u1.hasteTimer, u2.hasteTimer);
+    u1.oracleHasteTimer = Math.max(u1.oracleHasteTimer, u2.oracleHasteTimer);
+    u1.chargeStunDur = Math.max(u1.chargeStunDur, u2.chargeStunDur);
+    u1.solarDmgBuffTimer = Math.max(u1.solarDmgBuffTimer, u2.solarDmgBuffTimer);
+    u1.firstHitShield = u1.firstHitShield || u2.firstHitShield;
+    u1.firstHitBonusReady = u1.firstHitBonusReady || u2.firstHitBonusReady;
+    u1.chargeReady = u1.chargeReady || u2.chargeReady;
+    u1.phalanxLinked = u1.phalanxLinked || u2.phalanxLinked;
+
+    const uIdx = this.units.indexOf(u2);
+    if (uIdx >= 0) this.units.splice(uIdx, 1);
+    const pIdx = this.playerUnits.indexOf(u2);
+    if (pIdx >= 0) this.playerUnits.splice(pIdx, 1);
+    this.unitById.delete(u2.id);
+
+    for (let i = 0; i < this.projectiles.length; i++) {
+      if (this.projectiles[i].targetUnitId === u2.id) {
+        this.projectiles[i].targetUnitId = u1.id;
+      }
+    }
+    for (let i = 0; i < this.units.length; i++) {
+      if (this.units[i].targetUnitId === u2.id) {
+        this.units[i].targetUnitId = u1.id;
+      }
+    }
+
+    this.spawnRing(u1.x, u1.y, 58, '#ffd54f', 4);
+    this.spawnDustBurst(u1.x, u1.y, 10, '#ffe082');
+    this.spawnFloatingText(
+      u1.x,
+      u1.y - 44,
+      u1.mergeTier === 2 ? '★★ CHAMPION!' : '★ VETERAN!',
+      '#ffd54f'
+    );
   }
 
   private updateCommanderAndTurrets(dt: number): void {
@@ -3624,7 +4179,6 @@ export class ExpeditionEngine {
     const frenzySpeedBonus = this.frenzySurgeTimer > 0 ? 1.2 : 1;
     const cwTier = this.getSynergyTier('crownward');
     const orcTier = this.getSynergyTier('orcs');
-    const rampagePerStack = orcTier >= 6 ? 0.3 : orcTier >= 4 ? 0.2 : orcTier >= 2 ? 0.12 : 0;
     const lockedLane = this.currentWave?.lockedLane ?? null;
     const openLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
     const leylineHasteActive =
@@ -3637,35 +4191,64 @@ export class ExpeditionEngine {
     this.phalanxUpdateTimer -= dt;
     if (this.phalanxUpdateTimer <= 0) {
       this.phalanxUpdateTimer = 0.15;
+      const hasAegisPhalanx = this.getPerkLevel('asc_mix_aegis_phalanx') > 0;
+      const solarTier = this.getSynergyTier('solar');
+      const basePhalanxR = this.isFactionMasteryLv3Active('solar') ? 115 : 95;
+      const basePhalanxRSq = basePhalanxR * basePhalanxR;
+      const oraclePhalanxRSq = 145 * 145;
       let spartanCount = 0;
       for (let i = 0; i < this.playerUnits.length; i++) {
         const u = this.playerUnits[i];
+        u.phalanxLinked = false;
         if (u.hp > 0 && u.faction === 'solar') spartanCount++;
-        else u.phalanxLinked = false;
       }
-      if (spartanCount === 0 || this.playerUnits.length < 2) {
-        if (spartanCount > 0) {
-          for (let i = 0; i < this.playerUnits.length; i++) {
-            this.playerUnits[i].phalanxLinked = false;
-          }
-        }
-      } else {
+      if (spartanCount > 0 && this.playerUnits.length >= 2) {
         for (let i = 0; i < this.playerUnits.length; i++) {
           const u = this.playerUnits[i];
-          if (u.hp <= 0 || u.faction !== 'solar') continue;
-          let linked = false;
-          for (let j = 0; j < this.playerUnits.length; j++) {
-            if (i === j) continue;
-            const o = this.playerUnits[j];
-            if (o.hp <= 0) continue;
-            const dx = o.x - u.x;
-            const dy = o.y - u.y;
-            if (dx * dx + dy * dy <= 9025) {
-              linked = true;
-              break;
+          if (u.hp <= 0) continue;
+          if (u.faction === 'solar') {
+            let linked = false;
+            for (let j = 0; j < this.playerUnits.length; j++) {
+              if (i === j) continue;
+              const o = this.playerUnits[j];
+              if (o.hp <= 0) continue;
+              const rSq =
+                u.cardId === 'spartan_oracle' || o.cardId === 'spartan_oracle'
+                  ? oraclePhalanxRSq
+                  : basePhalanxRSq;
+              const dx = o.x - u.x;
+              const dy = o.y - u.y;
+              if (dx * dx + dy * dy <= rSq) {
+                linked = true;
+                break;
+              }
             }
+            u.phalanxLinked = linked;
+          } else if (solarTier >= 4) {
+            let linked = false;
+            for (let j = 0; j < this.playerUnits.length; j++) {
+              if (i === j) continue;
+              const o = this.playerUnits[j];
+              if (o.hp <= 0 || o.faction !== 'solar') continue;
+              const rSq =
+                o.cardId === 'spartan_oracle' ? oraclePhalanxRSq : basePhalanxRSq;
+              const dx = o.x - u.x;
+              const dy = o.y - u.y;
+              if (dx * dx + dy * dy <= rSq) {
+                linked = true;
+                break;
+              }
+            }
+            u.phalanxLinked = linked;
           }
-          u.phalanxLinked = linked;
+        }
+      }
+      if (hasAegisPhalanx) {
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const u = this.playerUnits[i];
+          if (u.hp > 0 && u.shieldHp > 0) {
+            u.phalanxLinked = true;
+          }
         }
       }
     }
@@ -3702,15 +4285,44 @@ export class ExpeditionEngine {
       }
       u.outOfCombatTimer += dt;
       if (u.hasteTimer > 0) u.hasteTimer = Math.max(0, u.hasteTimer - dt);
+      if (u.oracleHasteTimer > 0) u.oracleHasteTimer = Math.max(0, u.oracleHasteTimer - dt);
+      if (u.drumHasteTimer && u.drumHasteTimer > 0) {
+        u.drumHasteTimer = Math.max(0, u.drumHasteTimer - dt);
+      }
+      const dewLv = this.getRelicLevel('relic_dewdrop_vial');
+      if (dewLv > 0 && u.team === 'player' && u.hp > 0 && u.hp < u.maxHp) {
+        const dewRate = [0, 0.012, 0.02, 0.03][Math.min(3, dewLv)];
+        u.hp = Math.min(u.maxHp, u.hp + u.maxHp * dewRate * dt);
+      }
       if (u.rampageHealCd > 0) u.rampageHealCd = Math.max(0, u.rampageHealCd - dt);
+      if (u.testudoDeflectCd > 0) u.testudoDeflectCd = Math.max(0, u.testudoDeflectCd - dt);
+      if (u.syncThrustCd > 0) u.syncThrustCd = Math.max(0, u.syncThrustCd - dt);
+      if (u.titanPulseCd > 0) u.titanPulseCd = Math.max(0, u.titanPulseCd - dt);
+      if (
+        u.team === 'player' &&
+        u.hp > 0 &&
+        u.maxHp >= 250 &&
+        u.titanPulseCd <= 0 &&
+        this.getPerkLevel('asc_mix_titans_bastion') > 0
+      ) {
+        u.titanPulseCd = 4.0;
+        this.spawnRing(u.x, u.y, 130, '#ffd54f', 3);
+        for (let j = 0; j < this.playerUnits.length; j++) {
+          const ally = this.playerUnits[j];
+          if (ally.hp <= 0) continue;
+          if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 130) {
+            ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.06);
+          }
+        }
+        this.keepHp = Math.min(this.keepMaxHp, this.keepHp + this.keepMaxHp * 0.015);
+      }
       if (u.rampageTimer > 0) {
         u.rampageTimer -= dt;
         if (u.rampageTimer <= 0) u.rampageStacks = 0;
       }
-      // Crownward (4+) out-of-combat shield regeneration
+      // Crownward (4+) out-of-combat shield regeneration (any shielded ally)
       if (
         u.team === 'player' &&
-        u.faction === 'crownward' &&
         cwTier >= 4 &&
         u.maxShieldHp > 0 &&
         u.shieldHp < u.maxShieldHp &&
@@ -3721,6 +4333,16 @@ export class ExpeditionEngine {
       if (u.slowTimer > 0) {
         u.slowTimer -= dt;
         if (u.slowTimer <= 0) u.slowFactor = 0;
+      }
+      if (
+        u.team === 'player' &&
+        u.faction === 'orcs' &&
+        u.rampageStacks >= 3 &&
+        this.getPerkLevel('asc_orc_unstoppable_stampede') > 0
+      ) {
+        u.stunTimer = 0;
+        u.slowTimer = 0;
+        u.slowFactor = 0;
       }
 
       // Apply decaying knockback impulse velocity
@@ -3752,11 +4374,22 @@ export class ExpeditionEngine {
         }
       }
 
+      const drumLv = this.getRelicLevel('relic_iron_war_drum');
+      const drumHasteMult =
+        u.team === 'player' && (u.drumHasteTimer ?? 0) > 0 && drumLv > 0
+          ? [1, 1.18, 1.28, 1.4][Math.min(3, drumLv)]
+          : 1;
+      const rampagePerStack =
+        u.team === 'player'
+          ? getRampageSpeedPerStack(orcTier, u.faction === 'orcs')
+          : 0;
       const unitSpeedBuff =
         u.team === 'player'
           ? frenzySpeedBonus *
             leylineHasteMult *
+            drumHasteMult *
             (u.hasteTimer > 0 || this.hornHasteTimer > 0 ? 1.3 : 1) *
+            (u.oracleHasteTimer > 0 ? 1.15 : 1) *
             (1 + u.rampageStacks * rampagePerStack)
           : leylineHasteMult;
 
@@ -4301,20 +4934,27 @@ export class ExpeditionEngine {
 
     const rampagePerStack =
       u.team === 'player'
-        ? this.getSynergyTier('orcs') >= 6
-          ? 0.3
-          : this.getSynergyTier('orcs') >= 4
-          ? 0.2
-          : this.getSynergyTier('orcs') >= 2
-          ? 0.12
-          : 0
+        ? getRampageSpeedPerStack(this.getSynergyTier('orcs'), u.faction === 'orcs')
         : 0;
+    const hornLv = this.getRelicLevel('relic_sunforged_horn');
+    const hornSpeedMult =
+      u.team === 'player' && hornLv > 0 && this.waveElapsed <= 5.0
+        ? [1, 1.12, 1.2, 1.3][Math.min(3, hornLv)]
+        : 1;
+    const drumLv = this.getRelicLevel('relic_iron_war_drum');
+    const drumHasteMult =
+      u.team === 'player' && (u.drumHasteTimer ?? 0) > 0 && drumLv > 0
+        ? [1, 1.18, 1.28, 1.4][Math.min(3, drumLv)]
+        : 1;
     const teamSpeed =
       u.team === 'player'
         ? frenzySpeedBonus *
           laneHaste *
           mechanicSpeedMult *
+          hornSpeedMult *
+          drumHasteMult *
           (u.hasteTimer > 0 || this.hornHasteTimer > 0 ? 1.3 : 1) *
+          (u.oracleHasteTimer > 0 ? 1.15 : 1) *
           (1 + u.rampageStacks * rampagePerStack)
         : laneHaste * mechanicSpeedMult;
     const step = Math.min(dist, u.speed * slowMult * teamSpeed * dt);
@@ -4331,7 +4971,19 @@ export class ExpeditionEngine {
     const solarDmgMult = u.team === 'player' && u.solarDmgBuffTimer > 0 ? 1.2 : 1;
     const rampageDmgMult =
       u.team === 'player' && u.rampageStacks > 0
-        ? 1 + u.rampageStacks * getRampageDmgPerStack(this.getSynergyTier('orcs'))
+        ? 1 +
+          u.rampageStacks *
+            getRampageDmgPerStack(this.getSynergyTier('orcs'), u.faction === 'orcs')
+        : 1;
+    const pyreTier = this.getSynergyTier('pyre');
+    const spellfireNonWizMult =
+      u.team === 'player' &&
+      u.faction !== 'pyre' &&
+      this.spellfireNonWizBuffTimer > 0 &&
+      pyreTier >= 4
+        ? pyreTier >= 6
+          ? 1.22
+          : 1.12
         : 1;
     const oppUnits = u.team === 'player' ? this.enemyUnits : this.playerUnits;
     // Healer orb cast (Royal Cleric) — only fire heal orbs at living friendly allies
@@ -4416,7 +5068,9 @@ export class ExpeditionEngine {
       this.triggerShake(0.14, 4.5);
 
       const sapperDmg = Math.round(u.damage * solarDmgMult);
-      const sapperStructDmg = Math.round(u.damage * solarDmgMult * rampageDmgMult);
+      const sapperStructDmg = Math.round(
+        u.damage * solarDmgMult * rampageDmgMult * spellfireNonWizMult
+      );
       if (sapperTower) {
         this.damageEnemyTower(sapperTower, Math.round(sapperStructDmg * u.gateDmgMult), 'explosive');
       } else if (sapperKeg) {
@@ -4511,6 +5165,7 @@ export class ExpeditionEngine {
         return;
       }
       soundEngine.playUnitAttack(u.isHealer ? 'arcane' : sfx.attack, u.team === 'player');
+      u.attackCounter++;
       const tx = rangedTower
         ? rangedTower.x
         : rangedKeg
@@ -4543,6 +5198,16 @@ export class ExpeditionEngine {
 
       const projStyle: ProjectileStyle = u.biomeProjectileStyle
         ? u.biomeProjectileStyle
+        : u.cardId === 'orc_bombardier'
+        ? 'boulder'
+        : u.cardId === 'spartan_oracle'
+        ? 'sunbolt'
+        : u.cardId === 'wiz_arcanist'
+        ? 'arcane_bolt'
+        : u.cardId === 'elf_shadow_archer'
+        ? 'emerald_arrow'
+        : u.cardId === 'human_arbalest'
+        ? 'piercing_bolt'
         : u.isHealer
         ? 'arcane_bolt'
         : u.isPiercing
@@ -4556,23 +5221,26 @@ export class ExpeditionEngine {
         : 'enemy_bolt';
 
       const baseShotDmg = Math.round(u.damage * (empoweredWizard ? 1.8 : 1) * solarDmgMult);
+      const hasNonUnitTarget = Boolean(
+        rangedTower || rangedKeg || rangedCache || rangedPlayerBldg
+      );
+      const isPlayerGateShot = Boolean(
+        !hasNonUnitTarget && !target && u.targetBuilding && u.team === 'player'
+      );
       const applyRangedRampageToStruct = Boolean(
         rangedTower ||
           rangedKeg ||
           rangedCache ||
-          (!target && u.targetBuilding && u.team === 'player')
+          isPlayerGateShot
       );
-      const shotDmg = rangedTower
-        ? Math.round(baseShotDmg * u.gateDmgMult * rampageDmgMult)
-        : applyRangedRampageToStruct
-        ? Math.round(baseShotDmg * rampageDmgMult)
+      const gateSiegeMult =
+        u.team === 'player' && (rangedTower || isPlayerGateShot) ? u.gateDmgMult : 1;
+      const shotDmg = applyRangedRampageToStruct
+        ? Math.round(baseShotDmg * gateSiegeMult * rampageDmgMult * spellfireNonWizMult)
         : baseShotDmg;
       const projDmgType: DamageSoundType =
         empoweredWizard || projStyle === 'ember_bolt' ? 'fire' : sfx.damage;
-
-      const hasNonUnitTarget = Boolean(
-        rangedTower || rangedKeg || rangedCache || rangedPlayerBldg
-      );
+      const cardLv = u.cardId ? this.save.cardLevels[u.cardId] ?? 1 : 1;
       const fireBolt = (offsetX = 0) => {
         const burnDps =
           u.projectileBurnDpsPct && u.projectileBurnDpsPct > 0
@@ -4599,6 +5267,8 @@ export class ExpeditionEngine {
           targetCacheId: rangedCache?.id,
           targetPlayerBuildingId: rangedPlayerBldg?.id,
           attackerId: u.id,
+          attackerCardId: u.cardId,
+          attackerFaction: u.faction,
           isPiercing: u.isPiercing,
           kind:
             projStyle === 'ember_bolt' ||
@@ -4614,14 +5284,39 @@ export class ExpeditionEngine {
           progress: 0,
           duration: Math.max(0.14, dist / 600),
           damage: shotDmg,
-          slowFactor: 0,
-          slowDuration: 0,
+          slowFactor: u.cardId === 'elf_shadow_archer' ? 0.25 : 0,
+          slowDuration: u.cardId === 'elf_shadow_archer' ? 2.0 : 0,
           splashRadius: empoweredWizard ? 85 : u.splashRadius,
+          knockbackY:
+            u.cardId === 'human_arbalest' && !hasNonUnitTarget && target
+              ? -Math.round(u.knockbackForce * 0.55)
+              : 0,
+          knockbackForce:
+            u.cardId === 'human_arbalest' || u.cardId === 'orc_bombardier'
+              ? u.knockbackForce
+              : undefined,
+          bonusMarks: u.cardId === 'elf_shadow_archer' && cardLv >= 3 ? 1 : 0,
+          chainCount: u.cardId === 'wiz_arcanist' ? (cardLv >= 3 ? 2 : 1) : undefined,
+          chainDmgMult: u.cardId === 'wiz_arcanist' ? (cardLv >= 5 ? 0.61 : 0.5) : undefined,
+          bonusVsBurnMult: u.cardId === 'wiz_arcanist' ? 1.2 : undefined,
+          appliesShatter: u.cardId === 'spartan_oracle' ? true : undefined,
+          gateDmgMult: u.cardId === 'orc_bombardier' ? u.gateDmgMult : undefined,
           burnDps,
           burnDuration: burnDps ? u.projectileBurnDuration : undefined,
         });
       };
       fireBolt(0);
+
+      if (u.team === 'player' && u.cardId === 'spartan_oracle' && cardLv >= 3) {
+        this.spawnRing(u.x, u.y - 10, 145, '#ffd54f', 2.5);
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const ally = this.playerUnits[i];
+          if (ally.hp <= 0) continue;
+          if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 145) {
+            ally.oracleHasteTimer = Math.max(ally.oracleHasteTimer, 2.0);
+          }
+        }
+      }
 
       // Twin Bolts Epic perk
       if (u.team === 'player' && u.cardId === 'crossbow') {
@@ -4629,6 +5324,29 @@ export class ExpeditionEngine {
         const chance = [0, 0.25, 0.45, 0.65, 0.85, 1][Math.min(5, twinLv)];
         if (Math.random() < chance) {
           fireBolt((Math.random() - 0.5) * 14);
+        }
+      }
+      if (
+        u.team === 'player' &&
+        u.faction === 'orcs' &&
+        u.rampageStacks >= 3 &&
+        u.attackCounter % 3 === 0 &&
+        this.getPerkLevel('asc_orc_unstoppable_stampede') > 0
+      ) {
+        const stompDmg = Math.round(u.damage * 0.55);
+        this.spawnRing(u.x, u.y, 72, '#ff9842', 4);
+        for (let i = 0; i < oppUnits.length; i++) {
+          const foe = oppUnits[i];
+          if (foe.hp <= 0) continue;
+          const sdx = foe.x - u.x;
+          const sdy = foe.y - u.y;
+          const sdist = Math.hypot(sdx, sdy);
+          if (sdist <= 72 + foe.radius) {
+            this.applyMitigatedProcDamage(foe, stompDmg, { applyShatter: true });
+            const inv = 1 / Math.max(1, sdist);
+            foe.kbVx += sdx * inv * 85;
+            foe.kbVy += sdy * inv * 85 - 45;
+          }
         }
       }
       return;
@@ -4643,7 +5361,10 @@ export class ExpeditionEngine {
 
     const heavyImpactLv = u.team === 'player' ? this.getPerkLevel('heavy_impact') : 0;
     const orcCapstoneCleave =
-      u.team === 'player' && this.getSynergyTier('orcs') >= 6 && u.rampageStacks >= 3;
+      u.team === 'player' &&
+      u.faction === 'orcs' &&
+      this.getSynergyTier('orcs') >= 6 &&
+      u.rampageStacks >= 3;
     const extraSplash =
       heavyImpactLv > 0
         ? Math.max(u.splashRadius, 62)
@@ -4675,10 +5396,32 @@ export class ExpeditionEngine {
             solarDmgMult *
             lanceDmgMult *
             u.gateDmgMult *
-            rampageDmgMult
+            rampageDmgMult *
+            spellfireNonWizMult
         );
         this.damageEnemyTower(tower, dmg, sfx.damage);
         this.spawnStarburst(tower.x, tower.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
+        if (u.team === 'player' && isChargeHit && (extraSplash > 0 || u.chargeStunDur > 0)) {
+          const sRadius = Math.max(extraSplash, 56);
+          const sDmg = Math.round(u.damage * 0.65 * solarDmgMult * lanceDmgMult);
+          for (let i = 0; i < oppUnits.length; i++) {
+            const other = oppUnits[i];
+            if (other.hp <= 0) continue;
+            if (Math.hypot(other.x - tower.x, other.y - tower.y) <= sRadius + other.radius) {
+              const ox = other.x - tower.x;
+              const oy = other.y - tower.y;
+              const rawD = Math.hypot(ox, oy);
+              const nx = rawD > 0.01 ? ox / rawD : 0;
+              const ny = rawD > 0.01 ? oy / rawD : -1;
+              const okb =
+                (u.knockbackForce * 0.75 * kbBoost * 1.6) / Math.max(0.8, other.mass * 0.55);
+              this.damageUnit(other, sDmg, nx * okb, ny * okb, u, false, sfx.damage);
+              if (u.chargeStunDur > 0) {
+                other.stunTimer = Math.max(other.stunTimer, u.chargeStunDur);
+              }
+            }
+          }
+        }
       } else {
         u.targetTowerId = null;
       }
@@ -4697,7 +5440,12 @@ export class ExpeditionEngine {
         if (isChargeHit) u.chargeReady = false;
         u.firstHitBonusReady = false;
         const dmg = Math.round(
-          u.damage * (isChargeHit ? 1.8 : 1) * solarDmgMult * lanceDmgMult * rampageDmgMult
+          u.damage *
+            (isChargeHit ? 1.8 : 1) *
+            solarDmgMult *
+            lanceDmgMult *
+            rampageDmgMult *
+            spellfireNonWizMult
         );
         this.damageVolatileKeg(dmg, sfx.damage);
         this.spawnStarburst(keg.x, keg.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
@@ -4719,7 +5467,12 @@ export class ExpeditionEngine {
         if (isChargeHit) u.chargeReady = false;
         u.firstHitBonusReady = false;
         const dmg = Math.round(
-          u.damage * (isChargeHit ? 1.8 : 1) * solarDmgMult * lanceDmgMult * rampageDmgMult
+          u.damage *
+            (isChargeHit ? 1.8 : 1) *
+            solarDmgMult *
+            lanceDmgMult *
+            rampageDmgMult *
+            spellfireNonWizMult
         );
         cache.hp -= dmg;
         cache.hitFlash = 0.14;
@@ -4758,11 +5511,51 @@ export class ExpeditionEngine {
       }
       u.firstHitBonusReady = false;
       if (u.team === 'player') {
+        const isChargeHit = u.chargeReady;
+        if (isChargeHit) u.chargeReady = false;
         this.damageGate(
-          Math.round(u.damage * solarDmgMult * lanceDmgMult * u.gateDmgMult * rampageDmgMult),
+          Math.round(
+            u.damage *
+              (isChargeHit ? 1.8 : 1) *
+              solarDmgMult *
+              lanceDmgMult *
+              u.gateDmgMult *
+              rampageDmgMult *
+              spellfireNonWizMult
+          ),
           sfx.damage
         );
-        this.spawnStarburst(u.x, ENEMY_GATE_PORTAL_Y, u.isBoss ? 48 : 30, '#fff2ad', 7);
+        this.spawnStarburst(
+          u.x,
+          ENEMY_GATE_PORTAL_Y,
+          u.isBoss || isChargeHit ? 46 : 30,
+          '#fff2ad',
+          7
+        );
+        if (isChargeHit && (extraSplash > 0 || u.chargeStunDur > 0)) {
+          const sRadius = Math.max(extraSplash, 56);
+          const sDmg = Math.round(u.damage * 0.65 * solarDmgMult * lanceDmgMult);
+          for (let i = 0; i < oppUnits.length; i++) {
+            const other = oppUnits[i];
+            if (other.hp <= 0) continue;
+            if (
+              Math.hypot(other.x - u.x, other.y - ENEMY_GATE_PORTAL_Y) <=
+              sRadius + other.radius
+            ) {
+              const ox = other.x - u.x;
+              const oy = other.y - ENEMY_GATE_PORTAL_Y;
+              const rawD = Math.hypot(ox, oy);
+              const nx = rawD > 0.01 ? ox / rawD : 0;
+              const ny = rawD > 0.01 ? oy / rawD : 1;
+              const okb =
+                (u.knockbackForce * 0.75 * kbBoost * 1.6) / Math.max(0.8, other.mass * 0.55);
+              this.damageUnit(other, sDmg, nx * okb, ny * okb, u, false, sfx.damage);
+              if (u.chargeStunDur > 0) {
+                other.stunTimer = Math.max(other.stunTimer, u.chargeStunDur);
+              }
+            }
+          }
+        }
       } else {
         this.damageKeep(u.damage, sfx.damage);
         this.spawnStarburst(u.x, COMMANDER_Y + 12, u.isBoss ? 48 : 28, '#ff9c8a', 7);
@@ -4804,16 +5597,37 @@ export class ExpeditionEngine {
         empoweredWizard,
         hitDmgType
       );
-      if (u.stunOnHit > 0 || (isChargeHit && u.cardId === 'sun_knight') || lanceLv > 0) {
-        const stunDur = Math.max(
-          u.stunOnHit > 0 || (isChargeHit && u.cardId === 'sun_knight')
-            ? Math.max(0.6, u.stunOnHit)
-            : 0,
-          lanceLv > 0 ? 0.75 : 0
-        );
+      const chargeStun = isChargeHit ? u.chargeStunDur : 0;
+      const baseUnitStun = Math.max(u.stunOnHit, chargeStun);
+      if (baseUnitStun > 0 || lanceLv > 0) {
+        const stunDur = Math.max(baseUnitStun, lanceLv > 0 ? 0.75 : 0);
         primary.stunTimer = Math.max(primary.stunTimer, stunDur);
       }
       this.spawnStarburst(primary.x, primary.y - 16, u.isBoss || empoweredWizard ? 52 : 26, empoweredWizard ? '#ff9842' : '#fff3b8', 7);
+
+      if (
+        u.team === 'player' &&
+        u.faction === 'orcs' &&
+        u.rampageStacks >= 3 &&
+        u.attackCounter % 3 === 0 &&
+        this.getPerkLevel('asc_orc_unstoppable_stampede') > 0
+      ) {
+        const stompDmg = Math.round(u.damage * 0.55);
+        this.spawnRing(u.x, u.y, 72, '#ff9842', 4);
+        for (let i = 0; i < oppUnits.length; i++) {
+          const foe = oppUnits[i];
+          if (foe.hp <= 0) continue;
+          const sdx = foe.x - u.x;
+          const sdy = foe.y - u.y;
+          const sdist = Math.hypot(sdx, sdy);
+          if (sdist <= 72 + foe.radius) {
+            this.applyMitigatedProcDamage(foe, stompDmg, { applyShatter: true });
+            const inv = 1 / Math.max(1, sdist);
+            foe.kbVx += sdx * inv * 85;
+            foe.kbVy += sdy * inv * 85 - 45;
+          }
+        }
+      }
 
       // Spartan (6) Capstone: piercing spear thrust every 4th linked attack!
       if (u.team === 'player' && u.faction === 'solar' && u.phalanxLinked && this.getSynergyTier('solar') >= 6 && u.attackCounter % 4 === 0) {
@@ -4887,12 +5701,16 @@ export class ExpeditionEngine {
         effArmor += 0.35;
       }
     }
-    if (target.team === 'player' && target.faction === 'solar' && target.phalanxLinked) {
+    if (target.team === 'player' && target.phalanxLinked) {
       const sTier = this.getSynergyTier('solar');
-      effArmor += sTier >= 6 ? 0.3 : sTier >= 4 ? 0.2 : sTier >= 2 ? 0.1 : 0;
-      const pWallLv = this.getPerkLevel('spartan_phalanx_wall');
-      if (pWallLv > 0) {
-        effArmor += 0.07 * pWallLv;
+      if (target.faction === 'solar') {
+        effArmor += sTier >= 6 ? 0.38 : sTier >= 4 ? 0.24 : sTier >= 2 ? 0.1 : 0;
+        const pWallLv = this.getPerkLevel('spartan_phalanx_wall');
+        if (pWallLv > 0) {
+          effArmor += 0.07 * pWallLv;
+        }
+      } else if (sTier >= 4) {
+        effArmor += sTier >= 6 ? 0.19 : 0.12;
       }
     }
     if (target.team === 'player' && this.shieldWallTimer > 0) effArmor += 0.35;
@@ -4928,7 +5746,18 @@ export class ExpeditionEngine {
     kbY = 0,
     attacker?: BattleUnit,
     empoweredSpellfire = false,
-    damageType: DamageSoundType = 'slash'
+    damageType: DamageSoundType = 'slash',
+    attackerSnapshot?: {
+      team?: Team;
+      cardId?: CardId;
+      faction?: FactionId;
+      isRanged?: boolean;
+      attackRange?: number;
+      damage?: number;
+      bonusMarks?: number;
+      bonusVsBurnMult?: number;
+      appliesShatter?: boolean;
+    }
   ): void {
     if (target.hp <= 0) return;
 
@@ -4940,31 +5769,82 @@ export class ExpeditionEngine {
       return;
     }
 
-    let dmg = rawAmount;
+    const effTeam = attacker?.team ?? attackerSnapshot?.team;
+    const effCardId = attacker?.cardId ?? attackerSnapshot?.cardId;
+    const effFaction = attacker?.faction ?? attackerSnapshot?.faction;
+    const effIsRanged = attacker?.isRanged ?? attackerSnapshot?.isRanged ?? false;
 
-    // Elves Hunter's Mark -> Guaranteed Crit on every 3rd hit!
-    if (attacker && attacker.team === 'player' && attacker.faction === 'sylvan' && target.team === 'enemy') {
-      target.markStacks++;
+    let dmg = rawAmount;
+    const burnBonusMult =
+      attackerSnapshot?.bonusVsBurnMult ?? (effCardId === 'wiz_arcanist' ? 1.2 : 1);
+    if (burnBonusMult > 1 && target.burnTimer > 0 && target.team === 'enemy') {
+      dmg *= burnBonusMult;
+    }
+    let didTriggerMarkCrit = false;
+
+    // Elves Hunter's Mark -> Guaranteed Crit on every 3rd hit! (Tier 4+: non-Elves share at 50% Crit bonus)
+    const elfTier = this.getSynergyTier('sylvan');
+    const isElfAttacker = effTeam === 'player' && effFaction === 'sylvan';
+    if (
+      effTeam === 'player' &&
+      target.team === 'enemy' &&
+      (isElfAttacker || elfTier >= 4)
+    ) {
+      if (
+        isElfAttacker &&
+        target.markStacks === 0 &&
+        !target.elfFirstMarkUsed &&
+        this.isFactionMasteryLv3Active('sylvan')
+      ) {
+        target.elfFirstMarkUsed = true;
+        target.markStacks = 2;
+      } else {
+        target.markStacks++;
+      }
+      const extraMarks = attackerSnapshot?.bonusMarks ?? 0;
+      if (extraMarks > 0) {
+        target.markStacks += extraMarks;
+      }
       if (target.markStacks >= 3) {
         target.markStacks = 0;
-        const elfTier = this.getSynergyTier('sylvan');
-        const critMult = elfTier >= 6 ? 2.75 : elfTier >= 4 ? 2.1 : elfTier >= 2 ? 1.6 : 1.35;
+        didTriggerMarkCrit = true;
+        const critMult = isElfAttacker
+          ? elfTier >= 6
+            ? 2.8
+            : elfTier >= 4
+            ? 2.1
+            : elfTier >= 2
+            ? 1.45
+            : 1.35
+          : elfTier >= 6
+          ? 1.9
+          : 1.55;
         dmg *= critMult;
         this.critsTriggeredThisRun++;
         soundEngine.playCrit();
         this.spawnStarburst(target.x, target.y - 20, 42, '#76f0a5', 9);
         this.spawnFloatingText(target.x, target.y - 46, 'CRIT!', '#76f0a5');
 
+        if (this.getPerkLevel('asc_mix_sun_piercer') > 0) {
+          if (target.shatterTimer <= 0) soundEngine.playShatter();
+          target.shatterTimer = Math.max(target.shatterTimer, 4.0);
+        }
+
+        const hasSunPiercer = this.getPerkLevel('asc_mix_sun_piercer') > 0;
+
         // Boon: Starleaf Burst (AoE splash on crit)
         const critBurstLv = this.getPerkLevel('elf_crit_burst');
         if (critBurstLv > 0) {
           this.spawnRing(target.x, target.y, 68, '#4fd18a', 3.5);
-          const splash = Math.round(dmg * (0.35 + 0.15 * critBurstLv));
+          const baseSplash = dmg * (0.35 + 0.15 * critBurstLv);
           for (let i = 0; i < this.enemyUnits.length; i++) {
             const near = this.enemyUnits[i];
             if (near.id === target.id || near.hp <= 0) continue;
             if (Math.hypot(near.x - target.x, near.y - target.y) <= 68) {
-              this.applyMitigatedProcDamage(near, splash, { applyShatter: true });
+              const sunMult = hasSunPiercer && near.shatterTimer > 0 ? 1.3 : 1;
+              this.applyMitigatedProcDamage(near, Math.round(baseSplash * sunMult), {
+                applyShatter: true,
+              });
             }
           }
         }
@@ -4981,33 +5861,136 @@ export class ExpeditionEngine {
             }
           }
         }
-        if (target.hp - dmg <= 0 && elfTier >= 6) {
+        if (isElfAttacker && target.hp - dmg <= 0 && elfTier >= 6) {
           let bounced = 0;
           for (let i = 0; i < this.enemyUnits.length; i++) {
             const near = this.enemyUnits[i];
             if (near.id === target.id || near.hp <= 0) continue;
             if (Math.hypot(near.x - target.x, near.y - target.y) <= 135 && bounced < 2) {
               near.markStacks = Math.min(3, near.markStacks + 2);
-              this.applyMitigatedProcDamage(near, Math.round(dmg * 0.45), { applyShatter: true });
+              const sunMult = hasSunPiercer && near.shatterTimer > 0 ? 1.3 : 1;
+              this.applyMitigatedProcDamage(near, Math.round(dmg * 0.45 * sunMult), {
+                applyShatter: true,
+              });
               bounced++;
             }
+          }
+        }
+
+        // Ascended: Phantom Volley (fire free homing emerald arrow at another enemy)
+        if (attacker && attacker.hp > 0 && this.getPerkLevel('asc_elf_phantom_volley') > 0) {
+          const maxR = Math.max(220, attacker.attackRange + 40);
+          let alt: BattleUnit | null = null;
+          let altDist = Infinity;
+          for (let i = 0; i < this.enemyUnits.length; i++) {
+            const near = this.enemyUnits[i];
+            if (near.id === target.id || near.hp <= 0) continue;
+            const d = Math.hypot(near.x - attacker.x, near.y - attacker.y);
+            if (d <= maxR && d < altDist) {
+              altDist = d;
+              alt = near;
+            }
+          }
+          if (alt) {
+            this.projectiles.push({
+              team: 'player',
+              x: attacker.x,
+              y: attacker.y - 20,
+              startX: attacker.x,
+              startY: attacker.y - 20,
+              targetX: alt.x,
+              targetY: alt.y - 16,
+              targetUnitId: alt.id,
+              attackerId: attacker.id,
+              isProc: true,
+              isPhantomProc: true,
+              kind: 'arrow',
+              style: 'emerald_arrow',
+              damageType: 'pierce',
+              progress: 0,
+              duration: Math.max(0.12, altDist / 680),
+              damage: Math.round(attacker.damage * 0.65),
+              slowFactor: 0,
+              slowDuration: 0,
+              splashRadius: 0,
+            });
+          }
+        }
+
+        // Ascended: Dawnstar Wardens (Ranged Crits shield most injured frontline ally)
+        if (effIsRanged && this.getPerkLevel('asc_mix_dawnstar_wardens') > 0) {
+          let bestFront: BattleUnit | null = null;
+          let bestFrontPct = Infinity;
+          let bestAny: BattleUnit | null = null;
+          let bestAnyPct = Infinity;
+          for (let i = 0; i < this.playerUnits.length; i++) {
+            const ally = this.playerUnits[i];
+            if (ally.hp <= 0) continue;
+            const pct = ally.hp / Math.max(1, ally.maxHp);
+            if (!ally.isRanged && pct < bestFrontPct) {
+              bestFrontPct = pct;
+              bestFront = ally;
+            }
+            if (pct < bestAnyPct) {
+              bestAnyPct = pct;
+              bestAny = ally;
+            }
+          }
+          const recipient = bestFront ?? bestAny;
+          if (recipient) {
+            const shieldAmt = Math.round(recipient.maxHp * 0.15);
+            recipient.maxShieldHp = Math.max(recipient.maxShieldHp, shieldAmt);
+            recipient.shieldHp = Math.min(
+              recipient.maxShieldHp,
+              recipient.shieldHp + shieldAmt
+            );
+            this.spawnRing(recipient.x, recipient.y - 8, 32, '#ffe082', 2.5);
           }
         }
       }
     }
 
-    // Spartan Shield Wall bonus dmg on attacker
-    if (attacker && attacker.team === 'player' && attacker.faction === 'solar' && attacker.phalanxLinked) {
+    // Spartan Shield Wall bonus dmg on attacker (Tier 4+: linked non-Spartans get 50%)
+    if (attacker && attacker.team === 'player' && attacker.phalanxLinked) {
       const sTier = this.getSynergyTier('solar');
-      dmg *= sTier >= 6 ? 1.38 : sTier >= 4 ? 1.24 : sTier >= 2 ? 1.12 : 1;
+      if (attacker.faction === 'solar') {
+        dmg *= sTier >= 6 ? 1.38 : sTier >= 4 ? 1.24 : sTier >= 2 ? 1.1 : 1;
+      } else if (sTier >= 4) {
+        dmg *= sTier >= 6 ? 1.19 : 1.12;
+      }
     }
 
     // Orcs Rampage bonus dmg on player attackers
     if (attacker && attacker.team === 'player' && attacker.rampageStacks > 0) {
-      const rampageDmgPerStack = getRampageDmgPerStack(this.getSynergyTier('orcs'));
+      const rampageDmgPerStack = getRampageDmgPerStack(
+        this.getSynergyTier('orcs'),
+        attacker.faction === 'orcs'
+      );
       if (rampageDmgPerStack > 0) {
         dmg *= 1 + attacker.rampageStacks * rampageDmgPerStack;
       }
+      if (
+        target.team === 'enemy' &&
+        this.getPerkLevel('asc_mix_brimstone_warband') > 0
+      ) {
+        target.burnTimer = Math.max(target.burnTimer, 2.5);
+        target.burnDps = Math.max(target.burnDps, Math.round(attacker.damage * 0.25));
+      }
+    }
+
+    // Wizards (4/6) Cross-Faction Spellfire Aura for non-Wizard player allies
+    const pyreTier = this.getSynergyTier('pyre');
+    if (
+      this.spellfireNonWizBuffTimer > 0 &&
+      pyreTier >= 4 &&
+      effTeam === 'player' &&
+      effFaction &&
+      effFaction !== 'pyre' &&
+      target.team === 'enemy'
+    ) {
+      dmg *= pyreTier >= 6 ? 1.22 : 1.12;
+      target.burnTimer = Math.max(target.burnTimer, 3.0);
+      target.burnDps = Math.max(target.burnDps, Math.round(rawAmount * 0.15));
     }
 
     // Wizard (6) Capstone Chain Ignition + Chain Sparks Boon
@@ -5017,6 +6000,26 @@ export class ExpeditionEngine {
       soundEngine.playIgnite();
       this.spawnStarburst(target.x, target.y - 18, 56, '#ff9842', 11);
       this.spawnFloatingText(target.x, target.y - 48, 'IGNITE!', '#ff9842');
+    }
+    if (
+      empoweredSpellfire &&
+      target.burnTimer > 0 &&
+      this.supernovaConfluxCd <= 0 &&
+      this.getPerkLevel('asc_wiz_supernova_conflux') > 0
+    ) {
+      this.supernovaConfluxCd = 4.0;
+      const spreadDps = Math.max(target.burnDps || 0, Math.round(dmg * 0.2));
+      for (let i = 0; i < this.enemyUnits.length; i++) {
+        const near = this.enemyUnits[i];
+        if (near.id === target.id || near.hp <= 0) continue;
+        if (Math.hypot(near.x - target.x, near.y - target.y) <= 110) {
+          near.burnTimer = Math.max(near.burnTimer, 3.0);
+          near.burnDps = Math.max(near.burnDps, spreadDps);
+        }
+      }
+      this.mana = Math.min(this.maxMana, this.mana + 1);
+      this.spawnRing(target.x, target.y, 110, '#ff8a42', 4);
+      this.spawnFloatingText(target.x, target.y - 58, 'SUPERNOVA +1 MANA!', '#ff9842');
     }
     if (empoweredSpellfire && this.getPerkLevel('wiz_chain_sparks') > 0 && target.team === 'enemy') {
       const chainCap = 1 + this.getPerkLevel('wiz_chain_sparks');
@@ -5037,13 +6040,46 @@ export class ExpeditionEngine {
       dmg *= 1 + Math.min(1.0, 0.2 + 0.1 * this.getPerkLevel('spartan_sun_shatter'));
     }
 
-    // Solon passive or Sun Shatter boon applies shatter
+    // Ascended: Synchronized Thrust (Linked Spartan hits Shattered foe -> nearby Linked Spartans thrust)
     if (
       attacker &&
       attacker.team === 'player' &&
+      attacker.faction === 'solar' &&
+      attacker.phalanxLinked &&
       target.team === 'enemy' &&
-      ((this.activeCommander === 'solon' && attacker.isRanged) ||
-        (attacker.faction === 'solar' && this.getPerkLevel('spartan_sun_shatter') > 0))
+      target.shatterTimer > 0 &&
+      attacker.syncThrustCd <= 0 &&
+      this.getPerkLevel('asc_spartan_sun_phalanx') > 0
+    ) {
+      attacker.syncThrustCd = 3.0;
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const sp = this.playerUnits[i];
+        if (sp.hp <= 0 || sp.faction !== 'solar' || !sp.phalanxLinked) continue;
+        if (Math.hypot(sp.x - attacker.x, sp.y - attacker.y) <= 95) {
+          this.spawnRing(sp.x, sp.y - 10, 48, '#ffd54f', 2.5);
+          let hitCount = 0;
+          for (let j = 0; j < this.enemyUnits.length; j++) {
+            const foe = this.enemyUnits[j];
+            if (foe.hp <= 0) continue;
+            if (Math.hypot(foe.x - sp.x, foe.y - sp.y) <= 120 && hitCount < 2) {
+              this.applyMitigatedProcDamage(foe, Math.round(sp.damage * 0.7), {
+                applyShatter: true,
+              });
+              hitCount++;
+            }
+          }
+        }
+      }
+    }
+
+    // Solon passive, Sun Shatter boon, or Sun-Herald Oracle applies Armor Shatter
+    if (
+      effTeam === 'player' &&
+      target.team === 'enemy' &&
+      (attackerSnapshot?.appliesShatter ||
+        effCardId === 'spartan_oracle' ||
+        (this.activeCommander === 'solon' && effIsRanged) ||
+        (effFaction === 'solar' && this.getPerkLevel('spartan_sun_shatter') > 0))
     ) {
       if (target.shatterTimer <= 0) {
         soundEngine.playShatter();
@@ -5051,11 +6087,16 @@ export class ExpeditionEngine {
       target.shatterTimer = Math.max(target.shatterTimer, 4.0);
     }
 
-    // Spartan Phalanx Wall melee reflection (mitigated proc, no shatter)
-    if (target.team === 'player' && target.faction === 'solar' && target.phalanxLinked) {
-      const pWallLv = this.getPerkLevel('spartan_phalanx_wall');
-      if (pWallLv > 0 && attacker && !attacker.isRanged && attacker.hp > 0) {
-        this.applyMitigatedProcDamage(attacker, Math.round(rawAmount * 0.08 * pWallLv));
+    // Spartan Phalanx Wall & Aegis Phalanx melee reflection (mitigated proc, no shatter)
+    if (target.team === 'player' && attacker && !attacker.isRanged && attacker.hp > 0) {
+      if (target.faction === 'solar' && target.phalanxLinked) {
+        const pWallLv = this.getPerkLevel('spartan_phalanx_wall');
+        if (pWallLv > 0) {
+          this.applyMitigatedProcDamage(attacker, Math.round(rawAmount * 0.08 * pWallLv));
+        }
+      }
+      if (target.shieldHp > 0 && this.getPerkLevel('asc_mix_aegis_phalanx') > 0) {
+        this.applyMitigatedProcDamage(attacker, Math.round(rawAmount * 0.12));
       }
     }
 
@@ -5150,11 +6191,78 @@ export class ExpeditionEngine {
           }
           if (healWave) this.spawnFloatingText(target.x, target.y - 44, 'AEGIS PULSE!', '#ffe082');
         }
+        // Ascended: Holy Aura (first Human shield break passes 100% shield to unshielded Human or self)
+        if (
+          target.faction === 'crownward' &&
+          !target.holyAuraUsed &&
+          target.maxShieldHp > 0 &&
+          this.getPerkLevel('asc_human_holy_aura') > 0
+        ) {
+          target.holyAuraUsed = true;
+          let nearestHuman: BattleUnit | null = null;
+          let bestDist = 160;
+          for (let i = 0; i < this.playerUnits.length; i++) {
+            const ally = this.playerUnits[i];
+            if (
+              ally.id === target.id ||
+              ally.hp <= 0 ||
+              ally.faction !== 'crownward' ||
+              ally.shieldHp > 0
+            ) {
+              continue;
+            }
+            const d = Math.hypot(ally.x - target.x, ally.y - target.y);
+            if (d <= bestDist) {
+              bestDist = d;
+              nearestHuman = ally;
+            }
+          }
+          if (nearestHuman) {
+            const freshShield = Math.max(
+              nearestHuman.maxShieldHp,
+              Math.round(nearestHuman.maxHp * 0.25)
+            );
+            nearestHuman.maxShieldHp = Math.max(nearestHuman.maxShieldHp, freshShield);
+            nearestHuman.shieldHp = freshShield;
+            this.spawnRing(nearestHuman.x, nearestHuman.y, 44, '#ffe082', 3);
+            this.spawnFloatingText(nearestHuman.x, nearestHuman.y - 36, 'HOLY AURA!', '#ffe082');
+          } else {
+            target.shieldHp = target.maxShieldHp;
+            this.spawnRing(target.x, target.y, 44, '#ffe082', 3);
+            this.spawnFloatingText(target.x, target.y - 36, 'HOLY AURA!', '#ffe082');
+          }
+        }
+        // Ascended: Volatile Vanguard (Human shield break launches mini powder keg)
+        if (
+          target.faction === 'crownward' &&
+          target.aliveSec >= 0.5 &&
+          !target.volatileVanguardTriggered &&
+          target.maxShieldHp > 0 &&
+          this.getPerkLevel('asc_mix_volatile_vanguard') > 0
+        ) {
+          target.volatileVanguardTriggered = true;
+          const kegDmg = Math.round(35 + target.maxHp * 0.14);
+          this.spawnRing(target.x, target.y, 75, '#ff9f43', 4);
+          this.spawnStarburst(target.x, target.y, 58, '#ffe694', 9);
+          this.spawnFloatingText(target.x, target.y - 62, 'VOLATILE KEG!', '#ff9f43');
+          for (let i = 0; i < this.enemyUnits.length; i++) {
+            const foe = this.enemyUnits[i];
+            if (foe.hp <= 0) continue;
+            if (Math.hypot(foe.x - target.x, foe.y - target.y) <= 75) {
+              this.applyMitigatedProcDamage(foe, kegDmg, { applyShatter: true });
+              foe.kbVy -= 120;
+              foe.stunTimer = Math.max(foe.stunTimer, 0.7);
+            }
+          }
+        }
       }
     }
 
     target.outOfCombatTimer = 0;
     target.hp -= dmg;
+    if (didTriggerMarkCrit && target.hp <= 0) {
+      target.wasMarkedCritDefeat = true;
+    }
     target.hitFlash = 0.12;
     target.kbVx += kbX;
     target.kbVy += kbY;
@@ -5187,21 +6295,22 @@ export class ExpeditionEngine {
     if (tower.hp <= 0) {
       this.mana = Math.min(this.maxMana, this.mana + 2);
       const plunderMult = (this.def.lootMultiplier ?? 1) * this.getTreasuryMultiplier();
+      const satchelMult = this.getSatchelMult();
       const r = Math.random();
       let resKey: keyof Resources = 'wood';
       let resAmount = 0;
       let labelRes = '';
       if (r < 0.35) {
         resKey = 'wood';
-        resAmount = Math.max(1, Math.round((6 + Math.random() * 6) * plunderMult));
+        resAmount = Math.max(1, Math.round((6 + Math.random() * 6) * plunderMult * satchelMult));
         labelRes = `+${resAmount} WOOD!`;
       } else if (r < 0.70) {
         resKey = 'stone';
-        resAmount = Math.max(1, Math.round((5 + Math.random() * 5) * plunderMult));
+        resAmount = Math.max(1, Math.round((5 + Math.random() * 5) * plunderMult * satchelMult));
         labelRes = `+${resAmount} STONE!`;
       } else if (r < 0.90) {
         resKey = 'coins';
-        resAmount = Math.max(1, Math.round((16 + Math.random() * 12) * plunderMult));
+        resAmount = Math.max(1, Math.round((16 + Math.random() * 12) * plunderMult * satchelMult));
         labelRes = `+${resAmount} COINS!`;
       } else {
         resKey = 'gems';
@@ -5280,17 +6389,58 @@ export class ExpeditionEngine {
       this.enemiesKilled++;
       this.runScore += def?.scoreValue ?? 20;
 
-      // Orcs (2/4/6) Rampage on Enemy KO (nearby allied Orcs within 210px)
+      const drumLv = this.getRelicLevel('relic_iron_war_drum');
+      if (drumLv > 0) {
+        this.relicKillCounter++;
+        if (u.isBoss || this.relicKillCounter % 8 === 0) {
+          for (let i = 0; i < this.playerUnits.length; i++) {
+            const ally = this.playerUnits[i];
+            if (ally.hp > 0) {
+              ally.drumHasteTimer = Math.max(ally.drumHasteTimer ?? 0, 3.5);
+            }
+          }
+          this.spawnFloatingText(u.x, u.y - 44, 'WAR DRUM HASTE!', '#ffb74d');
+        }
+      }
+
+      // Ascended: Heartwood Snare (Marked enemy defeat roots within 85px & heals Elves 8%)
+      if (
+        this.getPerkLevel('asc_elf_heartwood_snare') > 0 &&
+        (u.markStacks > 0 || u.wasMarkedCritDefeat)
+      ) {
+        this.spawnRing(u.x, u.y, 85, '#34d399', 4);
+        for (let i = 0; i < this.enemyUnits.length; i++) {
+          const e = this.enemyUnits[i];
+          if (e.id === u.id || e.hp <= 0) continue;
+          if (Math.hypot(e.x - u.x, e.y - u.y) <= 85) {
+            e.stunTimer = Math.max(e.stunTimer, 1.2);
+          }
+        }
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const ally = this.playerUnits[i];
+          if (ally.hp <= 0 || ally.faction !== 'sylvan') continue;
+          if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 160) {
+            ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.08);
+          }
+        }
+      }
+
+      // Orcs (2/4/6) Rampage on Enemy KO (Orc-only at Tier 2; Orcs + non-Orcs at Tier 4/6 within 210px), or Brimstone Warband on burning KO
       const orcTier = this.getSynergyTier('orcs');
-      if (orcTier >= 2) {
+      const hasBrimstoneBurnKo =
+        this.getPerkLevel('asc_mix_brimstone_warband') > 0 && u.burnTimer > 0;
+      const rampageDur = this.isFactionMasteryLv3Active('orcs') ? 5.5 : 4.5;
+      if (orcTier >= 2 || hasBrimstoneBurnKo) {
+        const allowNonOrcs = orcTier >= 4;
         const leechPct = 0.05 * this.getPerkLevel('orc_bloodlust_leech');
         let granted = 0;
         for (let i = 0; i < this.playerUnits.length; i++) {
           const ally = this.playerUnits[i];
-          if (ally.hp <= 0 || ally.faction !== 'orcs') continue;
+          if (ally.hp <= 0) continue;
+          if (!allowNonOrcs && ally.faction !== 'orcs') continue;
           if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 210) {
             ally.rampageStacks = Math.min(3, ally.rampageStacks + 1);
-            ally.rampageTimer = 4.5;
+            ally.rampageTimer = rampageDur;
             if (leechPct > 0 && ally.rampageHealCd <= 0) {
               ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * leechPct);
               ally.rampageHealCd = 2.0;
@@ -5303,15 +6453,40 @@ export class ExpeditionEngine {
         }
       }
     } else {
-      // Orcs (2/4/6) Rampage on Allied Orc KO (nearby allies within 210px)
-      if (u.faction === 'orcs' && this.getSynergyTier('orcs') >= 2) {
+      // Ascended: Scrap-Boom Encore (Allied Orc defeated at 3 Rampage stacks drops Powder Keg)
+      if (
+        u.faction === 'orcs' &&
+        u.rampageStacks >= 3 &&
+        this.getPerkLevel('asc_orc_scrap_encore') > 0
+      ) {
+        const kegDmg = Math.round(u.damage * 1.1);
+        this.spawnDropVfx('keg', u.x, u.y);
+        this.spawnRing(u.x, u.y, 78, '#ff9f43', 5);
+        this.spawnStarburst(u.x, u.y, 64, '#ffe694', 9);
+        this.spawnFloatingText(u.x, u.y - 36, 'SCRAP-BOOM!', '#ff9f43');
+        for (let i = 0; i < this.enemyUnits.length; i++) {
+          const e = this.enemyUnits[i];
+          if (e.hp <= 0) continue;
+          if (Math.hypot(e.x - u.x, e.y - u.y) <= 78 + e.radius) {
+            this.applyMitigatedProcDamage(e, kegDmg, { applyShatter: true });
+            e.kbVy -= 140;
+          }
+        }
+      }
+
+      // Orcs (2/4/6) Rampage on Allied Orc KO (Orc-only at Tier 2; Orcs + non-Orcs at Tier 4/6 within 210px)
+      const orcTierOnAllyKo = u.faction === 'orcs' ? this.getSynergyTier('orcs') : 0;
+      if (orcTierOnAllyKo >= 2) {
+        const allowNonOrcs = orcTierOnAllyKo >= 4;
+        const rampageDur = this.isFactionMasteryLv3Active('orcs') ? 5.5 : 4.5;
         const leechPct = 0.05 * this.getPerkLevel('orc_bloodlust_leech');
         for (let i = 0; i < this.playerUnits.length; i++) {
           const ally = this.playerUnits[i];
           if (ally.id === u.id || ally.hp <= 0) continue;
+          if (!allowNonOrcs && ally.faction !== 'orcs') continue;
           if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 210) {
             ally.rampageStacks = Math.min(3, ally.rampageStacks + 1);
-            ally.rampageTimer = 4.5;
+            ally.rampageTimer = rampageDur;
             if (leechPct > 0 && ally.rampageHealCd <= 0) {
               ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * leechPct);
               ally.rampageHealCd = 2.0;
@@ -5542,6 +6717,24 @@ export class ExpeditionEngine {
 
       if (p.progress >= 1) {
         const attacker = p.attackerId ? this.getUnitById(p.attackerId) : undefined;
+        const attackerSnap =
+          p.attackerCardId ||
+          p.attackerFaction ||
+          p.bonusMarks ||
+          p.bonusVsBurnMult ||
+          p.appliesShatter
+            ? {
+                team: p.team,
+                cardId: p.attackerCardId ?? attacker?.cardId,
+                faction: p.attackerFaction ?? attacker?.faction,
+                isRanged: attacker?.isRanged ?? true,
+                attackRange: attacker?.attackRange ?? 230,
+                damage: attacker?.damage ?? p.damage,
+                bonusMarks: p.bonusMarks,
+                bonusVsBurnMult: p.bonusVsBurnMult,
+                appliesShatter: p.appliesShatter,
+              }
+            : undefined;
         const oppUnits = p.team === 'player' ? this.enemyUnits : this.playerUnits;
         if (p.isHeal && p.targetUnitId) {
           const ally = this.getUnitById(p.targetUnitId);
@@ -5576,6 +6769,49 @@ export class ExpeditionEngine {
             const tw = this.enemyTowers.find((et) => et.id === p.targetTowerId && et.hp > 0);
             if (tw) {
               this.damageEnemyTower(tw, p.damage, dmgType);
+              if (p.splashRadius > 0 && p.team === 'player') {
+                if (pStyle === 'boulder' || pStyle === 'sunbolt') {
+                  soundEngine.playBombardImpact();
+                } else if (pStyle === 'ember_bolt') {
+                  soundEngine.playFireball();
+                }
+                this.spawnStarburst(
+                  tw.x,
+                  tw.y - 12,
+                  p.splashRadius * 0.72,
+                  pStyle === 'boulder' ? '#d7ccc8' : pStyle === 'sunbolt' ? '#ffd54f' : '#ff9842',
+                  10
+                );
+                const baseSplashDmg = Math.round(
+                  (p.damage / Math.max(1, p.gateDmgMult ?? 1)) * 0.65
+                );
+                for (let j = 0; j < oppUnits.length; j++) {
+                  const other = oppUnits[j];
+                  if (other.hp <= 0) continue;
+                  if (Math.hypot(other.x - tw.x, other.y - tw.y) <= p.splashRadius + other.radius) {
+                    let okbX = 0;
+                    let okbY = 0;
+                    if (p.knockbackForce && p.knockbackForce > 0) {
+                      const dx = other.x - tw.x;
+                      const dy = other.y - tw.y;
+                      const d = Math.max(1, Math.hypot(dx, dy));
+                      const kbMag = p.knockbackForce / Math.max(0.7, other.mass);
+                      okbX = (dx / d) * kbMag;
+                      okbY = (dy / d) * kbMag;
+                    }
+                    this.damageUnit(
+                      other,
+                      baseSplashDmg,
+                      okbX,
+                      okbY,
+                      attacker,
+                      false,
+                      dmgType,
+                      attackerSnap
+                    );
+                  }
+                }
+              }
             }
           } else if (p.targetKeg) {
             if (this.volatileKeg && !this.volatileKeg.exploded && this.volatileKeg.hp > 0) {
@@ -5614,7 +6850,16 @@ export class ExpeditionEngine {
                   const other = oppUnits[j];
                   if (other.hp <= 0) continue;
                   if (Math.hypot(other.x - bd.x, other.y - bd.y) <= p.splashRadius) {
-                    this.damageUnit(other, Math.round(p.damage * 0.65), 0, 0, attacker, false, dmgType);
+                    this.damageUnit(
+                      other,
+                      Math.round(p.damage * 0.65),
+                      0,
+                      0,
+                      attacker,
+                      false,
+                      dmgType,
+                      attackerSnap
+                    );
                   }
                 }
                 if (p.team === 'enemy') {
@@ -5630,13 +6875,123 @@ export class ExpeditionEngine {
             }
           } else if (p.targetBuilding === 'gate') {
             this.damageGate(p.damage, dmgType);
+            if (p.splashRadius > 0 && p.team === 'player') {
+              if (pStyle === 'boulder' || pStyle === 'sunbolt') {
+                soundEngine.playBombardImpact();
+              } else if (pStyle === 'ember_bolt') {
+                soundEngine.playFireball();
+              }
+              const gx = p.targetX;
+              const gy = ENEMY_GATE_PORTAL_Y;
+              this.spawnStarburst(
+                gx,
+                gy,
+                p.splashRadius * 0.72,
+                pStyle === 'boulder' ? '#d7ccc8' : pStyle === 'sunbolt' ? '#ffd54f' : '#ff9842',
+                10
+              );
+              const baseSplashDmg = Math.round(
+                (p.damage / Math.max(1, p.gateDmgMult ?? 1)) * 0.65
+              );
+              for (let j = 0; j < oppUnits.length; j++) {
+                const other = oppUnits[j];
+                if (other.hp <= 0) continue;
+                if (Math.hypot(other.x - gx, other.y - gy) <= p.splashRadius + other.radius) {
+                  let okbX = 0;
+                  let okbY = 0;
+                  if (p.knockbackForce && p.knockbackForce > 0) {
+                    const dx = other.x - gx;
+                    const dy = other.y - gy;
+                    const d = Math.max(1, Math.hypot(dx, dy));
+                    const kbMag = p.knockbackForce / Math.max(0.7, other.mass);
+                    okbX = (dx / d) * kbMag;
+                    okbY = (dy / d) * kbMag;
+                  }
+                  this.damageUnit(
+                    other,
+                    baseSplashDmg,
+                    okbX,
+                    okbY,
+                    attacker,
+                    false,
+                    dmgType,
+                    attackerSnap
+                  );
+                }
+              }
+            }
           } else if (p.targetBuilding === 'keep') {
             this.damageKeep(p.damage, dmgType);
           } else if (p.targetUnitId) {
             const t = this.getUnitById(p.targetUnitId);
             if (t && t.hp > 0) {
+              if (
+                p.team === 'enemy' &&
+                t.team === 'player' &&
+                t.faction === 'solar' &&
+                t.phalanxLinked &&
+                t.testudoDeflectCd <= 0 &&
+                this.getPerkLevel('asc_spartan_testudo_deflect') > 0
+              ) {
+                t.testudoDeflectCd = 4.0;
+                this.spawnRing(t.x, t.y - 12, 34, '#f5b942', 3);
+                this.spawnFloatingText(t.x, t.y - 38, 'DEFLECT!', '#ffd066');
+                soundEngine.playCombatHit('pierce', 'shield', { isAllyTarget: true });
+                if (attacker && attacker.hp > 0) {
+                  const rDist = Math.hypot(attacker.x - t.x, attacker.y - t.y);
+                  this.projectiles.push({
+                    team: 'player',
+                    x: t.x,
+                    y: t.y - 18,
+                    startX: t.x,
+                    startY: t.y - 18,
+                    targetX: attacker.x,
+                    targetY: attacker.y - 14,
+                    targetUnitId: attacker.id,
+                    attackerId: t.id,
+                    isProc: true,
+                    kind: 'arrow',
+                    style: 'sunbolt',
+                    damageType: 'pierce',
+                    progress: 0,
+                    duration: Math.max(0.12, rDist / 650),
+                    damage: Math.round(t.damage * 0.75),
+                    slowFactor: 0,
+                    slowDuration: 0,
+                    splashRadius: 0,
+                  });
+                }
+                this.projectiles.splice(i, 1);
+                continue;
+              }
               const empowered = p.splashRadius >= 85;
-              this.damageUnit(t, p.damage, 0, p.knockbackY ?? 0, attacker, empowered, dmgType);
+              let primaryKbX = 0;
+              let primaryKbY = p.knockbackY ?? 0;
+              if (p.attackerCardId === 'orc_bombardier' && p.knockbackForce && p.knockbackForce > 0) {
+                const fdx = t.x - p.startX;
+                const fdy = t.y - p.startY;
+                const fd = Math.max(1, Math.hypot(fdx, fdy));
+                const kbMag = p.knockbackForce / Math.max(0.7, t.mass);
+                primaryKbX = (fdx / fd) * kbMag;
+                primaryKbY = (fdy / fd) * kbMag;
+              }
+              if (p.isProc) {
+                this.applyMitigatedProcDamage(t, p.damage, { applyShatter: true });
+                if (p.isPhantomProc) {
+                  t.markStacks = Math.min(3, t.markStacks + 1);
+                }
+              } else {
+                this.damageUnit(
+                  t,
+                  p.damage,
+                  primaryKbX,
+                  primaryKbY,
+                  attacker,
+                  empowered,
+                  dmgType,
+                  attackerSnap
+                );
+              }
               if (p.burnDps && p.burnDps > 0 && p.burnDuration && p.burnDuration > 0) {
                 t.burnTimer = Math.max(t.burnTimer, p.burnDuration);
                 t.burnDps = Math.max(t.burnDps, p.burnDps);
@@ -5644,6 +6999,47 @@ export class ExpeditionEngine {
               if (p.slowFactor > 0) {
                 t.slowFactor = Math.max(t.slowFactor, p.slowFactor);
                 t.slowTimer = Math.max(t.slowTimer, p.slowDuration);
+              }
+              if (
+                p.team === 'player' &&
+                p.attackerCardId === 'wiz_arcanist' &&
+                (p.chainCount ?? 0) > 0 &&
+                (p.chainDmgMult ?? 0) > 0
+              ) {
+                const maxChains = p.chainCount ?? 1;
+                const chainDmg = Math.round(p.damage * (p.chainDmgMult ?? 0.5));
+                const candidates: Array<{ unit: BattleUnit; dSq: number }> = [];
+                for (let j = 0; j < oppUnits.length; j++) {
+                  const near = oppUnits[j];
+                  if (near.id === t.id || near.hp <= 0) continue;
+                  const dx = near.x - t.x;
+                  const dy = near.y - t.y;
+                  const dSq = dx * dx + dy * dy;
+                  if (dSq <= 140 * 140) {
+                    candidates.push({ unit: near, dSq });
+                  }
+                }
+                candidates.sort((a, b) => a.dSq - b.dSq);
+                const count = Math.min(maxChains, candidates.length);
+                for (let c = 0; c < count; c++) {
+                  const near = candidates[c].unit;
+                  this.applyMitigatedProcDamage(near, chainDmg, { applyShatter: true });
+                  this.spawnRing(near.x, near.y - 10, 30, '#7eeeff', 2.5);
+                  this.spawnStarburst(near.x, near.y - 12, 22, '#c8a6ff', 6);
+                  for (let s = 1; s < 4; s++) {
+                    const frac = s / 4;
+                    this.particles.push({
+                      x: t.x + (near.x - t.x) * frac + (Math.random() - 0.5) * 10,
+                      y: t.y - 14 + (near.y - t.y) * frac + (Math.random() - 0.5) * 10,
+                      vx: 0,
+                      vy: -12,
+                      life: 0.22,
+                      maxLife: 0.22,
+                      color: '#7eeeff',
+                      size: 4.5,
+                    });
+                  }
+                }
               }
               if (p.splashRadius > 0) {
                 if (pStyle === 'ember_bolt') {
@@ -5662,7 +7058,30 @@ export class ExpeditionEngine {
                   const other = oppUnits[j];
                   if (other.id === t.id || other.hp <= 0) continue;
                   if (Math.hypot(other.x - t.x, other.y - t.y) <= p.splashRadius) {
-                    this.damageUnit(other, Math.round(p.damage * 0.65), 0, 0, attacker, empowered, dmgType);
+                    let okbX = 0;
+                    let okbY = 0;
+                    if (
+                      p.attackerCardId === 'orc_bombardier' &&
+                      p.knockbackForce &&
+                      p.knockbackForce > 0
+                    ) {
+                      const dx = other.x - t.x;
+                      const dy = other.y - t.y;
+                      const d = Math.max(1, Math.hypot(dx, dy));
+                      const kbMag = p.knockbackForce / Math.max(0.7, other.mass);
+                      okbX = (dx / d) * kbMag;
+                      okbY = (dy / d) * kbMag;
+                    }
+                    this.damageUnit(
+                      other,
+                      Math.round(p.damage * 0.65),
+                      okbX,
+                      okbY,
+                      attacker,
+                      empowered,
+                      dmgType,
+                      attackerSnap
+                    );
                   }
                 }
                 if (p.team === 'player') {
@@ -5672,6 +7091,23 @@ export class ExpeditionEngine {
                       c.hp -= Math.round(p.damage * 0.65);
                       c.hitFlash = 0.14;
                       soundEngine.playCombatHit(dmgType, 'wood', { heavy: p.damage >= 65 });
+                    }
+                  }
+                  if (p.attackerCardId === 'orc_bombardier') {
+                    const structSplashDmg = Math.round(
+                      p.damage * 0.65 * (p.gateDmgMult ?? 1)
+                    );
+                    for (const tw of this.enemyTowers) {
+                      if (tw.hp <= 0) continue;
+                      if (Math.hypot(tw.x - t.x, tw.y - t.y) <= p.splashRadius + tw.radius) {
+                        this.damageEnemyTower(tw, structSplashDmg, dmgType);
+                      }
+                    }
+                    if (
+                      Math.hypot(420 - t.x, ENEMY_GATE_Y - t.y) <= p.splashRadius + 80 ||
+                      t.y - p.splashRadius <= ENEMY_GATE_PORTAL_Y + 12
+                    ) {
+                      this.damageGate(structSplashDmg, dmgType);
                     }
                   }
                 }
@@ -5715,7 +7151,20 @@ export class ExpeditionEngine {
                     Math.hypot(other.x - t.x, other.y - t.y) <= 95 &&
                     pierced < pierceCap
                   ) {
-                    this.damageUnit(other, pierceDmg, 0, 0, attacker, false, dmgType);
+                    this.damageUnit(
+                      other,
+                      pierceDmg,
+                      0,
+                      0,
+                      attacker,
+                      false,
+                      dmgType,
+                      attackerSnap
+                    );
+                    if (p.slowFactor > 0) {
+                      other.slowFactor = Math.max(other.slowFactor, p.slowFactor);
+                      other.slowTimer = Math.max(other.slowTimer, p.slowDuration);
+                    }
                     pierced++;
                   }
                 }
@@ -5763,6 +7212,7 @@ export class ExpeditionEngine {
     this.unitById.clear();
     this.renderSortedUnits.length = 0;
     this.projectiles = [];
+    this.pendingEchoSpells = [];
     this.lanesOpenedBanner = null;
     this.resetArenaMechanics();
 
@@ -5781,10 +7231,11 @@ export class ExpeditionEngine {
     const mult =
       this.getTreasuryMultiplier() *
       (gateBreaker ? 1.25 + 0.06 * this.getPerkLevel('siege_breaker') : 1);
+    const satchelMult = this.getSatchelMult();
     const waveLoot: Resources = {
-      coins: Math.round(this.currentWave.waveReward.coins * mult),
-      wood: Math.round(this.currentWave.waveReward.wood * mult),
-      stone: Math.round(this.currentWave.waveReward.stone * mult),
+      coins: Math.round(this.currentWave.waveReward.coins * mult * satchelMult),
+      wood: Math.round(this.currentWave.waveReward.wood * mult * satchelMult),
+      stone: Math.round(this.currentWave.waveReward.stone * mult * satchelMult),
       gems: Math.round(this.currentWave.waveReward.gems * mult),
     };
 
@@ -5797,13 +7248,13 @@ export class ExpeditionEngine {
       const r = Math.random();
       let plunderLabel = '';
       if (r < 0.35) {
-        gatePlunder.wood = Math.max(1, Math.round((7 + Math.random() * 5) * gateScale));
+        gatePlunder.wood = Math.max(1, Math.round((7 + Math.random() * 5) * gateScale * satchelMult));
         plunderLabel = `+${gatePlunder.wood} WOOD`;
       } else if (r < 0.70) {
-        gatePlunder.stone = Math.max(1, Math.round((6 + Math.random() * 5) * gateScale));
+        gatePlunder.stone = Math.max(1, Math.round((6 + Math.random() * 5) * gateScale * satchelMult));
         plunderLabel = `+${gatePlunder.stone} STONE`;
       } else {
-        gatePlunder.coins = Math.max(1, Math.round((18 + Math.random() * 12) * gateScale));
+        gatePlunder.coins = Math.max(1, Math.round((18 + Math.random() * 12) * gateScale * satchelMult));
         plunderLabel = `+${gatePlunder.coins} COINS`;
       }
       if (this.currentWave.isBoss || this.currentWave.isMiniboss || Math.random() < 0.2) {
@@ -5820,12 +7271,37 @@ export class ExpeditionEngine {
     let chestLoot: Resources | null = null;
     if (this.currentWave.bossChestReward) {
       chestLoot = {
-        coins: Math.round(this.currentWave.bossChestReward.coins * this.getTreasuryMultiplier()),
-        wood: Math.round(this.currentWave.bossChestReward.wood * this.getTreasuryMultiplier()),
-        stone: Math.round(this.currentWave.bossChestReward.stone * this.getTreasuryMultiplier()),
+        coins: Math.round(this.currentWave.bossChestReward.coins * this.getTreasuryMultiplier() * satchelMult),
+        wood: Math.round(this.currentWave.bossChestReward.wood * this.getTreasuryMultiplier() * satchelMult),
+        stone: Math.round(this.currentWave.bossChestReward.stone * this.getTreasuryMultiplier() * satchelMult),
         gems: Math.round(this.currentWave.bossChestReward.gems * this.getTreasuryMultiplier()),
       };
-      this.bossChest = { waveNumber: cleared, resources: chestLoot, checkpointNewlyUnlocked };
+      let relicFoundId: string | null = null;
+      if (this.currentWave.isBoss) {
+        const unowned = getRelicsForWorld(this.expeditionId).filter(
+          (r) => !(r.id in this.ownedRelicsSnapshot)
+        );
+        if (unowned.length > 0) {
+          const guaranteed = this.relicPityCounter >= 4;
+          const chance = getRelicDropChance(cleared);
+          if (guaranteed || Math.random() < chance) {
+            const relic = unowned[Math.floor(Math.random() * unowned.length)];
+            relicFoundId = relic.id;
+            this.ownedRelicsSnapshot[relic.id] = 1;
+            this.relicPityCounter = 0;
+            this.relicsFoundThisRun.push(relic.id);
+            this.callbacks.onRelicFound?.(relic.id, 1, true, 0);
+          } else {
+            this.relicPityCounter++;
+          }
+        }
+      }
+      this.bossChest = {
+        waveNumber: cleared,
+        resources: chestLoot,
+        checkpointNewlyUnlocked,
+        relicFoundId,
+      };
       this.harvested.coins += chestLoot.coins;
       this.harvested.wood += chestLoot.wood;
       this.harvested.stone += chestLoot.stone;
@@ -5857,6 +7333,7 @@ export class ExpeditionEngine {
 
     // Auto-save checkpoint between waves
     if (cleared < 100) {
+      const unbankedDelta = this.consumeUnbankedDelta();
       const checkpoint: SavedRunCheckpoint = {
         expeditionId: this.expeditionId,
         waveNumber: cleared + 1,
@@ -5865,10 +7342,18 @@ export class ExpeditionEngine {
         keepMaxHp: Math.max(100, Math.round(this.keepMaxHp)),
         ownedPerks: Object.fromEntries(this.ownedPerks.entries()),
         harvested: { ...this.harvested },
+        bankedHarvested: { ...this.bankedHarvested },
+        phoenixFeatherUsed: this.phoenixFeatherUsed,
         runScore: this.runScore,
         enemiesKilled: this.enemiesKilled,
       };
-      this.callbacks.onWaveCheckpoint(checkpoint, cleared, this.currentWave.isBoss);
+      this.callbacks.onWaveCheckpoint(
+        checkpoint,
+        cleared,
+        this.currentWave.isBoss,
+        unbankedDelta,
+        this.relicPityCounter
+      );
     }
 
     if (cleared >= 100) {
@@ -5884,6 +7369,70 @@ export class ExpeditionEngine {
     this.selectedHandIndex = null;
     this.draggingHandIndex = null;
     this.pushHudSnapshot();
+  }
+
+  private fireTurretBuildingShot(b: DeployedBuilding): boolean {
+    let target: BattleUnit | null = null;
+    let bestDist = b.range;
+    for (let j = 0; j < this.enemyUnits.length; j++) {
+      const foe = this.enemyUnits[j];
+      if (foe.hp <= 0) continue;
+      const d = Math.hypot(foe.x - b.x, foe.y - b.y);
+      if (d <= bestDist + foe.radius) {
+        bestDist = d;
+        target = foe;
+      }
+    }
+    if (!target) return false;
+    const dist = Math.hypot(target.x - b.x, target.y - b.y);
+    if (b.kind === 'sniper') {
+      soundEngine.playUnitAttack('bow', true);
+      target.markStacks = Math.min(3, target.markStacks + (b.level >= 3 ? 2 : 1));
+      this.projectiles.push({
+        team: 'player',
+        x: b.x,
+        y: b.y - 42,
+        startX: b.x,
+        startY: b.y - 42,
+        targetX: target.x,
+        targetY: target.y - 16,
+        targetUnitId: target.id,
+        kind: 'arrow',
+        style: 'arrow',
+        damageType: 'pierce',
+        progress: 0,
+        duration: Math.max(0.12, dist / 760),
+        damage: b.damage,
+        slowFactor: 0,
+        slowDuration: 0,
+        splashRadius: 0,
+      });
+    } else {
+      soundEngine.playUnitAttack('arcane', true);
+      if (b.level >= 3) {
+        target.shatterTimer = Math.max(target.shatterTimer, 4.0);
+      }
+      this.projectiles.push({
+        team: 'player',
+        x: b.x,
+        y: b.y - 38,
+        startX: b.x,
+        startY: b.y - 38,
+        targetX: target.x,
+        targetY: target.y - 16,
+        targetUnitId: target.id,
+        kind: 'arcane',
+        style: 'sunbolt',
+        damageType: 'arcane',
+        progress: 0,
+        duration: Math.max(0.18, dist / 500),
+        damage: b.damage,
+        slowFactor: 0,
+        slowDuration: 0,
+        splashRadius: b.splashRadius,
+      });
+    }
+    return true;
   }
 
   private updateBuildings(dt: number): void {
@@ -5930,67 +7479,7 @@ export class ExpeditionEngine {
           soundEngine.playSpawnerTick('orcs');
           this.spawnRing(b.x, b.y - 16, 48, '#6ec44f', 2.5);
         } else if (b.kind === 'sniper' || b.kind === 'splash') {
-          let target: BattleUnit | null = null;
-          let bestDist = b.range;
-          for (let j = 0; j < this.enemyUnits.length; j++) {
-            const foe = this.enemyUnits[j];
-            if (foe.hp <= 0) continue;
-            const d = Math.hypot(foe.x - b.x, foe.y - b.y);
-            if (d <= bestDist + foe.radius) {
-              bestDist = d;
-              target = foe;
-            }
-          }
-          if (target) {
-            const dist = Math.hypot(target.x - b.x, target.y - b.y);
-            if (b.kind === 'sniper') {
-              soundEngine.playUnitAttack('bow', true);
-              target.markStacks = Math.min(3, target.markStacks + (b.level >= 3 ? 2 : 1));
-              this.projectiles.push({
-                team: 'player',
-                x: b.x,
-                y: b.y - 42,
-                startX: b.x,
-                startY: b.y - 42,
-                targetX: target.x,
-                targetY: target.y - 16,
-                targetUnitId: target.id,
-                kind: 'arrow',
-                style: 'arrow',
-                damageType: 'pierce',
-                progress: 0,
-                duration: Math.max(0.12, dist / 760),
-                damage: b.damage,
-                slowFactor: 0,
-                slowDuration: 0,
-                splashRadius: 0,
-              });
-            } else {
-              soundEngine.playUnitAttack('arcane', true);
-              if (b.level >= 3) {
-                target.shatterTimer = Math.max(target.shatterTimer, 4.0);
-              }
-              this.projectiles.push({
-                team: 'player',
-                x: b.x,
-                y: b.y - 38,
-                startX: b.x,
-                startY: b.y - 38,
-                targetX: target.x,
-                targetY: target.y - 16,
-                targetUnitId: target.id,
-                kind: 'arcane',
-                style: 'sunbolt',
-                damageType: 'arcane',
-                progress: 0,
-                duration: Math.max(0.18, dist / 500),
-                damage: b.damage,
-                slowFactor: 0,
-                slowDuration: 0,
-                splashRadius: b.splashRadius,
-              });
-            }
-          } else {
+          if (!this.fireTurretBuildingShot(b)) {
             b.pulseTimer = 0.25;
           }
         } else if (b.kind === 'manawell') {
@@ -6058,12 +7547,13 @@ export class ExpeditionEngine {
   }
 
   private rollPerkChoices(isMiniboss: boolean, isBoss: boolean): void {
+    this.revealedNewAscendedIds.clear();
     const deck = this.save.equippedDeck;
     const synergies = this.getActiveSynergies();
     const cmdFaction = COMMANDER_DEFS[this.activeCommander].factionId;
 
-    // Option B weights: # cards of each faction in deck (+1 for Commander's faction)
-    const factionWeights: Record<FactionId, number> = {
+    // Option B weights: # cards of each faction in deck (+1 for Commander's faction when present in deck)
+    const factionCardCounts: Record<FactionId, number> = {
       crownward: 0,
       orcs: 0,
       sylvan: 0,
@@ -6074,7 +7564,7 @@ export class ExpeditionEngine {
     for (const cid of deck) {
       const d = CARD_DEFS[cid];
       if (!d) continue;
-      factionWeights[d.faction]++;
+      factionCardCounts[d.faction]++;
       if (d.kind === 'spell') deckRoles.add('spell');
       if (d.kind === 'building') deckRoles.add('building');
       if (d.kind === 'unit') {
@@ -6084,22 +7574,97 @@ export class ExpeditionEngine {
         if (d.isHealer) deckRoles.add('healer');
       }
     }
-    factionWeights[cmdFaction] += 1;
+    const factionWeights: Record<FactionId, number> = { ...factionCardCounts };
+    if (factionCardCounts[cmdFaction] > 0) {
+      factionWeights[cmdFaction] += 1;
+    }
 
     const getCount = (fid: FactionId) => synergies.find((s) => s.factionId === fid)?.count ?? 0;
+    const DAMAGING_SKILL_COMMANDERS = new Set<CommanderId>([
+      'monarch',
+      'lyra',
+      'solon',
+      'tinkerspark',
+      'ignis',
+      'vex',
+    ]);
 
     const eligible = PERK_DEFS.filter((p) => {
       if (this.getPerkLevel(p.id) >= p.maxLevel) return false;
       if (p.id === 'twin_bolts' && !deck.includes('crossbow')) return false;
       if (p.id === 'splitting_sappers' && !deck.includes('sapper_duo')) return false;
       if (p.id === 'frost_shields' && !deck.includes('guard') && !deck.includes('warlord')) return false;
+      if (p.id === 'human_divine_mend' && !deck.includes('royal_cleric') && !deck.includes('human_shrine')) {
+        return false;
+      }
+      if (
+        p.id === 'human_lance_impact' &&
+        !deck.includes('guard') &&
+        !deck.includes('squire_trio') &&
+        !deck.includes('sun_knight')
+      ) {
+        return false;
+      }
+      if (p.id === 'orc_volatile_kegs' && !deck.includes('sapper_duo') && !deck.includes('barrel_roll')) {
+        return false;
+      }
+      if (p.id === 'orc_ironhide_charge' && !deck.includes('orc_brute') && !deck.includes('warlord')) {
+        return false;
+      }
+      if (
+        p.id === 'spartan_siege_salvo' &&
+        !deck.some((id) => {
+          const d = CARD_DEFS[id];
+          return d?.faction === 'solar' && Boolean(d.isPiercing || d.targetGateOnly);
+        })
+      ) {
+        return false;
+      }
+      if (
+        p.id === 'wiz_ember_overflow' &&
+        (!deckRoles.has('spell') ||
+          !deck.some((id) => CARD_DEFS[id]?.faction === 'pyre' && CARD_DEFS[id]?.kind === 'unit'))
+      ) {
+        return false;
+      }
+      if (
+        p.id === 'heavy_impact' &&
+        !deck.some((id) => {
+          const d = CARD_DEFS[id];
+          return d?.kind === 'unit' && !d.isRanged && !d.isSapper && !d.isHealer;
+        })
+      ) {
+        return false;
+      }
+      if (
+        p.id === 'role_field_medic' &&
+        !deckRoles.has('healer') &&
+        !deck.includes('human_shrine') &&
+        factionCardCounts.crownward < 2
+      ) {
+        return false;
+      }
+      if (
+        p.id === 'spell_surge' &&
+        !deckRoles.has('spell') &&
+        !DAMAGING_SKILL_COMMANDERS.has(this.activeCommander)
+      ) {
+        return false;
+      }
       if (p.id === 'crownward_emblem' && (getCount('crownward') === 0 || getCount('crownward') >= 6)) return false;
       if (p.id === 'orc_emblem' && (getCount('orcs') === 0 || getCount('orcs') >= 6)) return false;
       if (p.id === 'elf_emblem' && (getCount('sylvan') === 0 || getCount('sylvan') >= 6)) return false;
       if (p.id === 'spartan_emblem' && (getCount('solar') === 0 || getCount('solar') >= 6)) return false;
       if (p.id === 'wizard_emblem' && (getCount('pyre') === 0 || getCount('pyre') >= 6)) return false;
-      if (p.category === 'faction' && p.factionId && factionWeights[p.factionId] <= 0) return false;
-      if (p.category === 'role' && p.requiredRole && !deckRoles.has(p.requiredRole)) return false;
+      if (p.category === 'faction' && p.factionId && factionCardCounts[p.factionId] <= 0) return false;
+      if (
+        p.category === 'role' &&
+        p.id !== 'role_field_medic' &&
+        p.requiredRole &&
+        !deckRoles.has(p.requiredRole)
+      ) {
+        return false;
+      }
       return true;
     });
 
@@ -6184,6 +7749,56 @@ export class ExpeditionEngine {
         picked.push({ perk: fallbackPerk, rolledRarity, levelGain });
       }
     }
+
+    // Ascended Decree Capstone check (bypasses Keep rarity cap)
+    const treePoints = computeTreePoints(this.ownedPerks);
+    const eligibleAscended = ASCENDED_PERK_DEFS.filter(
+      (a) =>
+        this.getPerkLevel(a.id) === 0 &&
+        a.requirements.every((req) => treePoints[req.tree] >= req.points)
+    );
+    const newlyCrossed = eligibleAscended.filter(
+      (a) => !this.prevEligibleAscendedIds.has(a.id)
+    );
+    this.prevEligibleAscendedIds = new Set(eligibleAscended.map((a) => a.id));
+
+    const matchesLv4Mastery = (a: (typeof ASCENDED_PERK_DEFS)[number]): boolean =>
+      (a.factionId !== undefined && this.getFactionMasteryLevel(a.factionId) >= 4) ||
+      (a.secondaryFactionId !== undefined && this.getFactionMasteryLevel(a.secondaryFactionId) >= 4);
+
+    const hasLv4Ascended = eligibleAscended.some(matchesLv4Mastery);
+    const ascBaseChance = newlyCrossed.length > 0 ? 0.55 : 0.3;
+    const ascRollChance = Math.min(0.95, ascBaseChance + (hasLv4Ascended ? 0.15 : 0));
+
+    if (eligibleAscended.length > 0 && Math.random() < ascRollChance) {
+      const pool = newlyCrossed.length > 0 ? newlyCrossed : eligibleAscended;
+      const weightedPool = pool.map((a) => ({
+        item: a,
+        w: matchesLv4Mastery(a) ? 3 : 1,
+      }));
+      const totalW = weightedPool.reduce((acc, entry) => acc + entry.w, 0);
+      let r = Math.random() * totalW;
+      let asc = weightedPool[weightedPool.length - 1].item;
+      for (const entry of weightedPool) {
+        r -= entry.w;
+        if (r <= 0) {
+          asc = entry.item;
+          break;
+        }
+      }
+      const ascChoice = { perk: asc, rolledRarity: 'heroic' as PerkRarity, levelGain: 1 };
+      if (picked.length >= 3) picked[2] = ascChoice;
+      else picked.push(ascChoice);
+
+      const isNew = !this.discoveredAscendedSet.has(asc.id);
+      if (isNew) {
+        this.discoveredAscendedSet.add(asc.id);
+        this.revealedNewAscendedIds.add(asc.id);
+        this.callbacks.onAscendedDiscovered?.(asc.id);
+      }
+      soundEngine.playAscendedDiscovery(isNew);
+    }
+
     this.perkChoices = picked;
   }
 
@@ -8517,45 +10132,75 @@ export class ExpeditionEngine {
       const u = sorted[ui];
       const footY = u.y + u.radius * 0.65;
 
-      // Rampage max-stack glow swell + adaptive mobile readability boost
+      // Rampage max-stack glow swell + merge scale + adaptive mobile readability boost
       const maxRampage = u.team === 'player' && u.rampageStacks >= 3;
+      const mergeScale = u.mergeTier === 2 ? 1.24 : u.mergeTier === 1 ? 1.12 : 1.0;
       const mobileUnitScale = computeMobileUnitVisualScale(
         this.viewportW,
         u.drawSize,
         this.viewportH
       );
-      const drawSize = (maxRampage ? u.drawSize * 1.12 : u.drawSize) * mobileUnitScale;
+      const drawSize =
+        (maxRampage ? u.drawSize * 1.12 : u.drawSize) * mergeScale * mobileUnitScale;
 
-      // High-readability team ground ring
-      ctx.strokeStyle =
-        u.team === 'player' ? 'rgba(74, 168, 255, 0.9)' : 'rgba(255, 90, 82, 0.85)';
-      ctx.lineWidth = u.isBoss ? 3.5 : 2.5;
-      ctx.beginPath();
-      ctx.ellipse(u.x, footY, u.radius * 0.95, u.radius * 0.42, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      // High-readability team ground ring (cached stamp with fallback)
+      const teamStamp = getTeamRingStamp(u.team, u.isBoss, false);
+      if (teamStamp && teamStamp.width > 0) {
+        const rw = u.radius * 2.15;
+        const rh = u.radius * 0.96;
+        ctx.drawImage(teamStamp, u.x - rw * 0.5, footY - rh * 0.5, rw, rh);
+      } else {
+        ctx.strokeStyle =
+          u.team === 'player' ? 'rgba(74, 168, 255, 0.9)' : 'rgba(255, 90, 82, 0.85)';
+        ctx.lineWidth = u.isBoss ? 3.5 : 2.5;
+        ctx.beginPath();
+        ctx.ellipse(u.x, footY, u.radius * 0.95, u.radius * 0.42, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
 
       // Frost/Aegis shield ring if active (centered on torso above team ground ellipse)
       if (u.shieldHp > 0) {
         const ringTopY = footY - u.radius * 0.42;
         const shieldCy = footY - drawSize * 0.56;
         const shieldR = Math.min(drawSize * 0.40, Math.max(12, ringTopY - shieldCy - 2));
-        ctx.fillStyle =
-          u.faction === 'crownward' ? 'rgba(255, 224, 130, 0.14)' : 'rgba(155, 232, 255, 0.14)';
-        ctx.strokeStyle = u.faction === 'crownward' ? '#ffe082' : '#9be8ff';
-        ctx.lineWidth = 2.8;
-        ctx.beginPath();
-        ctx.arc(u.x, shieldCy, shieldR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        const shieldStamp = getShieldBubbleStamp(
+          u.faction === 'crownward' ? 'crownward' : 'frost'
+        );
+        if (shieldStamp && shieldStamp.width > 0) {
+          const bs = shieldR * 2.4;
+          ctx.drawImage(shieldStamp, u.x - bs * 0.5, shieldCy - bs * 0.5, bs, bs);
+        } else {
+          ctx.fillStyle =
+            u.faction === 'crownward' ? 'rgba(255, 224, 130, 0.14)' : 'rgba(155, 232, 255, 0.14)';
+          ctx.strokeStyle = u.faction === 'crownward' ? '#ffe082' : '#9be8ff';
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.arc(u.x, shieldCy, shieldR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
 
-      // Spartan Shield Wall golden link ring
-      if (u.team === 'player' && u.faction === 'solar' && u.phalanxLinked) {
-        ctx.strokeStyle = 'rgba(255, 213, 79, 0.85)';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.ellipse(u.x, footY, u.radius * 1.18, u.radius * 0.56, 0, 0, Math.PI * 2);
-        ctx.stroke();
+      // Spartan Shield Wall golden link ring (cached stamp with fallback)
+      if (
+        u.team === 'player' &&
+        u.phalanxLinked &&
+        (u.faction === 'solar' ||
+          this.getSynergyTier('solar') >= 4 ||
+          this.getPerkLevel('asc_mix_aegis_phalanx') > 0)
+      ) {
+        const phalanxStamp = getTeamRingStamp(u.team, u.isBoss, true);
+        if (phalanxStamp && phalanxStamp.width > 0) {
+          const pw = u.radius * 2.55;
+          const ph = u.radius * 1.2;
+          ctx.drawImage(phalanxStamp, u.x - pw * 0.5, footY - ph * 0.5, pw, ph);
+        } else {
+          ctx.strokeStyle = 'rgba(255, 213, 79, 0.85)';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.ellipse(u.x, footY, u.radius * 1.18, u.radius * 0.56, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
 
       const primaryAtk = spriteRegistry.get(u.attackSpriteKey);
@@ -8866,17 +10511,44 @@ export class ExpeditionEngine {
           ctx.stroke();
         }
       }
+    }
 
-      // HP bar (always shown on bosses or damaged units)
-      if (u.hp < u.maxHp || u.isBoss) {
+    // Pass 2: Batched HP bars & merge tier stars
+    for (let ui = 0; ui < len; ui++) {
+      const u = sorted[ui];
+      if (u.hp < u.maxHp || u.isBoss || u.mergeTier > 0) {
+        const footY = u.y + u.radius * 0.65;
+        const maxRampage = u.team === 'player' && u.rampageStacks >= 3;
+        const mergeScale = u.mergeTier === 2 ? 1.24 : u.mergeTier === 1 ? 1.12 : 1.0;
+        const mobileUnitScale = computeMobileUnitVisualScale(
+          this.viewportW,
+          u.drawSize,
+          this.viewportH
+        );
+        const drawSize =
+          (maxRampage ? u.drawSize * 1.12 : u.drawSize) * mergeScale * mobileUnitScale;
+        const barY = footY - drawSize + 4;
         this.drawHpBar(
           ctx,
           u.x,
-          footY - drawSize + 4,
-          u.isBoss ? 68 : 34,
+          barY,
+          u.isBoss ? 68 : u.mergeTier > 0 ? 40 : 34,
           u.hp / Math.max(1, u.maxHp),
           u.team === 'player' ? '#4aa8ff' : '#ef5350'
         );
+        if (u.mergeTier > 0) {
+          ctx.save();
+          ctx.font = 'bold 11px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.strokeStyle = '#1a110e';
+          ctx.lineWidth = 3;
+          const stars = u.mergeTier === 2 ? '★★' : '★';
+          ctx.strokeText(stars, u.x, barY - 2);
+          ctx.fillStyle = '#ffd54f';
+          ctx.fillText(stars, u.x, barY - 2);
+          ctx.restore();
+        }
       }
     }
   }
@@ -9433,8 +11105,16 @@ export class ExpeditionEngine {
           currentLevel: cur,
           nextLevel: next,
           levelDesc: getPerkDescAtLevel(perk.id, next, levelGain),
-          impactLabel: cur === 0 ? 'New' : `+${Math.max(1, next - cur)}`,
-          synergyLevel: perk.isMechanical ? 'high' : cur > 0 ? 'active' : 'future',
+          impactLabel: perk.isAscended ? 'Ascended' : cur === 0 ? 'New' : `+${Math.max(1, next - cur)}`,
+          synergyLevel: perk.isAscended || perk.isMechanical ? 'high' : cur > 0 ? 'active' : 'future',
+          ...(perk.isAscended
+            ? {
+                isAscended: true,
+                isNewDiscovery: this.revealedNewAscendedIds.has(perk.id),
+                ascendedComboLabel: perk.comboLabel,
+                secondaryFactionId: perk.secondaryFactionId,
+              }
+            : {}),
         };
       }
     );
@@ -9509,8 +11189,9 @@ export class ExpeditionEngine {
       ownedPerks: Array.from(this.ownedPerks.entries()).map(([id, level]) => ({
         id,
         level,
-        maxLevel: PERK_DEFS.find((p) => p.id === id)?.maxLevel ?? MAX_PERK_LEVEL,
+        maxLevel: getPerkDefById(id)?.maxLevel ?? MAX_PERK_LEVEL,
       })),
+      discoveredAscendedCount: this.discoveredAscendedSet.size,
       runScore: this.runScore,
       enemiesKilled: this.enemiesKilled,
       isPaused: this.userPaused || this.systemPaused,

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { soundEngine } from '../game/audio';
 import {
+  ASCENDED_PERK_DEFS,
   CARD_DEFS,
   CardDef,
   CASTLE_BUILDINGS,
@@ -8,15 +9,21 @@ import {
   computeDeckSynergies,
   EXPEDITIONS,
   FACTION_DEFS,
+  FACTION_MASTERY_DEFS,
   formatCompactNumber,
   getCardStatsAtLevel,
+  getCardUpgradeCostWithDiscount,
   getCastleBuildingSpriteKey,
   getCheckpointBaselineSummary,
+  getRelicsForWorld,
   isBuildingUnlocked,
   isWorldUnlocked,
+  PRESTIGE_HALL_CARDS,
+  RELIC_DEFS,
   RESOURCE_META,
   ROYAL_BLESSINGS,
   ROYAL_KITS,
+  ROYAL_TRADER_OFFERS,
   WORLD_ORDER,
 } from '../game/data';
 import { drawMonarchWithWeapon } from '../game/monarchRenderer';
@@ -30,6 +37,7 @@ import {
   computeKingdomScore,
   ExpeditionId,
   FactionId,
+  getMaxEquippedRelics,
   getRequiredDeckSize,
   MAX_DECK_SIZE,
   MonarchGender,
@@ -42,6 +50,7 @@ import {
 import { spriteRegistry, WORLD_THUMB_KEYS } from '../game/sprites';
 import { renderHighlightedDecreeDesc } from './decreeKeywords';
 import { CardPortrait, CommanderPortrait } from './ExpeditionHUD';
+import { FactionManaBadge } from './FactionManaBadge';
 import { GameIcon, WebpGameIconId } from './GameIcon';
 
 const MONARCH_BOOT_SPARKLE_SPECS = [
@@ -232,10 +241,14 @@ interface CastleHUDProps {
   save: SaveDataV1;
   selectedBuilding: CastleBuildingId | null;
   selectedLockedFaction?: FactionId | null;
+  selectedFactionHall?: FactionId | null;
   openCardsFactionReq?: { faction: FactionId; nonce: number } | null;
   audioMuted?: boolean;
   musicMuted?: boolean;
   sfxMuted?: boolean;
+  musicVolume?: number;
+  sfxVolume?: number;
+  ytAudioEnabled?: boolean;
   canFullscreen?: boolean;
   isFullscreen?: boolean;
   startingExpedition?: boolean;
@@ -243,6 +256,8 @@ interface CastleHUDProps {
   onToggleAudio?: () => void;
   onToggleMusicMuted?: () => void;
   onToggleSfxMuted?: () => void;
+  onSetMusicVolume?: (v: number) => void;
+  onSetSfxVolume?: (v: number) => void;
   onDismissCastleHint?: () => void;
   onCompleteTutorial?: () => void;
   onOpenHowToPlay?: () => void;
@@ -251,6 +266,11 @@ interface CastleHUDProps {
   onOpenArmoryModal?: () => void;
   onToggleGender: (gender: MonarchGender) => void;
   onUpgradeBuilding: (id: CastleBuildingId) => void;
+  onSelectFactionHall?: (factionId: FactionId | null) => void;
+  onUpgradeFactionMastery?: (factionId: FactionId) => void;
+  onTradeResource?: (offerId: string, multiplier: 1 | 5) => void;
+  onEquipRelic?: (relicId: string) => void;
+  onUpgradeRelic?: (relicId: string) => void;
   onSelectKit: (kitId: RoyalKitId) => void;
   onToggleBlessing: (blessingId: string) => void;
   onSelectCommander: (commanderId: CommanderId) => void;
@@ -316,7 +336,17 @@ type DeckFilterTab = 'all' | 'deck' | FactionId;
 type RoleFilter = 'all' | 'tank' | 'ranged' | 'swarm' | 'spell' | 'building';
 type CardViewMode = 'simple' | 'stats';
 type CardSortBy = 'default' | 'mana_asc' | 'dps_desc' | 'hp_desc' | 'upgradeable';
-type TableSortKey = 'name' | 'mana' | 'hp' | 'dps' | 'dmg' | 'atkSpd' | 'speed' | 'range';
+type TableSortKey =
+  | 'name'
+  | 'mana'
+  | 'hp'
+  | 'armor'
+  | 'effHp'
+  | 'dps'
+  | 'dmg'
+  | 'atkSpd'
+  | 'speed'
+  | 'range';
 
 const ROLE_FILTER_OPTIONS: Array<{ id: RoleFilter; label: string }> = [
   { id: 'all', label: 'All' },
@@ -357,11 +387,16 @@ function getCardRoleIcon(def: CardDef): WebpGameIconId {
   return 'shield';
 }
 
+export function getShortRoleLabel(def: CardDef): string {
+  return def.roleTag.replace(/\s*×\d+\s*$/, '').trim();
+}
+
 interface CardTelemetry {
   stats: ReturnType<typeof getCardStatsAtLevel>;
   isCombatActive: boolean;
   isNonCombatBuilding: boolean;
   isHealer: boolean;
+  isSapper: boolean;
   unitCount: number;
   totalHp: number;
   totalDmg: number;
@@ -373,6 +408,9 @@ interface CardTelemetry {
   dps: number | null;
   dpsSortValue: number;
   hpSortValue: number;
+  armorPct: number;
+  effectiveHp: number;
+  effHpPerMana: number | null;
   hpPerMana: number | null;
   dpsPerMana: number | null;
   speedNum: number | null;
@@ -381,6 +419,8 @@ interface CardTelemetry {
   dmgDisplay: string;
   atkSpdDisplay: string;
   dpsDisplay: string;
+  armorDisplay: string;
+  effHpDisplay: string;
   speedDisplay: string;
   rangeDisplay: string;
   hpPerManaDisplay: string;
@@ -390,10 +430,12 @@ interface CardTelemetry {
 function getCardTelemetry(cardId: CardId, level: number): CardTelemetry {
   const def = CARD_DEFS[cardId];
   const stats = getCardStatsAtLevel(cardId, level);
+  const isSapper = Boolean(def.isSapper);
   const isNonCombatBuilding =
     def.kind === 'building' &&
     (def.buildingKind === 'spawner' || def.buildingKind === 'manawell');
   const isCombatActive =
+    !isSapper &&
     (def.kind === 'unit' || (def.kind === 'building' && !isNonCombatBuilding)) &&
     stats.attackCooldown > 0;
   const isHealer = Boolean(def.isHealer);
@@ -405,10 +447,26 @@ function getCardTelemetry(cardId: CardId, level: number): CardTelemetry {
     isCombatActive && atkSpd !== null
       ? (stats.damage / stats.attackCooldown) * unitCount
       : null;
-  const dpsSortValue = dps ?? 0;
-  const hpSortValue = totalHp;
-  const hpPerMana = def.kind === 'spell' ? null : totalHp / Math.max(1, def.manaCost);
-  const dpsPerMana = dps !== null ? dps / Math.max(1, def.manaCost) : null;
+  const armorPct = def.kind === 'spell' ? 0 : Math.max(0, Math.min(0.65, stats.armorPct));
+  const effectiveHp =
+    def.kind === 'spell'
+      ? 0
+      : armorPct > 0
+      ? Math.round(totalHp / (1 - armorPct))
+      : totalHp;
+  const effHpPerMana =
+    def.kind === 'spell' ? null : effectiveHp / Math.max(1, def.manaCost);
+  const dpsSortValue = isSapper ? totalDmg : dps ?? 0;
+  const hpSortValue = armorPct > 0 ? effectiveHp : totalHp;
+  const hpPerMana =
+    def.kind === 'spell'
+      ? null
+      : (armorPct > 0 ? effectiveHp : totalHp) / Math.max(1, def.manaCost);
+  const dpsPerMana = isSapper
+    ? null
+    : dps !== null
+    ? dps / Math.max(1, def.manaCost)
+    : null;
   const speedNum = def.kind === 'unit' && stats.speed > 0 ? stats.speed : null;
   const rangeNum =
     def.kind === 'spell'
@@ -422,17 +480,21 @@ function getCardTelemetry(cardId: CardId, level: number): CardTelemetry {
     isCombatActive,
     isNonCombatBuilding,
     isHealer,
+    isSapper,
     unitCount,
     totalHp,
     totalDmg,
     perModelHp: stats.hp,
     perModelDmg: stats.damage,
-    dmgLabel: isHealer ? 'Heal' : 'DMG',
-    dpsLabel: isHealer ? 'HPS' : 'DPS',
+    dmgLabel: isSapper ? 'Blast DMG' : isHealer ? 'Heal' : 'DMG',
+    dpsLabel: isSapper ? 'Blast' : isHealer ? 'HPS' : 'DPS',
     atkSpd,
     dps,
     dpsSortValue,
     hpSortValue,
+    armorPct,
+    effectiveHp,
+    effHpPerMana,
     hpPerMana,
     dpsPerMana,
     speedNum,
@@ -440,7 +502,13 @@ function getCardTelemetry(cardId: CardId, level: number): CardTelemetry {
     hpDisplay: def.kind === 'spell' ? '—' : String(totalHp),
     dmgDisplay: isNonCombatBuilding ? '—' : String(totalDmg),
     atkSpdDisplay: atkSpd !== null ? `${atkSpd.toFixed(2)}/s` : '—',
-    dpsDisplay: dps !== null ? String(Math.round(dps)) : '—',
+    dpsDisplay: isSapper
+      ? String(totalDmg)
+      : dps !== null
+      ? String(Math.round(dps))
+      : '—',
+    armorDisplay: armorPct > 0 ? `${Math.round(armorPct * 100)}%` : '—',
+    effHpDisplay: def.kind === 'spell' ? '—' : String(effectiveHp),
     speedDisplay: speedNum !== null ? String(speedNum) : '—',
     rangeDisplay:
       def.kind === 'spell'
@@ -461,10 +529,14 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   save,
   selectedBuilding,
   selectedLockedFaction = null,
+  selectedFactionHall = null,
   openCardsFactionReq,
   audioMuted,
   musicMuted,
   sfxMuted,
+  musicVolume,
+  sfxVolume,
+  ytAudioEnabled = true,
   canFullscreen = false,
   isFullscreen = false,
   startingExpedition = false,
@@ -472,6 +544,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   onToggleAudio,
   onToggleMusicMuted,
   onToggleSfxMuted,
+  onSetMusicVolume,
+  onSetSfxVolume,
   onDismissCastleHint,
   onCompleteTutorial,
   onOpenHowToPlay,
@@ -480,6 +554,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   onOpenArmoryModal,
   onToggleGender,
   onUpgradeBuilding,
+  onSelectFactionHall,
+  onUpgradeFactionMastery,
+  onTradeResource,
+  onEquipRelic,
+  onUpgradeRelic,
   onSelectKit,
   onToggleBlessing,
   onSelectCommander,
@@ -492,7 +571,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   onConsumeOpenCardsReq,
   onSelectBuilding,
 }) => {
-  const [modal, setModal] = useState<'none' | 'armory' | 'cards' | 'expeditions'>('none');
+  const [modal, setModal] = useState<'none' | 'armory' | 'cards' | 'expeditions' | 'museum'>('none');
+  const [museumTab, setMuseumTab] = useState<'relics' | 'codex'>('relics');
+  const [treasuryTab, setTreasuryTab] = useState<'upgrade' | 'trader'>('upgrade');
   const [heroesSubView, setHeroesSubView] = useState<'heroes' | 'armory'>('heroes');
   const [openDockSynergyFaction, setOpenDockSynergyFaction] = useState<FactionId | null>(null);
   const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
@@ -528,7 +609,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
 
   useEffect(() => {
     setShowAllLevels(false);
-  }, [selectedBuilding]);
+    setTreasuryTab('upgrade');
+  }, [selectedBuilding, selectedFactionHall]);
 
   useEffect(() => {
     if (modal !== 'armory') {
@@ -653,6 +735,16 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
     musicMuted ?? audioMuted ?? save.userMusicMuted ?? save.userAudioMuted;
   const effectiveSfxMuted =
     sfxMuted ?? audioMuted ?? save.userSfxMuted ?? save.userAudioMuted;
+  const effectiveMusicVolume =
+    !ytAudioEnabled
+      ? 0
+      : musicVolume ?? (effectiveMusicMuted ? 0 : save.musicVolume ?? 1);
+  const effectiveSfxVolume =
+    !ytAudioEnabled
+      ? 0
+      : sfxVolume ?? (effectiveSfxMuted ? 0 : save.sfxVolume ?? 1);
+  const musicPct = Math.round(Math.max(0, Math.min(1, effectiveMusicVolume)) * 100);
+  const sfxPct = Math.round(Math.max(0, Math.min(1, effectiveSfxVolume)) * 100);
   const handleMusicToggle = onToggleMusicMuted ?? onToggleAudio;
   const handleSfxToggle = onToggleSfxMuted ?? onToggleAudio;
 
@@ -669,11 +761,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
     }
     const lv = save.cardLevels[cardId] ?? 1;
     if (lv >= 5 || lv >= maxCardLevelByWC) return false;
-    const cost = def.upgradeCosts[lv - 1];
+    const cost = getCardUpgradeCostWithDiscount(cardId, lv, save);
     return (
       Boolean(cost) &&
-      save.resources.coins >= cost.coins &&
-      save.resources.gems >= cost.gems
+      save.resources.coins >= cost!.coins &&
+      save.resources.gems >= cost!.gems
     );
   });
 
@@ -694,6 +786,19 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         !save.equippedBlessings.includes(b.id)
     );
   const hasActionableArmory = hasHigherUnlockedKit || hasEmptyBlessingSlot;
+  const ownedRelicsMap = save.ownedRelics ?? {};
+  const equippedRelicsList = save.equippedRelics ?? [];
+  const maxEquippedRelics = getMaxEquippedRelics(save.castleLevels.keep);
+  const ownedRelicIds = Object.keys(ownedRelicsMap);
+  const hasActionableMuseum =
+    (equippedRelicsList.length < maxEquippedRelics &&
+      ownedRelicIds.some((id) => !equippedRelicsList.includes(id))) ||
+    RELIC_DEFS.some((relic) => {
+      const lv = ownedRelicsMap[relic.id] ?? 0;
+      if (lv <= 0 || lv >= relic.maxLevel) return false;
+      const cost = relic.upgradeCosts[lv - 1];
+      return Boolean(cost && canAfford(save.resources, cost));
+    });
   const isFirstBattle = save.stats.runsCompleted === 0;
 
   return (
@@ -758,30 +863,60 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       ✕
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    className={`btn castle-audio-toggle-row ${effectiveMusicMuted ? 'is-muted' : 'btn-primary'}`}
-                    aria-pressed={!effectiveMusicMuted}
-                    onClick={() => handleMusicToggle?.()}
-                  >
-                    <span className="castle-audio-toggle-label">
+                  <div className="audio-slider-row">
+                    <button
+                      type="button"
+                      className={`btn btn-icon audio-mute-btn ${effectiveMusicMuted ? 'is-muted' : 'btn-primary'}`}
+                      aria-pressed={!effectiveMusicMuted}
+                      aria-label={effectiveMusicMuted ? 'Unmute Music' : 'Mute Music'}
+                      disabled={!ytAudioEnabled}
+                      onClick={() => handleMusicToggle?.()}
+                    >
                       <GameIcon id={effectiveMusicMuted ? 'audio_off' : 'audio_on'} size={15} />
-                      <span>Music</span>
+                    </button>
+                    <span className="audio-slider-label">Music</span>
+                    <input
+                      type="range"
+                      className="audio-range-slider"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={musicPct}
+                      disabled={!ytAudioEnabled}
+                      aria-label="Music volume"
+                      onChange={(e) => onSetMusicVolume?.(Number(e.target.value) / 100)}
+                    />
+                    <span className="audio-slider-pct">
+                      {!ytAudioEnabled ? 'YT Off' : `${musicPct}%`}
                     </span>
-                    <span className="castle-audio-state">{effectiveMusicMuted ? 'Muted' : 'On'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn castle-audio-toggle-row ${effectiveSfxMuted ? 'is-muted' : 'btn-primary'}`}
-                    aria-pressed={!effectiveSfxMuted}
-                    onClick={() => handleSfxToggle?.()}
-                  >
-                    <span className="castle-audio-toggle-label">
+                  </div>
+                  <div className="audio-slider-row">
+                    <button
+                      type="button"
+                      className={`btn btn-icon audio-mute-btn ${effectiveSfxMuted ? 'is-muted' : 'btn-primary'}`}
+                      aria-pressed={!effectiveSfxMuted}
+                      aria-label={effectiveSfxMuted ? 'Unmute SFX' : 'Mute SFX'}
+                      disabled={!ytAudioEnabled}
+                      onClick={() => handleSfxToggle?.()}
+                    >
                       <GameIcon id={effectiveSfxMuted ? 'audio_off' : 'audio_on'} size={15} />
-                      <span>SFX</span>
+                    </button>
+                    <span className="audio-slider-label">SFX</span>
+                    <input
+                      type="range"
+                      className="audio-range-slider"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={sfxPct}
+                      disabled={!ytAudioEnabled}
+                      aria-label="SFX volume"
+                      onChange={(e) => onSetSfxVolume?.(Number(e.target.value) / 100)}
+                    />
+                    <span className="audio-slider-pct">
+                      {!ytAudioEnabled ? 'YT Off' : `${sfxPct}%`}
                     </span>
-                    <span className="castle-audio-state">{effectiveSfxMuted ? 'Muted' : 'On'}</span>
-                  </button>
+                  </div>
                   <div className="castle-audio-divider" aria-hidden="true" />
                   <button
                     type="button"
@@ -911,137 +1046,429 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               </>
             ) : (
               <>
-                <div className="muted-text" style={{ color: '#f5e8c9', marginBottom: 4 }}>
-                  {stripLevelPrefix(bDef.levelDescriptions[bLevel - 1])}
-                </div>
-
-                {bNextCost ? (
-                  <>
-                    <div className="muted-text" style={{ color: '#9ee8b5', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <img
-                        src={`./sprites/${getCastleBuildingSpriteKey(selectedBuilding, bLevel + 1)}.webp`}
-                        alt="Next tier preview"
-                        style={{ width: 26, height: 26, objectFit: 'contain', borderRadius: 6, background: 'rgba(255,255,255,0.06)' }}
-                      />
-                      <span>Next: {stripLevelPrefix(bDef.levelDescriptions[bLevel])}</span>
-                    </div>
-                    <div className="cost-row">
-                      {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
-                        .filter((k) => bNextCost[k] > 0)
-                        .map((k) => {
-                          const enough = save.resources[k] >= bNextCost[k];
-                          return (
-                            <span
-                              key={k}
-                              className={`cost-chip ${enough ? '' : 'missing'}`}
-                            >
-                              <GameIcon id={RESOURCE_META[k].icon} size={15} /> {bNextCost[k]}
-                            </span>
-                          );
-                        })}
-                    </div>
-                    {bAffordable ? (
-                      <button
-                        className="btn btn-green"
-                        style={{ width: '100%' }}
-                        onClick={() => onUpgradeBuilding(selectedBuilding)}
-                      >
-                        Upgrade
-                      </button>
-                    ) : (() => {
-                      const missingResources = (['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
-                        .map((k) => ({ key: k, missing: Math.max(0, bNextCost[k] - save.resources[k]) }))
-                        .filter((m) => m.missing > 0);
-                      return (
-                        <button
-                          type="button"
-                          className="btn btn-deficit-cta"
-                          onClick={() => {
-                            onDismissLockedFaction?.();
-                            setSelectedWorldId(null);
-                            setModal('expeditions');
-                          }}
-                        >
-                          <span className="deficit-need-group">
-                            <span>Need</span>
-                            {missingResources.map((m) => (
-                              <span key={m.key} className="deficit-res-item">
-                                <GameIcon id={RESOURCE_META[m.key].icon} size={14} /> {m.missing}
-                              </span>
-                            ))}
-                          </span>
-                          <span className="deficit-play-pill">
-                            <span>Play Battle</span>
-                            <svg
-                              className="cta-arrow-icon"
-                              viewBox="0 0 18 14"
-                              width="16"
-                              height="13"
-                              aria-hidden="true"
-                            >
-                              <path
-                                d="M1.8 3.1 5.4 7l-3.6 3.9M6.2 7h9.2M11.6 2.8 15.8 7l-4.2 4.2"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2.1"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
-                            </svg>
-                          </span>
-                        </button>
-                      );
-                    })()}
-                  </>
-                ) : (
-                  <div className="hud-pill gold" style={{ marginTop: 6 }}>
-                    ★ Max Citadel Tier Reached
+                {selectedBuilding === 'treasury' && (
+                  <div className="segmented-toggle treasury-drawer-tabs" role="tablist" aria-label="Royal Treasury views">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={treasuryTab === 'upgrade'}
+                      className={`seg-btn ${treasuryTab === 'upgrade' ? 'active' : ''}`}
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setTreasuryTab('upgrade');
+                      }}
+                    >
+                      Upgrade
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={treasuryTab === 'trader'}
+                      className={`seg-btn ${treasuryTab === 'trader' ? 'active' : ''}`}
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setTreasuryTab('trader');
+                      }}
+                    >
+                      Royal Trader
+                    </button>
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  className="building-tiers-toggle"
-                  onClick={() => setShowAllLevels((prev) => !prev)}
-                >
-                  <span>{showAllLevels ? 'Hide All Levels (1–5)' : 'View All Levels (1–5)'}</span>
-                  <span>{showAllLevels ? '▴' : '▾'}</span>
-                </button>
-
-                {showAllLevels && (
-                  <div className="building-tiers-list">
-                    {bDef.levelDescriptions.map((desc, idx) => {
-                      const tier = idx + 1;
-                      const stateClass =
-                        tier === bLevel
-                          ? 'tier-current'
-                          : tier < bLevel
-                          ? 'tier-unlocked'
-                          : 'tier-locked';
-                      const statusIcon =
-                        tier === bLevel ? (
-                          '★'
-                        ) : tier < bLevel ? (
-                          '✓'
-                        ) : (
-                          <GameIcon id="lock" size={11} />
+                {selectedBuilding === 'treasury' && treasuryTab === 'trader' ? (
+                  <div className="royal-trader-panel">
+                    <div className="muted-text" style={{ fontSize: 11.5, marginBottom: 6 }}>
+                      Exchange surplus materials at the Royal Treasury.
+                    </div>
+                    <div className="royal-trader-list">
+                      {ROYAL_TRADER_OFFERS.map((offer) => {
+                        const have = save.resources[offer.costKey];
+                        const canTrade1 = have >= offer.costAmount;
+                        const canTrade5 = have >= offer.costAmount * 5;
+                        return (
+                          <div key={offer.id} className="royal-trader-row">
+                            <div className="royal-trader-info">
+                              <div className="royal-trader-label">{offer.label}</div>
+                              <div className="royal-trader-exchange">
+                                <span
+                                  className={`cost-chip trader-chip ${canTrade1 ? '' : 'missing'}`}
+                                  title={`${offer.costAmount.toLocaleString()} ${RESOURCE_META[offer.costKey].label} (Have ${have.toLocaleString()})`}
+                                >
+                                  <GameIcon id={RESOURCE_META[offer.costKey].icon} size={13} />
+                                  <span>{offer.costAmount.toLocaleString()}</span>
+                                </span>
+                                <span className="trader-arrow" aria-hidden="true">→</span>
+                                <span
+                                  className="cost-chip trader-chip gain"
+                                  title={`+${offer.gainAmount.toLocaleString()} ${RESOURCE_META[offer.gainKey].label}`}
+                                >
+                                  <GameIcon id={RESOURCE_META[offer.gainKey].icon} size={13} />
+                                  <span>+{offer.gainAmount.toLocaleString()}</span>
+                                </span>
+                              </div>
+                            </div>
+                            <div className="royal-trader-btns">
+                              <button
+                                type="button"
+                                className="btn btn-primary trader-trade-btn"
+                                disabled={!canTrade1}
+                                title={`Trade ${offer.costAmount.toLocaleString()} ${RESOURCE_META[offer.costKey].label} for ${offer.gainAmount.toLocaleString()} ${RESOURCE_META[offer.gainKey].label}`}
+                                onClick={() => onTradeResource?.(offer.id, 1)}
+                              >
+                                1×
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-green trader-trade-btn"
+                                disabled={!canTrade5}
+                                title={`Trade ${(offer.costAmount * 5).toLocaleString()} ${RESOURCE_META[offer.costKey].label} for ${(offer.gainAmount * 5).toLocaleString()} ${RESOURCE_META[offer.gainKey].label}`}
+                                onClick={() => onTradeResource?.(offer.id, 5)}
+                              >
+                                5×
+                              </button>
+                            </div>
+                          </div>
                         );
-                      const cleanDesc = stripLevelPrefix(desc);
-                      return (
-                        <div key={tier} className={`building-tier-row ${stateClass}`}>
-                          <span className="tier-badge">
-                            {statusIcon} Lv.{tier}
-                          </span>
-                          <span className="tier-text">{cleanDesc}</span>
-                        </div>
-                      );
-                    })}
+                      })}
+                    </div>
                   </div>
+                ) : (
+                  <>
+                    <div className="muted-text" style={{ color: '#f5e8c9', marginBottom: 4 }}>
+                      {stripLevelPrefix(bDef.levelDescriptions[bLevel - 1])}
+                    </div>
+
+                    {bNextCost ? (
+                      <>
+                        <div className="muted-text" style={{ color: '#9ee8b5', display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <img
+                            src={`./sprites/${getCastleBuildingSpriteKey(selectedBuilding, bLevel + 1)}.webp`}
+                            alt="Next tier preview"
+                            style={{ width: 26, height: 26, objectFit: 'contain', borderRadius: 6, background: 'rgba(255,255,255,0.06)' }}
+                          />
+                          <span>Next: {stripLevelPrefix(bDef.levelDescriptions[bLevel])}</span>
+                        </div>
+                        <div className="cost-row">
+                          {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                            .filter((k) => bNextCost[k] > 0)
+                            .map((k) => {
+                              const enough = save.resources[k] >= bNextCost[k];
+                              return (
+                                <span
+                                  key={k}
+                                  className={`cost-chip ${enough ? '' : 'missing'}`}
+                                  title={`${RESOURCE_META[k].label}: ${save.resources[k].toLocaleString()} / ${bNextCost[k].toLocaleString()}`}
+                                >
+                                  <GameIcon id={RESOURCE_META[k].icon} size={15} /> {bNextCost[k].toLocaleString()}
+                                </span>
+                              );
+                            })}
+                        </div>
+                        {bAffordable ? (
+                          <button
+                            className="btn btn-green"
+                            style={{ width: '100%' }}
+                            onClick={() => onUpgradeBuilding(selectedBuilding)}
+                          >
+                            Upgrade
+                          </button>
+                        ) : (() => {
+                          const missingResources = (['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                            .map((k) => ({ key: k, missing: Math.max(0, bNextCost[k] - save.resources[k]) }))
+                            .filter((m) => m.missing > 0);
+                          return (
+                            <button
+                              type="button"
+                              className="btn btn-deficit-cta"
+                              onClick={() => {
+                                onDismissLockedFaction?.();
+                                onSelectFactionHall?.(null);
+                                setSelectedWorldId(null);
+                                setModal('expeditions');
+                              }}
+                            >
+                              <span className="deficit-need-group">
+                                <span>Need</span>
+                                {missingResources.map((m) => (
+                                  <span key={m.key} className="deficit-res-item">
+                                    <GameIcon id={RESOURCE_META[m.key].icon} size={14} /> {m.missing.toLocaleString()}
+                                  </span>
+                                ))}
+                              </span>
+                              <span className="deficit-play-pill">
+                                <span>Play Battle</span>
+                                <svg
+                                  className="cta-arrow-icon"
+                                  viewBox="0 0 18 14"
+                                  width="16"
+                                  height="13"
+                                  aria-hidden="true"
+                                >
+                                  <path
+                                    d="M1.8 3.1 5.4 7l-3.6 3.9M6.2 7h9.2M11.6 2.8 15.8 7l-4.2 4.2"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2.1"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                              </span>
+                            </button>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      <div className="hud-pill gold" style={{ marginTop: 6 }}>
+                        ★ Max Citadel Tier Reached
+                      </div>
+                    )}
+
+                    {selectedBuilding === 'keep' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary keep-museum-cta"
+                        onClick={() => {
+                          soundEngine.playUiTap('modal_open');
+                          setMuseumTab('relics');
+                          setModal('museum');
+                        }}
+                      >
+                        <GameIcon id="trophy" size={16} />
+                        <span>Open Royal Museum</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      className="building-tiers-toggle"
+                      onClick={() => setShowAllLevels((prev) => !prev)}
+                    >
+                      <span>{showAllLevels ? 'Hide All Levels (1–5)' : 'View All Levels (1–5)'}</span>
+                      <span>{showAllLevels ? '▴' : '▾'}</span>
+                    </button>
+
+                    {showAllLevels && (
+                      <div className="building-tiers-list">
+                        {bDef.levelDescriptions.map((desc, idx) => {
+                          const tier = idx + 1;
+                          const stateClass =
+                            tier === bLevel
+                              ? 'tier-current'
+                              : tier < bLevel
+                              ? 'tier-unlocked'
+                              : 'tier-locked';
+                          const statusIcon =
+                            tier === bLevel ? (
+                              '★'
+                            ) : tier < bLevel ? (
+                              '✓'
+                            ) : (
+                              <GameIcon id="lock" size={11} />
+                            );
+                          const cleanDesc = stripLevelPrefix(desc);
+                          return (
+                            <div key={tier} className={`building-tier-row ${stateClass}`}>
+                              <span className="tier-badge">
+                                {statusIcon} Lv.{tier}
+                              </span>
+                              <span className="tier-text">{cleanDesc}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
                 )}
               </>
             )}
           </div>
-        ) : selectedLockedFaction ? (() => {
+        ) : selectedFactionHall ? (() => {
+          const fDefHall = FACTION_DEFS[selectedFactionHall];
+          const masteryDef = FACTION_MASTERY_DEFS[selectedFactionHall];
+          const masteryLv = save.factionMasteryLevels?.[selectedFactionHall] ?? 1;
+          const nextCost =
+            masteryLv < masteryDef.maxLevel ? masteryDef.upgradeCosts[masteryLv - 1] : null;
+          const affordable = nextCost ? canAfford(save.resources, nextCost) : false;
+          const factionAscended = ASCENDED_PERK_DEFS.filter(
+            (p) => p.factionId === selectedFactionHall || p.secondaryFactionId === selectedFactionHall
+          );
+          const discoveredSet = new Set(save.discoveredAscendedIds ?? []);
+          const prestigeCardId = PRESTIGE_HALL_CARDS[selectedFactionHall];
+          const prestigeDef = CARD_DEFS[prestigeCardId];
+          const prestigeUnlocked =
+            masteryLv >= 4 || save.unlockedCards.includes(prestigeCardId);
+
+          return (
+            <div className={`card-panel building-drawer faction-hall-drawer faction-frame-${selectedFactionHall} pointer-auto`}>
+              <div className="building-header">
+                <div
+                  className="faction-hall-icon-box"
+                  style={{ borderColor: fDefHall.accentColor }}
+                >
+                  <GameIcon id={fDefHall.icon} size={32} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <h3 className="title-serif" style={{ fontSize: 16, color: fDefHall.textColor }}>
+                    {masteryDef.hallName}
+                  </h3>
+                  <div className="muted-text">
+                    Mastery Lv.{masteryLv}/{masteryDef.maxLevel} · {masteryDef.passiveName}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-close"
+                  onClick={() => {
+                    soundEngine.playUiTap('modal_close');
+                    onSelectFactionHall?.(null);
+                  }}
+                  aria-label="Close faction hall details"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="faction-hall-scroll">
+                <div className="muted-text" style={{ color: '#f5e8c9', marginBottom: 6 }}>
+                  {stripLevelPrefix(masteryDef.levelDescriptions[masteryLv - 1])}
+                </div>
+
+                {nextCost ? (
+                  <div className="faction-hall-upgrade-box">
+                    <div className="muted-text" style={{ color: '#9ee8b5', fontSize: 11.5 }}>
+                      Next (Lv.{masteryLv + 1}): {stripLevelPrefix(masteryDef.levelDescriptions[masteryLv])}
+                    </div>
+                    <div className="cost-row">
+                      {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                        .filter((k) => nextCost[k] > 0)
+                        .map((k) => {
+                          const enough = save.resources[k] >= nextCost[k];
+                          return (
+                            <span
+                              key={k}
+                              className={`cost-chip ${enough ? '' : 'missing'}`}
+                              title={`${RESOURCE_META[k].label}: ${save.resources[k].toLocaleString()} / ${nextCost[k].toLocaleString()}`}
+                            >
+                              <GameIcon id={RESOURCE_META[k].icon} size={14} /> {nextCost[k].toLocaleString()}
+                            </span>
+                          );
+                        })}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-green"
+                      disabled={!affordable}
+                      onClick={() => onUpgradeFactionMastery?.(selectedFactionHall)}
+                    >
+                      Upgrade to Lv.{masteryLv + 1}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="hud-pill gold faction-hall-max-badge">
+                    ★ MAX LEVEL (Lv.5/5)
+                  </div>
+                )}
+
+                <div className="faction-hall-section-title">Mastery Roadmap (Lv.1–5)</div>
+                <div className="building-tiers-list">
+                  {masteryDef.levelDescriptions.map((desc, idx) => {
+                    const tier = idx + 1;
+                    const stateClass =
+                      tier === masteryLv
+                        ? 'tier-current'
+                        : tier < masteryLv
+                        ? 'tier-unlocked'
+                        : 'tier-locked';
+                    const statusIcon =
+                      tier === masteryLv ? (
+                        '★'
+                      ) : tier < masteryLv ? (
+                        '✓'
+                      ) : (
+                        <GameIcon id="lock" size={11} />
+                      );
+                    return (
+                      <div key={tier} className={`building-tier-row ${stateClass}`}>
+                        <span className="tier-badge">
+                          {statusIcon} Lv.{tier}
+                        </span>
+                        <span className="tier-text">{stripLevelPrefix(desc)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {prestigeDef && (
+                  <div
+                    className={`castle-hall-prestige-preview faction-frame-${selectedFactionHall} ${
+                      prestigeUnlocked ? 'is-unlocked' : ''
+                    }`}
+                  >
+                    <CardPortrait cardId={prestigeCardId} size={40} />
+                    <div className="castle-hall-prestige-info">
+                      <div className="castle-hall-prestige-name">{prestigeDef.name}</div>
+                      <div className="muted-text" style={{ fontSize: 11 }}>
+                        {prestigeDef.manaCost} Mana · {prestigeDef.roleTag}
+                      </div>
+                    </div>
+                    <span
+                      className={`castle-hall-prestige-status ${
+                        prestigeUnlocked ? 'is-unlocked' : ''
+                      }`}
+                    >
+                      {prestigeUnlocked ? '✓ UNLOCKED' : 'UNLOCKS AT LV.4'}
+                    </span>
+                  </div>
+                )}
+
+                <div className="faction-hall-section-title">
+                  Ascended Discovery Checklist ({factionAscended.filter((p) => discoveredSet.has(p.id)).length}/{factionAscended.length})
+                </div>
+                <div className="faction-ascended-checklist">
+                  {factionAscended.map((perk) => {
+                    const discovered = discoveredSet.has(perk.id);
+                    return (
+                      <div
+                        key={perk.id}
+                        className={`faction-ascended-item ${discovered ? 'is-discovered' : ''}`}
+                      >
+                        <GameIcon id={perk.icon} size={16} />
+                        <div className="faction-ascended-copy">
+                          <div className="faction-ascended-top">
+                            <strong>{perk.name}</strong>
+                            <span className="faction-ascended-combo">{perk.comboLabel}</span>
+                          </div>
+                          <div className="muted-text" style={{ fontSize: 10.5 }}>
+                            {discovered ? renderHighlightedDecreeDesc(perk.desc) : 'Undiscovered — reach tree points in battle'}
+                          </div>
+                        </div>
+                        <span className={`faction-ascended-status ${discovered ? 'is-done' : ''}`}>
+                          {discovered ? '✓' : '—'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-primary faction-hall-cards-btn"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_open');
+                  setDeckFilterTab(selectedFactionHall);
+                  onSelectFactionHall?.(null);
+                  onOpenCardsModal?.();
+                  setModal('cards');
+                }}
+              >
+                <GameIcon id="cards" size={16} />
+                <span>View {fDefHall.name} Cards</span>
+              </button>
+            </div>
+          );
+        })() : selectedLockedFaction ? (() => {
           const lockedDef = FACTION_DEFS[selectedLockedFaction];
           return (
             <div className="card-panel building-drawer pointer-auto">
@@ -1183,6 +1610,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
             onClick={() => {
               soundEngine.playUiTap('modal_open');
               onDismissLockedFaction?.();
+              onSelectFactionHall?.(null);
               onOpenCardsModal?.();
               setModal('cards');
             }}
@@ -1198,6 +1626,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
             onClick={() => {
               soundEngine.playUiTap('modal_open');
               onDismissLockedFaction?.();
+              onSelectFactionHall?.(null);
               onOpenArmoryModal?.();
               setHeroesSubView('heroes');
               setModal('armory');
@@ -1209,10 +1638,27 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
             )}
           </button>
           <button
+            className="btn dock-btn-rel"
+            disabled={Boolean(startingExpedition)}
+            onClick={() => {
+              soundEngine.playUiTap('modal_open');
+              onDismissLockedFaction?.();
+              onSelectFactionHall?.(null);
+              setMuseumTab('relics');
+              setModal('museum');
+            }}
+          >
+            <GameIcon id="trophy" size={18} /> Museum
+            {hasActionableMuseum && (
+              <span className="dock-action-pip" aria-label="Relic slot or upgrade available" />
+            )}
+          </button>
+          <button
             className={`btn btn-primary dock-btn-rel ${isFirstBattle ? 'is-ftue-pulse' : ''}`}
             disabled={Boolean(startingExpedition)}
             onClick={() => {
               onDismissLockedFaction?.();
+              onSelectFactionHall?.(null);
               if (isDeckIncomplete) {
                 soundEngine.playDeny();
                 setShowIncompleteDeckPrompt(true);
@@ -1849,8 +2295,12 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                   return def.manaCost;
                 case 'hp':
                   return def.kind === 'spell' ? null : tel.totalHp;
+                case 'armor':
+                  return def.kind === 'spell' || tel.armorPct <= 0 ? null : tel.armorPct;
+                case 'effHp':
+                  return def.kind === 'spell' ? null : tel.effectiveHp;
                 case 'dps':
-                  return tel.dps;
+                  return tel.isSapper ? tel.totalDmg : tel.dps;
                 case 'dmg':
                   return tel.isNonCombatBuilding ? null : tel.totalDmg;
                 case 'atkSpd':
@@ -1887,7 +2337,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               const fOk = save.unlockedFactions.includes(d.faction);
               const uOk = fOk && save.unlockedCards.includes(id);
               const lv = save.cardLevels[id] ?? 1;
-              const nCost = lv < 5 ? d.upgradeCosts[lv - 1] : null;
+              const nCost = lv < 5 ? getCardUpgradeCostWithDiscount(id, lv, save) : null;
               const wcOk = lv < maxCardLevelByWC;
               const canUp =
                 uOk &&
@@ -2288,13 +2738,17 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     };
 
                     const dmgRowLabel =
-                      telA.isHealer && (!telB || telB.isHealer)
+                      telA.isSapper || telB?.isSapper
+                        ? 'Blast DMG'
+                        : telA.isHealer && (!telB || telB.isHealer)
                         ? 'Heal'
                         : telA.isHealer || telB?.isHealer
                         ? 'DMG/Heal'
                         : 'DMG';
                     const dpsRowLabel =
-                      telA.isHealer && (!telB || telB.isHealer)
+                      telA.isSapper || telB?.isSapper
+                        ? 'DPS/Blast'
+                        : telA.isHealer && (!telB || telB.isHealer)
                         ? 'HPS'
                         : telA.isHealer || telB?.isHealer
                         ? 'DPS/HPS'
@@ -2319,6 +2773,43 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         delta:
                           defA.kind !== 'spell' && defB && telB && defB.kind !== 'spell'
                             ? formatDelta(telA.totalHp, telB.totalHp)
+                            : null,
+                      },
+                      {
+                        label: 'Armor %',
+                        valA: telA.armorDisplay,
+                        valB: telB ? telB.armorDisplay : '—',
+                        delta:
+                          defA.kind !== 'spell' &&
+                          defB &&
+                          telB &&
+                          defB.kind !== 'spell' &&
+                          (telA.armorPct > 0 || telB.armorPct > 0)
+                            ? formatDelta(
+                                Math.round(telA.armorPct * 100),
+                                Math.round(telB.armorPct * 100),
+                                false,
+                                0,
+                                '%'
+                              )
+                            : null,
+                      },
+                      {
+                        label: 'Eff. HP',
+                        valA: telA.effHpDisplay,
+                        valB: telB ? telB.effHpDisplay : '—',
+                        delta:
+                          defA.kind !== 'spell' && defB && telB && defB.kind !== 'spell'
+                            ? formatDelta(telA.effectiveHp, telB.effectiveHp)
+                            : null,
+                      },
+                      {
+                        label: 'HP/Mana',
+                        valA: telA.hpPerManaDisplay,
+                        valB: telB ? telB.hpPerManaDisplay : '—',
+                        delta:
+                          defA.kind !== 'spell' && defB && telB && defB.kind !== 'spell'
+                            ? formatDelta(telA.hpPerMana, telB.hpPerMana)
                             : null,
                       },
                       {
@@ -2455,7 +2946,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     const inDeck = save.equippedDeck.includes(cardId);
                     const tel = getCardTelemetry(cardId, level);
                     const { stats } = tel;
-                    const nextCost = level < 5 ? def.upgradeCosts[level - 1] : null;
+                    const nextCost = level < 5 ? getCardUpgradeCostWithDiscount(cardId, level, save) : null;
                     const unlockCost = def.unlockCost;
                     const wcLocked = level >= maxCardLevelByWC && level < 5;
                     const canAffordUpgrade =
@@ -2491,13 +2982,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
 
                           <div className="shop-card-portrait-wrap">
                             <span className="shop-card-mana" title={`Mana Cost: ${def.manaCost}`}>
-                              {def.manaCost}
-                            </span>
-                            <span
-                              className={`faction-crest-micro faction-${def.faction}`}
-                              aria-hidden="true"
-                            >
-                              <GameIcon id={cardFaction.icon} size={11} />
+                              <FactionManaBadge faction={def.faction} cost={def.manaCost} size={23} />
                             </span>
                             {stats.spawnCount > 1 && (
                               <span className="shop-card-count-badge" title={`Spawns ${stats.spawnCount}`}>
@@ -2566,7 +3051,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             title={def.roleTag}
                             aria-label={def.roleTag}
                           >
-                            <GameIcon id={roleIconId} size={14} />
+                            <GameIcon id={roleIconId} size={13} />
+                            <span>{getShortRoleLabel(def)}</span>
                           </span>
                           {showInlineFaction && (
                             <span
@@ -2587,10 +3073,24 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             <span className="shop-stat-item">
                               <GameIcon id="heart" size={13} /> {tel.hpDisplay}
                             </span>
-                            <span className="shop-stat-item">
-                              <GameIcon id={def.isHealer ? 'heal_gold' : 'swords'} size={13} />{' '}
-                              {tel.dpsDisplay} {tel.dpsLabel}
-                            </span>
+                            {tel.isSapper ? (
+                              <span className="shop-stat-item">
+                                <GameIcon id="blast" size={13} /> {tel.dmgDisplay} Blast
+                              </span>
+                            ) : (
+                              <span className="shop-stat-item">
+                                <GameIcon id={def.isHealer ? 'heal_gold' : 'swords'} size={13} />{' '}
+                                {tel.dpsDisplay} {tel.dpsLabel}
+                              </span>
+                            )}
+                            {tel.armorPct > 0 && (
+                              <span
+                                className="shop-armor-chip"
+                                title={`Armor: ${tel.armorDisplay} · Effective HP: ${tel.effHpDisplay}`}
+                              >
+                                <GameIcon id="shield" size={11} /> {Math.round(tel.armorPct * 100)}% Arm
+                              </span>
+                            )}
                           </div>
                         ) : def.kind === 'building' ? (
                           <div className="shop-card-stats">
@@ -2607,6 +3107,14 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             ) : (
                               <span className="shop-stat-item">
                                 <GameIcon id="bolt" size={13} /> {def.buildingPulseInterval ?? 2}s
+                              </span>
+                            )}
+                            {tel.armorPct > 0 && (
+                              <span
+                                className="shop-armor-chip"
+                                title={`Armor: ${tel.armorDisplay} · Effective HP: ${tel.effHpDisplay}`}
+                              >
+                                <GameIcon id="shield" size={11} /> {Math.round(tel.armorPct * 100)}% Arm
                               </span>
                             )}
                           </div>
@@ -2641,7 +3149,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
 
                         {/* Action Row */}
                         <div className="shop-card-actions" onClick={(e) => e.stopPropagation()}>
-                          {!factionUnlocked ? (
+                          {!unlocked && def.requiresHallLevel === 4 ? (
+                            <div className="shop-card-locked-note">
+                              <GameIcon id="lock" size={12} /> Unlocks at {FACTION_MASTERY_DEFS[def.faction].hallName} Lv.4
+                            </div>
+                          ) : !factionUnlocked ? (
                             <div className="shop-card-locked-note">
                               <GameIcon id="lock" size={12} /> Unlock {cardFaction.name} first
                             </div>
@@ -2654,11 +3166,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             >
                               <span>Unlock ·</span>
                               <GameIcon id={RESOURCE_META.coins.icon} size={13} />
-                              <span>{unlockCost.coins}</span>
+                              <span>{unlockCost.coins.toLocaleString()}</span>
                               {unlockCost.gems > 0 && (
                                 <>
                                   <GameIcon id={RESOURCE_META.gems.icon} size={13} />
-                                  <span>{unlockCost.gems}</span>
+                                  <span>{unlockCost.gems.toLocaleString()}</span>
                                 </>
                               )}
                             </button>
@@ -2689,6 +3201,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               { key: 'name', label: 'Card' },
                               { key: 'mana', label: 'Mana' },
                               { key: 'hp', label: 'HP' },
+                              { key: 'armor', label: 'Armor' },
+                              { key: 'effHp', label: 'Eff. HP' },
                               { key: 'dps', label: 'DPS/HPS' },
                               { key: 'dmg', label: 'DMG/Heal' },
                               { key: 'atkSpd', label: 'Atk Spd' },
@@ -2727,7 +3241,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           const level = save.cardLevels[cardId] ?? 1;
                           const inDeck = save.equippedDeck.includes(cardId);
                           const tel = getCardTelemetry(cardId, level);
-                          const nextCost = level < 5 ? def.upgradeCosts[level - 1] : null;
+                          const nextCost = level < 5 ? getCardUpgradeCostWithDiscount(cardId, level, save) : null;
                           const unlockCost = def.unlockCost;
                           const wcLocked = level >= maxCardLevelByWC && level < 5;
                           const canAffordUpgrade =
@@ -2803,10 +3317,15 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                 <span className="stats-mana-pill">{def.manaCost}</span>
                               </td>
                               <td className="stats-num-cell">{tel.hpDisplay}</td>
+                              <td className="stats-num-cell">{tel.armorDisplay}</td>
+                              <td className="stats-num-cell">{tel.effHpDisplay}</td>
                               <td className="stats-num-cell" title={tel.dpsLabel}>
                                 {tel.dpsDisplay}
                                 {tel.isHealer && tel.dps !== null && (
                                   <span className="stats-healer-tag"> HPS</span>
+                                )}
+                                {tel.isSapper && (
+                                  <span className="stats-healer-tag"> Blast</span>
                                 )}
                               </td>
                               <td className="stats-num-cell" title={tel.dmgLabel}>
@@ -2814,13 +3333,20 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                 {tel.isHealer && (
                                   <span className="stats-healer-tag"> Heal</span>
                                 )}
+                                {tel.isSapper && (
+                                  <span className="stats-healer-tag"> Blast</span>
+                                )}
                               </td>
                               <td className="stats-num-cell">{tel.atkSpdDisplay}</td>
                               <td className="stats-num-cell">{tel.speedDisplay}</td>
                               <td className="stats-num-cell">{tel.rangeDisplay}</td>
                               <td onClick={(e) => e.stopPropagation()}>
                                 <div className="stats-actions-cell">
-                                  {!factionUnlocked ? (
+                                  {!unlocked && def.requiresHallLevel === 4 ? (
+                                    <span className="stats-locked-note">
+                                      <GameIcon id="lock" size={11} /> Unlocks at {FACTION_MASTERY_DEFS[def.faction].hallName} Lv.4
+                                    </span>
+                                  ) : !factionUnlocked ? (
                                     <span className="stats-locked-note">
                                       <GameIcon id="lock" size={11} /> {cardFaction.name}
                                     </span>
@@ -2831,7 +3357,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                       disabled={!canAffordUnlock}
                                       onClick={() => onUnlockCard(cardId)}
                                     >
-                                      Unlock {unlockCost.coins}
+                                      Unlock {unlockCost.coins.toLocaleString()}
                                     </button>
                                   ) : (
                                     <>
@@ -2850,7 +3376,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                           disabled={wcLocked || !canAffordUpgrade}
                                           onClick={() => onUpgradeCard(cardId)}
                                         >
-                                          {wcLocked ? `College Lv.${level}` : `Up ${nextCost.coins}`}
+                                          {wcLocked ? `College Lv.${level}` : `Up ${nextCost.coins.toLocaleString()}`}
                                         </button>
                                       ) : (
                                         <span className="cost-chip shop-card-max-chip">★ MAX</span>
@@ -2894,7 +3420,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       const inDeck = save.equippedDeck.includes(cardId);
                       const tel = getCardTelemetry(cardId, level);
                       const { stats } = tel;
-                      const nextCost = level < 5 ? def.upgradeCosts[level - 1] : null;
+                      const nextCost = level < 5 ? getCardUpgradeCostWithDiscount(cardId, level, save) : null;
                       const unlockCost = def.unlockCost;
                       const wcLocked = level >= maxCardLevelByWC && level < 5;
                       const canAffordUpgrade =
@@ -2920,13 +3446,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           <div className="stats-mobile-head">
                             <div className="shop-card-portrait-wrap">
                               <span className="shop-card-mana" title={`Mana Cost: ${def.manaCost}`}>
-                                {def.manaCost}
-                              </span>
-                              <span
-                                className={`faction-crest-micro faction-${def.faction}`}
-                                aria-hidden="true"
-                              >
-                                <GameIcon id={cardFaction.icon} size={10} />
+                                <FactionManaBadge faction={def.faction} cost={def.manaCost} size={23} />
                               </span>
                               {stats.spawnCount > 1 && (
                                 <span className="shop-card-count-badge">×{stats.spawnCount}</span>
@@ -3004,6 +3524,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           <div className="stats-mobile-strip">
                             <span>Mana <strong>{def.manaCost}</strong></span>
                             <span>HP <strong>{tel.hpDisplay}</strong></span>
+                            <span>Armor <strong>{tel.armorDisplay}</strong></span>
+                            <span>Eff. HP <strong>{tel.effHpDisplay}</strong></span>
                             <span>{tel.dpsLabel} <strong>{tel.dpsDisplay}</strong></span>
                             <span>{tel.dmgLabel} <strong>{tel.dmgDisplay}</strong></span>
                             <span>Atk Spd <strong>{tel.atkSpdDisplay}</strong></span>
@@ -3038,7 +3560,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           )}
 
                           <div className="shop-card-actions" onClick={(e) => e.stopPropagation()}>
-                            {!factionUnlocked ? (
+                            {!unlocked && def.requiresHallLevel === 4 ? (
+                              <div className="shop-card-locked-note">
+                                <GameIcon id="lock" size={12} /> Unlocks at {FACTION_MASTERY_DEFS[def.faction].hallName} Lv.4
+                              </div>
+                            ) : !factionUnlocked ? (
                               <div className="shop-card-locked-note">
                                 <GameIcon id="lock" size={12} /> Unlock {cardFaction.name} first
                               </div>
@@ -3051,11 +3577,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               >
                                 <span>Unlock ·</span>
                                 <GameIcon id={RESOURCE_META.coins.icon} size={13} />
-                                <span>{unlockCost.coins}</span>
+                                <span>{unlockCost.coins.toLocaleString()}</span>
                                 {unlockCost.gems > 0 && (
                                   <>
                                     <GameIcon id={RESOURCE_META.gems.icon} size={13} />
-                                    <span>{unlockCost.gems}</span>
+                                    <span>{unlockCost.gems.toLocaleString()}</span>
                                   </>
                                 )}
                               </button>
@@ -3082,11 +3608,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                       <>
                                         <span>Upgrade</span>
                                         <GameIcon id={RESOURCE_META.coins.icon} size={12} />
-                                        <span>{nextCost.coins}</span>
+                                        <span>{nextCost.coins.toLocaleString()}</span>
                                         {nextCost.gems > 0 && (
                                           <>
                                             <GameIcon id={RESOURCE_META.gems.icon} size={12} />
-                                            <span>{nextCost.gems}</span>
+                                            <span>{nextCost.gems.toLocaleString()}</span>
                                           </>
                                         )}
                                       </>
@@ -3118,7 +3644,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               const inDeck = save.equippedDeck.includes(cardInfoId);
               const tel = getCardTelemetry(cardInfoId, level);
               const nextTel = !isMaxLevel ? getCardTelemetry(cardInfoId, level + 1) : null;
-              const nextCost = !isMaxLevel ? def.upgradeCosts[level - 1] : null;
+              const baseCost = !isMaxLevel ? def.upgradeCosts[level - 1] : null;
+              const nextCost = !isMaxLevel
+                ? getCardUpgradeCostWithDiscount(cardInfoId, level, save)
+                : null;
+              const isDiscounted = Boolean(baseCost && nextCost && nextCost.coins < baseCost.coins);
               const unlockCost = def.unlockCost;
               const wcLocked = level >= maxCardLevelByWC && !isMaxLevel;
               const canAffordUpgrade =
@@ -3175,6 +3705,31 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             ? `${nextTel.perModelHp} × ${nextTel.unitCount}`
                             : undefined,
                         deltaText: nextTel ? fmtDelta(tel.totalHp, nextTel.totalHp) : null,
+                      },
+                      ...(tel.armorPct > 0 || (nextTel?.armorPct ?? 0) > 0
+                        ? [
+                            {
+                              label: 'Armor',
+                              curVal: tel.armorDisplay,
+                              nextVal: nextTel?.armorDisplay,
+                              deltaText: nextTel
+                                ? fmtDelta(
+                                    Math.round(tel.armorPct * 100),
+                                    Math.round(nextTel.armorPct * 100),
+                                    0,
+                                    '%'
+                                  )
+                                : null,
+                            },
+                          ]
+                        : []),
+                      {
+                        label: 'Eff. HP',
+                        curVal: tel.effHpDisplay,
+                        nextVal: nextTel?.effHpDisplay,
+                        deltaText: nextTel
+                          ? fmtDelta(tel.effectiveHp, nextTel.effectiveHp)
+                          : null,
                       },
                     ]
                   : []),
@@ -3284,9 +3839,17 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                         <CardPortrait cardId={cardInfoId} size={52} />
                         <div style={{ minWidth: 0 }}>
-                          <h3 className="title-serif" style={{ color: 'var(--gold)' }}>
-                            {def.name}
-                          </h3>
+                          <div className="card-detail-title-row">
+                            <FactionManaBadge
+                              faction={def.faction}
+                              cost={def.manaCost}
+                              size={26}
+                              className="card-detail-mana-badge"
+                            />
+                            <h3 className="title-serif" style={{ color: 'var(--gold)' }}>
+                              {def.name}
+                            </h3>
+                          </div>
                           <div className="card-detail-sub-row">
                             <span
                               className="card-detail-faction-chip"
@@ -3389,7 +3952,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     </div>
 
                     <div className="popup-footer card-detail-footer">
-                      {!factionUnlocked ? (
+                      {!unlocked && def.requiresHallLevel === 4 ? (
+                        <div className="shop-card-locked-note" style={{ flex: 1 }}>
+                          <GameIcon id="lock" size={12} /> Unlocks at {FACTION_MASTERY_DEFS[def.faction].hallName} Lv.4
+                        </div>
+                      ) : !factionUnlocked ? (
                         <div className="shop-card-locked-note" style={{ flex: 1 }}>
                           <GameIcon id="lock" size={12} /> Unlock {cardFaction.name} first
                         </div>
@@ -3403,11 +3970,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         >
                           <span>Unlock ·</span>
                           <GameIcon id={RESOURCE_META.coins.icon} size={13} />
-                          <span>{unlockCost.coins}</span>
+                          <span>{unlockCost.coins.toLocaleString()}</span>
                           {unlockCost.gems > 0 && (
                             <>
                               <GameIcon id={RESOURCE_META.gems.icon} size={13} />
-                              <span>{unlockCost.gems}</span>
+                              <span>{unlockCost.gems.toLocaleString()}</span>
                             </>
                           )}
                         </button>
@@ -3436,11 +4003,19 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                 <>
                                   <span>Upgrade</span>
                                   <GameIcon id={RESOURCE_META.coins.icon} size={13} />
-                                  <span>{nextCost.coins}</span>
+                                  <span>{nextCost.coins.toLocaleString()}</span>
+                                  {isDiscounted && (
+                                    <span
+                                      className="card-discount-badge"
+                                      title={`${FACTION_MASTERY_DEFS[def.faction].hallName} Lv.2+ (-15% Coins)`}
+                                    >
+                                      -15%
+                                    </span>
+                                  )}
                                   {nextCost.gems > 0 && (
                                     <>
                                       <GameIcon id={RESOURCE_META.gems.icon} size={13} />
-                                      <span>{nextCost.gems}</span>
+                                      <span>{nextCost.gems.toLocaleString()}</span>
                                     </>
                                   )}
                                 </>
@@ -3805,6 +4380,345 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                 </div>
               </div>
             )}
+          </div>
+        );
+      })()}
+
+      {/* Royal Museum Modal (Boss Relics & Ascended Codex) */}
+      {modal === 'museum' && (() => {
+        const discoveredList = save.discoveredAscendedIds ?? [];
+        const discoveredSet = new Set(discoveredList);
+        const ownedRelicCount = RELIC_DEFS.filter((r) => (ownedRelicsMap[r.id] ?? 0) > 0).length;
+        const pityCount = save.relicPityCounter ?? 0;
+        const pureAscended = ASCENDED_PERK_DEFS.filter((p) => !p.secondaryFactionId && p.factionId);
+        const mixedAscended = ASCENDED_PERK_DEFS.filter((p) => p.secondaryFactionId || p.category === 'role');
+
+        return (
+          <div
+            className="modal-backdrop"
+            onClick={() => {
+              soundEngine.playUiTap('modal_close');
+              setModal('none');
+            }}
+          >
+            <div
+              className="modal-card museum-modal"
+              style={{ maxWidth: 900 }}
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Royal Museum"
+            >
+              <div className="modal-header museum-modal-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <GameIcon id="trophy" size={24} />
+                  <div>
+                    <h2 className="title-serif" style={{ margin: 0 }}>Royal Museum</h2>
+                    <div className="muted-text" style={{ fontSize: 12 }}>
+                      Boss Relics &amp; Ascended Decree Codex
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-close"
+                  onClick={() => {
+                    soundEngine.playUiTap('modal_close');
+                    setModal('none');
+                  }}
+                  aria-label="Close Royal Museum"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="museum-tabs-bar" role="tablist" aria-label="Royal Museum sections">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={museumTab === 'relics'}
+                  className={`btn ${museumTab === 'relics' ? 'btn-primary' : ''}`}
+                  onClick={() => {
+                    soundEngine.playUiTap('tab');
+                    setMuseumTab('relics');
+                  }}
+                >
+                  <GameIcon id="chest" size={16} />
+                  <span>Boss Relics ({ownedRelicCount}/{RELIC_DEFS.length})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={museumTab === 'codex'}
+                  className={`btn ${museumTab === 'codex' ? 'btn-primary' : ''}`}
+                  onClick={() => {
+                    soundEngine.playUiTap('tab');
+                    setMuseumTab('codex');
+                  }}
+                >
+                  <GameIcon id="scroll" size={16} />
+                  <span>Ascended Codex ({discoveredList.length}/{ASCENDED_PERK_DEFS.length})</span>
+                </button>
+              </div>
+
+              <div className="modal-scroll-body">
+                {museumTab === 'relics' ? (
+                  <div className="museum-relics-view">
+                    <div className="museum-status-banner">
+                      <div className="museum-slots-pill">
+                        <GameIcon id="crown" size={15} />
+                        <span>
+                          Equipped Slots: <strong>{equippedRelicsList.length}/{maxEquippedRelics}</strong>
+                        </span>
+                        <span className="museum-slot-note">
+                          {save.castleLevels.keep >= 4
+                            ? 'Keep Lv.4+ 3-Slot Bonus Active'
+                            : 'Keep Lv.4 expands slots 2 → 3'}
+                        </span>
+                      </div>
+                      <div
+                        className="museum-pity-pill"
+                        title="Boss War Chests in each world drop unowned Relics; 4 dry Boss clears guarantee an unowned Relic on the next Boss clear."
+                      >
+                        <GameIcon id="spark" size={14} />
+                        <span>
+                          {pityCount >= 4
+                            ? 'Next Boss Clear: Guaranteed Relic!'
+                            : `Boss Pity: ${pityCount}/4`}
+                        </span>
+                      </div>
+                    </div>
+
+                    {WORLD_ORDER.map((worldId) => {
+                      const exp = EXPEDITIONS[worldId];
+                      const worldRelics = getRelicsForWorld(worldId);
+                      const theme = WORLD_BIOME_THEME[worldId];
+                      return (
+                        <div key={worldId} className="museum-world-group">
+                          <div
+                            className="museum-world-group-head"
+                            style={{ borderColor: theme.border }}
+                          >
+                            <span style={{ color: theme.accent, fontWeight: 800 }}>
+                              {exp.name}
+                            </span>
+                            <span className="muted-text" style={{ fontSize: 11.5 }}>
+                              {worldRelics.filter((r) => (ownedRelicsMap[r.id] ?? 0) > 0).length}/{worldRelics.length} Found
+                            </span>
+                          </div>
+                          <div className="museum-relics-grid">
+                            {worldRelics.map((relic) => {
+                              const lv = ownedRelicsMap[relic.id] ?? 0;
+                              const owned = lv > 0;
+                              const equipped = equippedRelicsList.includes(relic.id);
+                              const slotsFull = equippedRelicsList.length >= maxEquippedRelics;
+                              const nextCost =
+                                owned && lv < relic.maxLevel ? relic.upgradeCosts[lv - 1] : null;
+                              const canAffordUpgrade = nextCost
+                                ? canAfford(save.resources, nextCost)
+                                : false;
+
+                              return (
+                                <div
+                                  key={relic.id}
+                                  className={`select-card museum-relic-card perk-rarity-${relic.rarity} ${
+                                    equipped ? 'active is-equipped' : ''
+                                  } ${owned ? 'is-owned' : 'is-locked'}`}
+                                >
+                                  <div className="museum-relic-head">
+                                    <div className={`relic-medallion perk-rarity-${relic.rarity}`}>
+                                      <GameIcon id={relic.icon} size={30} />
+                                    </div>
+                                    <div className="museum-relic-title-block">
+                                      <div className="museum-relic-title-row">
+                                        <strong>{relic.name}</strong>
+                                        {owned ? (
+                                          <span className="museum-relic-lv-badge">
+                                            Lv.{lv}/{relic.maxLevel}
+                                          </span>
+                                        ) : (
+                                          <span className="museum-relic-lock-badge">
+                                            <GameIcon id="lock" size={11} /> Unfound
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="museum-relic-meta-row">
+                                        <span className={`museum-rarity-tag rarity-${relic.rarity}`}>
+                                          {relic.rarity}
+                                        </span>
+                                        {equipped && (
+                                          <span className="museum-equipped-tag">✓ Equipped</span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {owned ? (
+                                    <>
+                                      <div className="muted-text museum-relic-desc">
+                                        {renderHighlightedDecreeDesc(relic.levelDescs[lv - 1])}
+                                      </div>
+                                      {nextCost && (
+                                        <div className="muted-text museum-relic-next">
+                                          <strong>Lv.{lv + 1}:</strong> {relic.levelDescs[lv]}
+                                        </div>
+                                      )}
+                                      <div className="museum-relic-actions">
+                                        <button
+                                          type="button"
+                                          className={`btn ${equipped ? 'btn-primary' : ''}`}
+                                          disabled={!equipped && slotsFull}
+                                          onClick={() => onEquipRelic?.(relic.id)}
+                                        >
+                                          {equipped
+                                            ? 'Unequip'
+                                            : slotsFull
+                                            ? `Slots Full (${maxEquippedRelics}/${maxEquippedRelics})`
+                                            : 'Equip'}
+                                        </button>
+                                        {nextCost ? (
+                                          <button
+                                            type="button"
+                                            className="btn btn-green museum-relic-upgrade-btn"
+                                            disabled={!canAffordUpgrade}
+                                            title={(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                                              .filter((k) => nextCost[k] > 0)
+                                              .map((k) => `${nextCost[k].toLocaleString()} ${RESOURCE_META[k].label}`)
+                                              .join(' · ')}
+                                            onClick={() => onUpgradeRelic?.(relic.id)}
+                                          >
+                                            <span>Upgrade</span>
+                                            {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                                              .filter((k) => nextCost[k] > 0)
+                                              .map((k) => (
+                                                <span key={k} className="relic-cost-inline">
+                                                  <GameIcon id={RESOURCE_META[k].icon} size={12} />
+                                                  <span>{nextCost[k].toLocaleString()}</span>
+                                                </span>
+                                              ))}
+                                          </button>
+                                        ) : (
+                                          <span className="cost-chip shop-card-max-chip">★ MAX</span>
+                                        )}
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <div className="muted-text museum-relic-desc" style={{ opacity: 0.85 }}>
+                                        {relic.levelDescs[0]}
+                                      </div>
+                                      <div className="museum-relic-hint">
+                                        <GameIcon id="lock" size={12} />
+                                        <span>{relic.unlockHint}</span>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="museum-codex-view">
+                    <div className="museum-status-banner">
+                      <div className="museum-slots-pill">
+                        <GameIcon id="spark" size={15} />
+                        <span>
+                          Discovered: <strong>{discoveredList.length}/{ASCENDED_PERK_DEFS.length}</strong>
+                        </span>
+                      </div>
+                      <span className="muted-text" style={{ fontSize: 11.5 }}>
+                        Reach Royal Decree tree point thresholds in battle to unlock Ascended drafts.
+                      </span>
+                    </div>
+
+                    <div className="museum-codex-section-head">
+                      Pure Faction Ascended ({pureAscended.filter((p) => discoveredSet.has(p.id)).length}/{pureAscended.length})
+                    </div>
+                    <div className="grid-2 museum-codex-grid">
+                      {pureAscended.map((perk) => {
+                        const discovered = discoveredSet.has(perk.id);
+                        const fDefCodex = perk.factionId ? FACTION_DEFS[perk.factionId] : null;
+                        return (
+                          <div
+                            key={perk.id}
+                            className={`select-card museum-codex-card ${
+                              fDefCodex ? `faction-frame-${fDefCodex.id}` : ''
+                            } ${discovered ? 'is-discovered' : 'is-undiscovered'}`}
+                          >
+                            <div className="museum-codex-card-head">
+                              <GameIcon id={perk.icon} size={22} />
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <strong style={{ color: fDefCodex ? fDefCodex.textColor : 'var(--gold)' }}>
+                                  {perk.name}
+                                </strong>
+                                <div className="museum-codex-tags">
+                                  <span className="perk-combo-chip">{perk.comboLabel}</span>
+                                  {fDefCodex && (
+                                    <span className="muted-text" style={{ fontSize: 11 }}>
+                                      {fDefCodex.name}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <span className={`museum-codex-badge ${discovered ? 'is-done' : ''}`}>
+                                {discovered ? '✓ Discovered' : 'Undiscovered'}
+                              </span>
+                            </div>
+                            <div className="muted-text" style={{ fontSize: 12 }}>
+                              {renderHighlightedDecreeDesc(perk.desc)}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="museum-codex-section-head" style={{ marginTop: 14 }}>
+                      Mixed &amp; Role Ascended ({mixedAscended.filter((p) => discoveredSet.has(p.id)).length}/{mixedAscended.length})
+                    </div>
+                    <div className="grid-2 museum-codex-grid">
+                      {mixedAscended.map((perk) => {
+                        const discovered = discoveredSet.has(perk.id);
+                        const f1 = perk.factionId ? FACTION_DEFS[perk.factionId] : null;
+                        const f2 = perk.secondaryFactionId ? FACTION_DEFS[perk.secondaryFactionId] : null;
+                        return (
+                          <div
+                            key={perk.id}
+                            className={`select-card museum-codex-card ${
+                              discovered ? 'is-discovered' : 'is-undiscovered'
+                            }`}
+                          >
+                            <div className="museum-codex-card-head">
+                              <GameIcon id={perk.icon} size={22} />
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <strong style={{ color: 'var(--gold)' }}>{perk.name}</strong>
+                                <div className="museum-codex-tags">
+                                  <span className="perk-combo-chip">{perk.comboLabel}</span>
+                                  {f1 && f2 && (
+                                    <span className="muted-text" style={{ fontSize: 11 }}>
+                                      {f1.name} + {f2.name}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <span className={`museum-codex-badge ${discovered ? 'is-done' : ''}`}>
+                                {discovered ? '✓ Discovered' : 'Undiscovered'}
+                              </span>
+                            </div>
+                            <div className="muted-text" style={{ fontSize: 12 }}>
+                              {renderHighlightedDecreeDesc(perk.desc)}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         );
       })()}

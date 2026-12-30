@@ -159,6 +159,13 @@ const MUSIC_STEP_MS: Record<ResolvedMusicMode, number> = {
   pyre: 220,
 };
 
+export const BOOT_CORE_SFX_KEYS: readonly SfxSampleKey[] = [
+  'ui_click',
+  'ui_deny',
+  'scroll_open',
+  'jingle_upgrade',
+];
+
 export const BUNDLED_MUSIC_FILES: Partial<Record<ResolvedMusicMode, string>> = {
   castle: './audio/music_castle.mp3',
   crownward: './audio/music_castle.mp3',
@@ -293,6 +300,10 @@ class SoundEngine {
   private ytEnabled = true;
   private userMusicMuted = false;
   private userSfxMuted = false;
+  private userMusicVolume = 1.0;
+  private userSfxVolume = 1.0;
+  private lastNonZeroMusicVolume = 1.0;
+  private lastNonZeroSfxVolume = 1.0;
   private studioMusicMuted = false;
   private paused = false;
   private backgrounded = false;
@@ -345,11 +356,14 @@ class SoundEngine {
 
   // Optional decoded sample cache (key -> PreparedMusicEntry/AudioBuffer or 'missing')
   private rawAudioBuffers = new Map<string, ArrayBuffer>();
+  private pendingRawFetches = new Map<string, Promise<ArrayBuffer | null>>();
   private musicBuffers = new Map<ResolvedMusicMode, PreparedMusicEntry | 'missing'>();
   private sfxBuffers = new Map<SfxSampleKey, AudioBuffer | 'missing'>();
   private pendingMusicLoads = new Map<ResolvedMusicMode, Promise<PreparedMusicEntry | null>>();
   private pendingSfxLoads = new Map<SfxSampleKey, Promise<AudioBuffer | null>>();
   private bootPreloadPromise: Promise<void> | null = null;
+  private idlePreloadPromise: Promise<void> | null = null;
+  private idlePreloadGeneration = 0;
   private probePromise: Promise<AudioDebugEntry[]> | null = null;
   private activeMusicSrc: AudioBufferSourceNode | null = null;
   private activeMusicGain: GainNode | null = null;
@@ -453,6 +467,9 @@ class SoundEngine {
   public dispose(): void {
     this.disposed = true;
     this.sfxPreloadGeneration++;
+    this.idlePreloadGeneration++;
+    this.idlePreloadPromise = null;
+    this.pendingRawFetches.clear();
     this.sfxPreloaded = false;
     this.stopSynthMusicLoop();
     this.stopSampleMusic();
@@ -504,11 +521,12 @@ class SoundEngine {
       comp.connect(ctx.destination);
 
       const mBus = ctx.createGain();
-      mBus.gain.value = this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24;
+      mBus.gain.value =
+        this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24 * this.userMusicVolume;
       mBus.connect(comp);
 
       const sBus = ctx.createGain();
-      sBus.gain.value = 0.72;
+      sBus.gain.value = this.userSfxMuted ? 0 : 0.72 * this.userSfxVolume;
       sBus.connect(comp);
 
       const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.5), ctx.sampleRate);
@@ -536,6 +554,12 @@ class SoundEngine {
       void ctx.resume().catch(() => {});
     }
     if (!this.userSfxMuted) {
+      if (
+        this.sfxBuffers.get('jingle_upgrade') === undefined &&
+        (this.rawAudioBuffers.has('sfx:jingle_upgrade') || this.bootPreloadPromise !== null)
+      ) {
+        void this.loadSfxSample('jingle_upgrade');
+      }
       const sfxKeys = Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[];
       const allDecoded = sfxKeys.every((key) => this.sfxBuffers.get(key) !== undefined);
       if (allDecoded) {
@@ -562,6 +586,25 @@ class SoundEngine {
     }
   }
 
+  private fetchRawAudioCached(rawKey: string, url: string): Promise<ArrayBuffer | null> {
+    const cached = this.rawAudioBuffers.get(rawKey);
+    if (cached) return Promise.resolve(cached);
+    const inflight = this.pendingRawFetches.get(rawKey);
+    if (inflight) return inflight;
+    const task = this.fetchRawAudio(url)
+      .then((raw) => {
+        if (raw && !this.disposed) {
+          this.rawAudioBuffers.set(rawKey, raw);
+        }
+        return raw;
+      })
+      .finally(() => {
+        this.pendingRawFetches.delete(rawKey);
+      });
+    this.pendingRawFetches.set(rawKey, task);
+    return task;
+  }
+
   private yieldAudioSlice(preferIdle = false): Promise<void> {
     return new Promise((resolve) => {
       if (
@@ -578,6 +621,21 @@ class SoundEngine {
     });
   }
 
+  private createOfflineDecodeContext(): OfflineAudioContext | null {
+    const OfflineCtx =
+      typeof window !== 'undefined'
+        ? window.OfflineAudioContext ||
+          (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+            .webkitOfflineAudioContext
+        : undefined;
+    if (!OfflineCtx) return null;
+    try {
+      return new OfflineCtx(1, 1, 44100);
+    } catch {
+      return null;
+    }
+  }
+
   public preloadAudioForBoot(onProgress?: (ratio: number) => void): Promise<void> {
     if (this.bootPreloadPromise) return this.bootPreloadPromise;
 
@@ -587,130 +645,170 @@ class SoundEngine {
         return;
       }
 
-      const sfxKeys = Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[];
-      const totalFetch = sfxKeys.length + (BUNDLED_MUSIC_FILES.castle ? 1 : 0);
-      let fetchedCount = 0;
-
-      const reportFetchProgress = () => {
-        if (totalFetch > 0) {
-          onProgress?.((fetchedCount / totalFetch) * 0.55);
+      let bootSettled = false;
+      const reportProgress = (ratio: number) => {
+        if (!bootSettled && !this.disposed) {
+          onProgress?.(ratio);
+        }
+      };
+      const finishBoot = () => {
+        if (!bootSettled) {
+          bootSettled = true;
+          if (!this.disposed) {
+            onProgress?.(1);
+          }
         }
       };
 
-      // Pre-fetch music_castle.mp3 with a 2.5s soft timeout
-      const musicPromise = (async () => {
-        const musicUrl = BUNDLED_MUSIC_FILES.castle;
-        if (!musicUrl || this.rawAudioBuffers.has('music:castle') || this.musicBuffers.has('castle')) {
-          fetchedCount++;
-          reportFetchProgress();
-          return;
-        }
-        const raw = await Promise.race<ArrayBuffer | null>([
-          this.fetchRawAudio(musicUrl),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
-        ]);
-        if (raw && !this.disposed) {
-          this.rawAudioBuffers.set('music:castle', raw);
-        }
-        fetchedCount++;
-        reportFetchProgress();
-      })();
+      const coreKeys = BOOT_CORE_SFX_KEYS;
+      const coreWork = async () => {
+        let fetchedCount = 0;
+        const totalFetch = coreKeys.length;
+        await Promise.all(
+          coreKeys.map(async (key) => {
+            const url = BUNDLED_SFX_FILES[key];
+            if (url && !this.rawAudioBuffers.has(`sfx:${key}`) && !this.sfxBuffers.has(key)) {
+              await this.fetchRawAudioCached(`sfx:${key}`, url);
+            }
+            fetchedCount++;
+            reportProgress((fetchedCount / Math.max(1, totalFetch)) * 0.55);
+          })
+        );
 
-      // Pre-fetch all 51 bundled .wav SFX files into rawAudioBuffers
-      let nextIdx = 0;
-      const workerCount = Math.min(8, Math.max(1, sfxKeys.length));
-      const runFetchWorker = async () => {
-        while (nextIdx < sfxKeys.length && !this.disposed) {
-          const key = sfxKeys[nextIdx++];
-          const url = BUNDLED_SFX_FILES[key];
-          if (url && !this.rawAudioBuffers.has(`sfx:${key}`) && !this.sfxBuffers.has(key)) {
-            const raw = await this.fetchRawAudio(url);
-            if (raw && !this.disposed) {
-              this.rawAudioBuffers.set(`sfx:${key}`, raw);
+        if (this.disposed || bootSettled) return;
+
+        const offlineCtx = this.createOfflineDecodeContext();
+        if (!offlineCtx) return;
+
+        const decodeCandidates = coreKeys.filter(
+          (k) => this.sfxBuffers.get(k) === undefined && this.rawAudioBuffers.has(`sfx:${k}`)
+        );
+        if (decodeCandidates.length === 0) return;
+
+        let decodedCount = 0;
+        let decodeFailures = 0;
+        let decodeSuccesses = 0;
+        for (const key of decodeCandidates) {
+          if (this.disposed || bootSettled) return;
+          const raw = this.rawAudioBuffers.get(`sfx:${key}`);
+          if (!raw) continue;
+          try {
+            const decoded = await offlineCtx.decodeAudioData(raw.slice(0));
+            if (!this.disposed && decoded) {
+              this.sfxBuffers.set(key, decoded);
+              this.rawAudioBuffers.delete(`sfx:${key}`);
+              decodeSuccesses++;
+            }
+          } catch {
+            decodeFailures++;
+            // Strict browser blocked pre-gesture decode: keep in rawAudioBuffers without marking 'missing'
+            if (decodeSuccesses === 0 && decodeFailures >= 2) {
+              return;
             }
           }
-          fetchedCount++;
-          reportFetchProgress();
+          decodedCount++;
+          reportProgress(0.55 + (decodedCount / decodeCandidates.length) * 0.45);
         }
       };
 
-      await Promise.all([
-        musicPromise,
-        ...Array.from({ length: workerCount }, () => runFetchWorker()),
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timeoutId = setTimeout(() => {
+          finishBoot();
+          resolve();
+        }, 1200);
+      });
+
+      await Promise.race([
+        coreWork().then(() => {
+          finishBoot();
+        }),
+        timeoutPromise,
       ]);
-
-      if (this.disposed) return;
-
-      // Attempt pre-gesture time-sliced decode via OfflineAudioContext (zero AudioContext autoplay warnings)
-      const OfflineCtx =
-        typeof window !== 'undefined'
-          ? window.OfflineAudioContext ||
-            (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
-              .webkitOfflineAudioContext
-          : undefined;
-
-      if (!OfflineCtx) {
-        onProgress?.(1);
-        return;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
       }
+    })();
 
-      let offlineCtx: OfflineAudioContext | null = null;
-      try {
-        offlineCtx = new OfflineCtx(1, 1, 44100);
-      } catch {
-        onProgress?.(1);
-        return;
-      }
+    return this.bootPreloadPromise;
+  }
 
-      const decodeCandidates = sfxKeys.filter(
-        (k) => this.sfxBuffers.get(k) === undefined && this.rawAudioBuffers.has(`sfx:${k}`)
+  public startPostBootIdlePreload(): Promise<void> {
+    if (this.idlePreloadPromise) return this.idlePreloadPromise;
+    if (this.disposed || typeof fetch !== 'function' || this.ctx !== null) {
+      return Promise.resolve();
+    }
+
+    const gen = ++this.idlePreloadGeneration;
+    this.idlePreloadPromise = (async () => {
+      const sfxKeys = (Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]).filter(
+        (key) =>
+          this.sfxBuffers.get(key) === undefined &&
+          !this.rawAudioBuffers.has(`sfx:${key}`) &&
+          !this.pendingSfxLoads.has(key)
       );
-      const hasCastleRaw =
-        !this.musicBuffers.has('castle') && this.rawAudioBuffers.has('music:castle');
-      const totalDecode = decodeCandidates.length + (hasCastleRaw ? 1 : 0);
-      if (totalDecode === 0) {
-        onProgress?.(1);
-        return;
-      }
 
-      let decodedCount = 0;
+      let offlineCtx = this.createOfflineDecodeContext();
       let decodeFailures = 0;
       let decodeSuccesses = 0;
-      let sliceStart = this.nowMs();
 
-      for (const key of decodeCandidates) {
-        if (this.disposed) return;
-        const raw = this.rawAudioBuffers.get(`sfx:${key}`);
-        if (!raw) continue;
-        try {
-          const decoded = await offlineCtx.decodeAudioData(raw.slice(0));
-          if (!this.disposed && decoded) {
-            this.sfxBuffers.set(key, decoded);
-            this.rawAudioBuffers.delete(`sfx:${key}`);
-            decodeSuccesses++;
-          }
-        } catch {
-          decodeFailures++;
-          // Strict browser blocked pre-gesture decode: keep in rawAudioBuffers without marking 'missing'
-          if (decodeSuccesses === 0 && decodeFailures >= 2) {
-            onProgress?.(1);
-            return;
-          }
+      for (const key of sfxKeys) {
+        if (this.disposed || this.idlePreloadGeneration !== gen || this.ctx !== null) return;
+        await this.yieldAudioSlice(true);
+        if (this.disposed || this.idlePreloadGeneration !== gen || this.ctx !== null) return;
+
+        if (
+          this.sfxBuffers.get(key) !== undefined ||
+          this.rawAudioBuffers.has(`sfx:${key}`) ||
+          this.pendingSfxLoads.has(key)
+        ) {
+          continue;
         }
-        decodedCount++;
-        onProgress?.(0.55 + (decodedCount / totalDecode) * 0.45);
-        if (this.nowMs() - sliceStart >= 5) {
-          await this.yieldAudioSlice(false);
-          sliceStart = this.nowMs();
+        const url = BUNDLED_SFX_FILES[key];
+        if (!url) continue;
+
+        const raw = await this.fetchRawAudioCached(`sfx:${key}`, url);
+        if (!raw || this.disposed || this.idlePreloadGeneration !== gen || this.ctx !== null) {
+          continue;
+        }
+        if (offlineCtx && this.sfxBuffers.get(key) === undefined) {
+          try {
+            const decoded = await offlineCtx.decodeAudioData(raw.slice(0));
+            if (!this.disposed && decoded) {
+              this.sfxBuffers.set(key, decoded);
+              this.rawAudioBuffers.delete(`sfx:${key}`);
+              decodeSuccesses++;
+            }
+          } catch {
+            decodeFailures++;
+            if (decodeSuccesses === 0 && decodeFailures >= 2) {
+              offlineCtx = null;
+            }
+          }
         }
       }
 
-      if (hasCastleRaw && !this.disposed) {
-        const rawMusic = this.rawAudioBuffers.get('music:castle');
-        if (rawMusic) {
-          if (this.nowMs() - sliceStart >= 5) {
-            await this.yieldAudioSlice(false);
-          }
+      const castleUrl = BUNDLED_MUSIC_FILES.castle;
+      if (
+        castleUrl &&
+        !this.disposed &&
+        this.idlePreloadGeneration === gen &&
+        this.ctx === null &&
+        !this.musicBuffers.has('castle') &&
+        !this.rawAudioBuffers.has('music:castle') &&
+        !this.pendingMusicLoads.has('castle')
+      ) {
+        await this.yieldAudioSlice(true);
+        if (this.disposed || this.idlePreloadGeneration !== gen || this.ctx !== null) return;
+        const rawMusic = await this.fetchRawAudioCached('music:castle', castleUrl);
+        if (
+          rawMusic &&
+          offlineCtx &&
+          !this.disposed &&
+          this.idlePreloadGeneration === gen &&
+          this.ctx === null &&
+          !this.musicBuffers.has('castle')
+        ) {
           try {
             const decodedMusic = await offlineCtx.decodeAudioData(rawMusic.slice(0));
             if (!this.disposed && decodedMusic) {
@@ -719,17 +817,17 @@ class SoundEngine {
               this.rawAudioBuffers.delete('music:castle');
             }
           } catch {
-            // Leave raw bytes in rawAudioBuffers for post-gesture unlock
+            // Keep bytes in rawAudioBuffers for post-gesture unlock
           }
         }
-        decodedCount++;
-        onProgress?.(0.55 + (decodedCount / totalDecode) * 0.45);
       }
+    })().finally(() => {
+      if (this.idlePreloadGeneration === gen) {
+        this.idlePreloadPromise = null;
+      }
+    });
 
-      onProgress?.(1);
-    })();
-
-    return this.bootPreloadPromise;
+    return this.idlePreloadPromise;
   }
 
   private preloadBundledSfx(): void {
@@ -750,7 +848,7 @@ class SoundEngine {
     const uiPriorityKeys: readonly SfxSampleKey[] = ['ui_click', 'scroll_open', 'ui_deny'];
     const uiPrioritySet = new Set<SfxSampleKey>(uiPriorityKeys);
     for (const uiKey of uiPriorityKeys) {
-      if (this.sfxBuffers.get(uiKey) === undefined) {
+      if (this.sfxBuffers.get(uiKey) === undefined && !this.pendingSfxLoads.has(uiKey)) {
         void this.loadSfxSample(uiKey);
       }
     }
@@ -781,8 +879,18 @@ class SoundEngine {
     })();
   }
 
+  private clampVolume(v: number): number {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return 1.0;
+    return Math.max(0, Math.min(1, v));
+  }
+
   public setYtAudioEnabled(enabled: boolean): void {
     this.ytEnabled = enabled;
+    if (!enabled) {
+      this.stopSynthMusicLoop();
+      this.stopSampleMusic();
+      this.clearPendingTimers();
+    }
     this.syncContextState();
     if (
       enabled &&
@@ -795,10 +903,78 @@ class SoundEngine {
     }
   }
 
+  public setUserMusicVolume(v: number): void {
+    const clamped = this.clampVolume(v);
+    this.userMusicVolume = clamped;
+    if (clamped > 0.001) {
+      this.lastNonZeroMusicVolume = clamped;
+    }
+    this.userMusicMuted = clamped <= 0.001;
+    if (this.musicBus) {
+      this.musicBus.gain.value =
+        this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24 * this.userMusicVolume;
+    }
+    if (!this.canPlayMusic) {
+      this.stopSynthMusicLoop();
+      this.stopSampleMusic();
+    }
+    this.syncContextState();
+    if (
+      this.ctx &&
+      this.canPlayMusic &&
+      this.musicTimer === null &&
+      this.activeMusicSrc === null
+    ) {
+      this.startMusicForMode(this.musicMode);
+    }
+  }
+
+  public getUserMusicVolume(): number {
+    return this.userMusicVolume;
+  }
+
+  public setUserSfxVolume(v: number): void {
+    const clamped = this.clampVolume(v);
+    this.userSfxVolume = clamped;
+    if (clamped > 0.001) {
+      this.lastNonZeroSfxVolume = clamped;
+    }
+    const muted = clamped <= 0.001;
+    this.userSfxMuted = muted;
+    if (this.sfxBus) {
+      this.sfxBus.gain.value = muted ? 0 : 0.72 * this.userSfxVolume;
+    }
+    if (muted) {
+      this.sfxPreloadGeneration++;
+      const hasUnloaded = (Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]).some(
+        (key) => this.sfxBuffers.get(key) === undefined
+      );
+      if (hasUnloaded) {
+        this.sfxPreloaded = false;
+      }
+      this.clearPendingTimers();
+    }
+    this.syncContextState();
+    if (!muted && this.canPlayBase && this.ctx && !this.sfxPreloaded) {
+      this.preloadBundledSfx();
+    }
+  }
+
+  public getUserSfxVolume(): number {
+    return this.userSfxVolume;
+  }
+
   public setUserMusicMuted(muted: boolean): void {
     this.userMusicMuted = muted;
+    if (muted) {
+      this.userMusicVolume = 0;
+    } else {
+      this.userMusicVolume =
+        this.lastNonZeroMusicVolume > 0.001 ? this.lastNonZeroMusicVolume : 0.8;
+    }
     if (this.musicBus) {
-      this.musicBus.gain.value = this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24;
+      this.musicBus.gain.value =
+        this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24 * this.userMusicVolume;
     }
     if (!this.canPlayMusic) {
       this.stopSynthMusicLoop();
@@ -822,6 +998,15 @@ class SoundEngine {
   public setUserSfxMuted(muted: boolean): void {
     this.userSfxMuted = muted;
     if (muted) {
+      this.userSfxVolume = 0;
+    } else {
+      this.userSfxVolume =
+        this.lastNonZeroSfxVolume > 0.001 ? this.lastNonZeroSfxVolume : 0.8;
+    }
+    if (this.sfxBus) {
+      this.sfxBus.gain.value = this.userSfxMuted ? 0 : 0.72 * this.userSfxVolume;
+    }
+    if (muted) {
       this.sfxPreloadGeneration++;
       const hasUnloaded = (Object.keys(BUNDLED_SFX_FILES) as SfxSampleKey[]).some(
         (key) => this.sfxBuffers.get(key) === undefined
@@ -844,8 +1029,21 @@ class SoundEngine {
   public setUserMuted(muted: boolean): void {
     this.userMusicMuted = muted;
     this.userSfxMuted = muted;
+    if (muted) {
+      this.userMusicVolume = 0;
+      this.userSfxVolume = 0;
+    } else {
+      this.userMusicVolume =
+        this.lastNonZeroMusicVolume > 0.001 ? this.lastNonZeroMusicVolume : 0.8;
+      this.userSfxVolume =
+        this.lastNonZeroSfxVolume > 0.001 ? this.lastNonZeroSfxVolume : 0.8;
+    }
     if (this.musicBus) {
-      this.musicBus.gain.value = this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24;
+      this.musicBus.gain.value =
+        this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24 * this.userMusicVolume;
+    }
+    if (this.sfxBus) {
+      this.sfxBus.gain.value = this.userSfxMuted ? 0 : 0.72 * this.userSfxVolume;
     }
     if (muted) {
       this.sfxPreloadGeneration++;
@@ -881,7 +1079,8 @@ class SoundEngine {
   public setMusicMuted(muted: boolean): void {
     this.studioMusicMuted = muted;
     if (this.musicBus) {
-      this.musicBus.gain.value = this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24;
+      this.musicBus.gain.value =
+        this.userMusicMuted || this.studioMusicMuted ? 0 : 0.24 * this.userMusicVolume;
     }
     if (!this.canPlayMusic) {
       this.stopSynthMusicLoop();
@@ -942,14 +1141,18 @@ class SoundEngine {
     if (!ctx) return null;
     try {
       if (rawKey) {
-        const cachedRaw = this.rawAudioBuffers.get(rawKey);
+        const cachedRaw =
+          this.rawAudioBuffers.get(rawKey) ??
+          (this.pendingRawFetches.has(rawKey)
+            ? await this.fetchRawAudioCached(rawKey, url)
+            : undefined);
         if (cachedRaw) {
           try {
             const decoded = await ctx.decodeAudioData(cachedRaw.slice(0));
             this.rawAudioBuffers.delete(rawKey);
             return decoded;
           } catch {
-            // Fall through to fetch if cached raw failed
+            // Fall through to fresh fetch if cached raw failed
           }
         }
       }
@@ -1737,6 +1940,26 @@ class SoundEngine {
     );
     this.schedule(0, () => this.busTone(this.sfxBus, 523.25, 'triangle', 0.18, 0.08, 0.005));
     this.schedule(65, () => this.busTone(this.sfxBus, 783.99, 'sine', 0.22, 0.08, 0.005));
+  }
+
+  public playAscendedDiscovery(isNew: boolean): void {
+    this.playSampleOrFallback(
+      'jingle_upgrade',
+      isNew ? 0.8 : 0.68,
+      () => {},
+      { rate: isNew ? 1.08 : 1.02, jitterPct: 0.01, priority: 'jingle' }
+    );
+    const notes = isNew
+      ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+      : [523.25, 783.99, 1046.5];
+    notes.forEach((n, idx) => {
+      this.schedule(idx * 55, () => {
+        this.busTone(this.sfxBus, n, 'triangle', 0.34, 0.11, 0.006);
+        if (idx === notes.length - 1) {
+          this.busTone(this.sfxBus, n * 1.5, 'sine', 0.4, 0.08, 0.008);
+        }
+      });
+    });
   }
 
   public playBuildingUpgrade(newLevel: number, maxLevel = 5): void {

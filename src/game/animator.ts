@@ -81,7 +81,7 @@ export interface DrawWalkSpriteOptions {
   teamOutline?: 'player' | 'enemy';
 }
 
-interface OutlinedSheetEntry {
+export interface OutlinedSheetEntry {
   canvas: HTMLCanvasElement;
   cellW: number;
   cellH: number;
@@ -97,6 +97,84 @@ const outlinedSheetCache = new Map<string, OutlinedSheetEntry>();
 const tintSheetCache = new Map<string, HTMLCanvasElement>();
 let scratchInkCanvas: HTMLCanvasElement | null = null;
 let scratchRimCanvas: HTMLCanvasElement | null = null;
+let scratchHighlightCanvas: HTMLCanvasElement | null = null;
+let groundShadowStamp: HTMLCanvasElement | null = null;
+const teamRingStampCache = new Map<string, HTMLCanvasElement>();
+const shieldBubbleStampCache = new Map<'crownward' | 'frost', HTMLCanvasElement>();
+
+export function getGroundShadowStamp(): HTMLCanvasElement | null {
+  if (groundShadowStamp) return groundShadowStamp;
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 32;
+  const sCtx = canvas.getContext('2d');
+  if (!sCtx) return null;
+  sCtx.fillStyle = 'rgba(26, 18, 12, 0.28)';
+  sCtx.beginPath();
+  sCtx.ellipse(32, 16, 26, 11, 0, 0, Math.PI * 2);
+  sCtx.fill();
+  groundShadowStamp = canvas;
+  return groundShadowStamp;
+}
+
+export function getTeamRingStamp(
+  team: 'player' | 'enemy',
+  isBoss?: boolean,
+  isPhalanx?: boolean
+): HTMLCanvasElement | null {
+  const key = `${team}:${isBoss ? 'boss' : 'std'}:${isPhalanx ? 'phalanx' : 'norm'}`;
+  const cached = teamRingStampCache.get(key);
+  if (cached) return cached;
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 32;
+  const rCtx = canvas.getContext('2d');
+  if (!rCtx) return null;
+  rCtx.strokeStyle = isPhalanx
+    ? 'rgba(255, 213, 79, 0.85)'
+    : team === 'player'
+    ? 'rgba(74, 168, 255, 0.9)'
+    : 'rgba(255, 90, 82, 0.85)';
+  rCtx.lineWidth = isBoss ? 4.5 : 3.2;
+  rCtx.beginPath();
+  rCtx.ellipse(32, 16, 26, 11, 0, 0, Math.PI * 2);
+  rCtx.stroke();
+  teamRingStampCache.set(key, canvas);
+  return canvas;
+}
+
+export function getShieldBubbleStamp(
+  variant: 'crownward' | 'frost'
+): HTMLCanvasElement | null {
+  const cached = shieldBubbleStampCache.get(variant);
+  if (cached) return cached;
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 96;
+  const bCtx = canvas.getContext('2d');
+  if (!bCtx) return null;
+  bCtx.fillStyle =
+    variant === 'frost' ? 'rgba(155, 232, 255, 0.14)' : 'rgba(255, 224, 130, 0.14)';
+  bCtx.strokeStyle = variant === 'frost' ? '#9be8ff' : '#ffe082';
+  bCtx.lineWidth = 3.4;
+  bCtx.beginPath();
+  bCtx.arc(48, 48, 40, 0, Math.PI * 2);
+  bCtx.fill();
+  bCtx.stroke();
+
+  bCtx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+  bCtx.lineWidth = 3.2;
+  bCtx.lineCap = 'round';
+  bCtx.beginPath();
+  bCtx.arc(48, 48, 29, Math.PI * 1.08, Math.PI * 1.48);
+  bCtx.stroke();
+
+  shieldBubbleStampCache.set(variant, canvas);
+  return canvas;
+}
 
 export function clearTintedSheetCache(): void {
   tintSheetCache.clear();
@@ -250,6 +328,8 @@ function getOutlinedSpriteSheet(
 
   scratchInkCanvas = ensureScratchCanvas(scratchInkCanvas, maskW, maskH);
   scratchRimCanvas = ensureScratchCanvas(scratchRimCanvas, maskW, maskH);
+  scratchHighlightCanvas = ensureScratchCanvas(scratchHighlightCanvas, maskW, maskH);
+  const hCtx = scratchHighlightCanvas.getContext('2d');
 
   const rimColor = team === 'player' ? '#4fc3ff' : '#ff5252';
   const inkColor = '#1a110e';
@@ -301,6 +381,36 @@ function getOutlinedSpriteSheet(
     // Crisp original sprite on top
     outCtx.globalAlpha = 1.0;
     outCtx.drawImage(sheet, srcX, 0, srcCellW, srcCellH, dstX, dstY, srcCellW, srcCellH);
+
+    // Baked top-left directional daylight rim reflection
+    if (hCtx) {
+      hCtx.globalCompositeOperation = 'source-over';
+      hCtx.clearRect(0, 0, maskW, maskH);
+      hCtx.drawImage(sheet, srcX, 0, srcCellW, srcCellH, 0, 0, srcCellW, srcCellH);
+      hCtx.globalCompositeOperation = 'source-atop';
+      const grad = hCtx.createLinearGradient(0, 0, srcCellW * 0.65, srcCellH * 0.65);
+      grad.addColorStop(0, 'rgba(255, 246, 212, 0.32)');
+      grad.addColorStop(1, 'rgba(255, 246, 212, 0)');
+      hCtx.fillStyle = grad;
+      hCtx.fillRect(0, 0, maskW, maskH);
+      hCtx.globalCompositeOperation = 'destination-out';
+      hCtx.drawImage(sheet, srcX, 0, srcCellW, srcCellH, 2.5, 2.5, srcCellW, srcCellH);
+      hCtx.globalCompositeOperation = 'source-over';
+
+      outCtx.globalAlpha = 0.28;
+      outCtx.drawImage(
+        scratchHighlightCanvas,
+        0,
+        0,
+        srcCellW,
+        srcCellH,
+        dstX,
+        dstY,
+        srcCellW,
+        srcCellH
+      );
+      outCtx.globalAlpha = 1.0;
+    }
   }
 
   const entry: OutlinedSheetEntry = {
@@ -316,6 +426,122 @@ function getOutlinedSpriteSheet(
     if (oldestKey !== undefined) outlinedSheetCache.delete(oldestKey);
   }
   outlinedSheetCache.set(cacheKey, entry);
+  return entry;
+}
+
+export function getOutlinedStaticSprite(
+  img: HTMLImageElement,
+  cacheKey: string,
+  rimColor = '#ffd54f'
+): OutlinedSheetEntry | null {
+  if (typeof document === 'undefined' || !img.complete || img.width <= 0 || img.height <= 0) {
+    return null;
+  }
+  const fullKey = `static:${cacheKey}:${rimColor}`;
+  const existing = outlinedSheetCache.get(fullKey);
+  if (existing && existing.srcW === img.width && existing.srcH === img.height) {
+    outlinedSheetCache.delete(fullKey);
+    outlinedSheetCache.set(fullKey, existing);
+    return existing;
+  }
+
+  const srcW = img.width;
+  const srcH = img.height;
+  const maskW = Math.max(1, Math.ceil(srcW));
+  const maskH = Math.max(1, Math.ceil(srcH));
+  const outW = maskW + OUTLINE_PAD * 2;
+  const outH = maskH + OUTLINE_PAD * 2;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return null;
+
+  scratchInkCanvas = ensureScratchCanvas(scratchInkCanvas, maskW, maskH);
+  scratchRimCanvas = ensureScratchCanvas(scratchRimCanvas, maskW, maskH);
+  scratchHighlightCanvas = ensureScratchCanvas(scratchHighlightCanvas, maskW, maskH);
+  const hCtx = scratchHighlightCanvas.getContext('2d');
+
+  const inkColor = '#1a110e';
+  const rimR = 5.5;
+  const inkR = 3.5;
+  const dstX = OUTLINE_PAD;
+  const dstY = OUTLINE_PAD;
+
+  bakeSolidMask(scratchRimCanvas, img, 0, srcW, srcH, rimColor);
+  bakeSolidMask(scratchInkCanvas, img, 0, srcW, srcH, inkColor);
+
+  outCtx.globalCompositeOperation = 'source-over';
+  outCtx.globalAlpha = 0.55;
+  for (let i = 0; i < 8; i++) {
+    const ang = (i * Math.PI) / 4;
+    outCtx.drawImage(
+      scratchRimCanvas,
+      0,
+      0,
+      srcW,
+      srcH,
+      dstX + Math.cos(ang) * rimR,
+      dstY + Math.sin(ang) * rimR,
+      srcW,
+      srcH
+    );
+  }
+
+  outCtx.globalAlpha = 0.92;
+  for (let i = 0; i < 8; i++) {
+    const ang = (i * Math.PI) / 4;
+    outCtx.drawImage(
+      scratchInkCanvas,
+      0,
+      0,
+      srcW,
+      srcH,
+      dstX + Math.cos(ang) * inkR,
+      dstY + Math.sin(ang) * inkR,
+      srcW,
+      srcH
+    );
+  }
+
+  outCtx.globalAlpha = 1.0;
+  outCtx.drawImage(img, 0, 0, srcW, srcH, dstX, dstY, srcW, srcH);
+
+  if (hCtx) {
+    hCtx.globalCompositeOperation = 'source-over';
+    hCtx.clearRect(0, 0, maskW, maskH);
+    hCtx.drawImage(img, 0, 0, srcW, srcH, 0, 0, srcW, srcH);
+    hCtx.globalCompositeOperation = 'source-atop';
+    const grad = hCtx.createLinearGradient(0, 0, srcW * 0.65, srcH * 0.65);
+    grad.addColorStop(0, 'rgba(255, 246, 212, 0.32)');
+    grad.addColorStop(1, 'rgba(255, 246, 212, 0)');
+    hCtx.fillStyle = grad;
+    hCtx.fillRect(0, 0, maskW, maskH);
+    hCtx.globalCompositeOperation = 'destination-out';
+    hCtx.drawImage(img, 0, 0, srcW, srcH, 2.5, 2.5, srcW, srcH);
+    hCtx.globalCompositeOperation = 'source-over';
+
+    outCtx.globalAlpha = 0.28;
+    outCtx.drawImage(scratchHighlightCanvas, 0, 0, srcW, srcH, dstX, dstY, srcW, srcH);
+  }
+
+  outCtx.globalAlpha = 1.0;
+  outCtx.globalCompositeOperation = 'source-over';
+
+  const entry: OutlinedSheetEntry = {
+    canvas: outCanvas,
+    cellW: outW,
+    cellH: outH,
+    pad: OUTLINE_PAD,
+    srcW,
+    srcH,
+  };
+  if (!outlinedSheetCache.has(fullKey) && outlinedSheetCache.size >= MAX_OUTLINED_CACHE_ENTRIES) {
+    const oldestKey = outlinedSheetCache.keys().next().value;
+    if (oldestKey !== undefined) outlinedSheetCache.delete(oldestKey);
+  }
+  outlinedSheetCache.set(fullKey, entry);
   return entry;
 }
 
@@ -498,10 +724,17 @@ export function drawAnimatedWalkSprite(
 
   const baseShadow = options?.shadowScale ?? 1;
   const shadowPulse = (1 - bounce * 0.04) * baseShadow;
-  ctx.fillStyle = 'rgba(26, 18, 12, 0.28)';
-  ctx.beginPath();
-  ctx.ellipse(x, y, 13 * shadowPulse, 5.5 * shadowPulse, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const shadowStamp = getGroundShadowStamp();
+  if (shadowStamp && shadowStamp.width > 0 && shadowStamp.height > 0) {
+    const sw = 32 * shadowPulse;
+    const sh = 16 * shadowPulse;
+    ctx.drawImage(shadowStamp, x - sw * 0.5, y - sh * 0.5, sw, sh);
+  } else {
+    ctx.fillStyle = 'rgba(26, 18, 12, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, 13 * shadowPulse, 5.5 * shadowPulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   const offset = getEffectiveFrameTransform(options?.spriteKey, frameIdx);
   const cellW = sheet.width / cfg.frameCount;
@@ -654,10 +887,18 @@ export function drawAnimatedAttackSprite(
   const dyPx = offset.dy * (baseH / Math.max(1, cellH));
 
   const baseShadow = options?.shadowScale ?? 1;
-  ctx.fillStyle = 'rgba(26, 18, 12, 0.28)';
-  ctx.beginPath();
-  ctx.ellipse(x + (facingLeft ? -lungeX * 0.4 : lungeX * 0.4), footY, 13 * baseShadow, 5.5 * baseShadow, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const shadowX = x + (facingLeft ? -lungeX * 0.4 : lungeX * 0.4);
+  const shadowStamp = getGroundShadowStamp();
+  if (shadowStamp && shadowStamp.width > 0 && shadowStamp.height > 0) {
+    const sw = 32 * baseShadow;
+    const sh = 16 * baseShadow;
+    ctx.drawImage(shadowStamp, shadowX - sw * 0.5, footY - sh * 0.5, sw, sh);
+  } else {
+    ctx.fillStyle = 'rgba(26, 18, 12, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(shadowX, footY, 13 * baseShadow, 5.5 * baseShadow, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   const footOffset = Math.round(baseH * (8 / Math.max(1, cellH))) + 2;
   const drawLeft = -dw / 2 + dxPx;

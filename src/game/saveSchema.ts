@@ -53,7 +53,7 @@ export type CastleBuildingId =
   | 'spire';
 
 export type CardId =
-  // Humans (7)
+  // Humans (8)
   | 'guard'
   | 'squire_trio'
   | 'royal_cleric'
@@ -61,7 +61,8 @@ export type CardId =
   | 'arrow_rain'
   | 'frost_nova'
   | 'human_shrine'
-  // Elves (7)
+  | 'human_arbalest'
+  // Elves (8)
   | 'elf_sprites'
   | 'elf_archer'
   | 'elf_dancer'
@@ -69,7 +70,8 @@ export type CardId =
   | 'elf_treant'
   | 'elf_volley'
   | 'elf_watchtower'
-  // Spartans (7)
+  | 'elf_shadow_archer'
+  // Spartans (8)
   | 'spartan_hoplites'
   | 'spartan_javelin'
   | 'spartan_captain'
@@ -77,7 +79,8 @@ export type CardId =
   | 'spartan_ballista'
   | 'spartan_flare'
   | 'spartan_turret'
-  // Orcs (7)
+  | 'spartan_oracle'
+  // Orcs (8)
   | 'goblin_swarm'
   | 'crossbow'
   | 'sapper_duo'
@@ -85,17 +88,19 @@ export type CardId =
   | 'warlord'
   | 'barrel_roll'
   | 'orc_hut'
-  // Wizards (7)
+  | 'orc_bombardier'
+  // Wizards (8)
   | 'wiz_sparks'
   | 'wiz_pyro'
   | 'wiz_prism'
   | 'wiz_golem'
   | 'wiz_phoenix'
   | 'wiz_fireball'
-  | 'wiz_manawell';
+  | 'wiz_manawell'
+  | 'wiz_arcanist';
 
 export const ALL_CARD_IDS: CardId[] = [
-  // Humans (7)
+  // Humans (8)
   'guard',
   'squire_trio',
   'royal_cleric',
@@ -103,7 +108,8 @@ export const ALL_CARD_IDS: CardId[] = [
   'arrow_rain',
   'frost_nova',
   'human_shrine',
-  // Elves (7)
+  'human_arbalest',
+  // Elves (8)
   'elf_sprites',
   'elf_archer',
   'elf_dancer',
@@ -111,7 +117,8 @@ export const ALL_CARD_IDS: CardId[] = [
   'elf_treant',
   'elf_volley',
   'elf_watchtower',
-  // Spartans (7)
+  'elf_shadow_archer',
+  // Spartans (8)
   'spartan_hoplites',
   'spartan_javelin',
   'spartan_captain',
@@ -119,7 +126,8 @@ export const ALL_CARD_IDS: CardId[] = [
   'spartan_ballista',
   'spartan_flare',
   'spartan_turret',
-  // Orcs (7)
+  'spartan_oracle',
+  // Orcs (8)
   'goblin_swarm',
   'crossbow',
   'sapper_duo',
@@ -127,7 +135,8 @@ export const ALL_CARD_IDS: CardId[] = [
   'warlord',
   'barrel_roll',
   'orc_hut',
-  // Wizards (7)
+  'orc_bombardier',
+  // Wizards (8)
   'wiz_sparks',
   'wiz_pyro',
   'wiz_prism',
@@ -135,7 +144,16 @@ export const ALL_CARD_IDS: CardId[] = [
   'wiz_phoenix',
   'wiz_fireball',
   'wiz_manawell',
+  'wiz_arcanist',
 ];
+
+export const PRESTIGE_CARD_BY_FACTION: Record<FactionId, CardId> = {
+  crownward: 'human_arbalest',
+  sylvan: 'elf_shadow_archer',
+  solar: 'spartan_oracle',
+  orcs: 'orc_bombardier',
+  pyre: 'wiz_arcanist',
+};
 
 export const MAX_DECK_SIZE = 8;
 
@@ -150,6 +168,56 @@ export const STARTER_CARDS: CardId[] = [
   'arrow_rain',
   'frost_nova',
 ];
+
+export const ALL_ASCENDED_PERK_IDS = [
+  // 10 Pure Faction Ascended
+  'asc_human_holy_aura',
+  'asc_human_crown_judgment',
+  'asc_elf_phantom_volley',
+  'asc_elf_heartwood_snare',
+  'asc_spartan_testudo_deflect',
+  'asc_spartan_sun_phalanx',
+  'asc_orc_unstoppable_stampede',
+  'asc_orc_scrap_encore',
+  'asc_wiz_arcane_echo',
+  'asc_wiz_supernova_conflux',
+  // 8 Mixed / Duo Ascended
+  'asc_mix_dawnstar_wardens',
+  'asc_mix_aegis_phalanx',
+  'asc_mix_brimstone_warband',
+  'asc_mix_sun_piercer',
+  'asc_mix_volatile_vanguard',
+  'asc_mix_spellblade_swarm',
+  'asc_mix_siege_engineers',
+  'asc_mix_titans_bastion',
+] as const;
+
+export type AscendedPerkId = (typeof ALL_ASCENDED_PERK_IDS)[number];
+
+const VALID_ASCENDED_PERK_IDS = new Set<string>(ALL_ASCENDED_PERK_IDS);
+
+export const ALL_RELIC_IDS = [
+  'relic_dewdrop_vial',
+  'relic_oak_heartwood',
+  'relic_starleaf_quiver',
+  'relic_sunforged_horn',
+  'relic_bronze_aegis',
+  'relic_solar_lens',
+  'relic_marsh_powderhorn',
+  'relic_iron_war_drum',
+  'relic_goblin_satchel',
+  'relic_ember_hourglass',
+  'relic_arcane_conduit',
+  'relic_phoenix_feather',
+] as const;
+
+export type RelicId = (typeof ALL_RELIC_IDS)[number];
+
+export const VALID_RELIC_IDS = new Set<string>(ALL_RELIC_IDS);
+
+export function getMaxEquippedRelics(keepLevel: number): number {
+  return keepLevel >= 4 ? 3 : 2;
+}
 
 export type ResourceKey = 'coins' | 'wood' | 'stone' | 'gems';
 
@@ -168,6 +236,8 @@ export interface SavedRunCheckpoint {
   keepMaxHp: number;
   ownedPerks: Record<string, number>;
   harvested: Resources;
+  bankedHarvested?: Resources; // Pass 4: cumulative loot already credited to save.resources
+  phoenixFeatherUsed?: boolean; // Pass 4: once-per-run Phoenix Feather revive consumed
   runScore: number;
   enemiesKilled: number;
 }
@@ -180,6 +250,10 @@ export interface SaveDataV1 {
   equippedBlessings: string[];
   resources: Resources;
   castleLevels: Record<CastleBuildingId, number>;
+  factionMasteryLevels: Record<FactionId, number>;
+  ownedRelics: Record<string, number>;
+  equippedRelics: string[];
+  relicPityCounter: number;
   expeditionStars: Record<ExpeditionId, number>;
   expeditionBestWave: Record<ExpeditionId, number>;
   unlockedFactions: FactionId[];
@@ -201,6 +275,9 @@ export interface SaveDataV1 {
   userAudioMuted: boolean; // legacy compatibility mirror: userMusicMuted && userSfxMuted
   userMusicMuted: boolean;
   userSfxMuted: boolean;
+  musicVolume: number;
+  sfxVolume: number;
+  discoveredAscendedIds: string[];
   castleHintDismissed: boolean;
   tutorialCompleted: boolean;
 }
@@ -241,6 +318,16 @@ export function createDefaultSave(): SaveDataV1 {
       treasury: 1,
       spire: 1,
     },
+    factionMasteryLevels: {
+      crownward: 1,
+      sylvan: 1,
+      solar: 1,
+      orcs: 1,
+      pyre: 1,
+    },
+    ownedRelics: {},
+    equippedRelics: [],
+    relicPityCounter: 0,
     expeditionStars: {
       elven_greatwood: 0,
       spartan_sun_gorge: 0,
@@ -272,6 +359,9 @@ export function createDefaultSave(): SaveDataV1 {
     userAudioMuted: false,
     userMusicMuted: false,
     userSfxMuted: false,
+    musicVolume: 1.0,
+    sfxVolume: 1.0,
+    discoveredAscendedIds: [],
     castleHintDismissed: false,
     tutorialCompleted: false,
   };
@@ -280,6 +370,11 @@ export function createDefaultSave(): SaveDataV1 {
 function clampInt(val: unknown, min: number, max: number, fallback: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
   return Math.max(min, Math.min(max, Math.floor(val)));
+}
+
+function clampVolume(val: unknown, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(0, Math.min(1, val));
 }
 
 function isValidCardId(id: unknown): id is CardId {
@@ -347,7 +442,7 @@ function migrateBlessings(raw: unknown): string[] {
   return out;
 }
 
-function parseSavedRunCheckpoint(raw: unknown): SavedRunCheckpoint | null {
+export function parseSavedRunCheckpoint(raw: unknown): SavedRunCheckpoint | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Partial<SavedRunCheckpoint>;
   const expeditionId = normalizeExpeditionId(obj.expeditionId);
@@ -374,7 +469,18 @@ function parseSavedRunCheckpoint(raw: unknown): SavedRunCheckpoint | null {
   }
 
   const h = (obj.harvested ?? {}) as Partial<Resources>;
-  return {
+  let bankedHarvested: Resources | undefined;
+  if (obj.bankedHarvested && typeof obj.bankedHarvested === 'object') {
+    const bh = obj.bankedHarvested as Partial<Resources>;
+    bankedHarvested = {
+      coins: clampInt(bh.coins, 0, 9999999, 0),
+      wood: clampInt(bh.wood, 0, 9999999, 0),
+      stone: clampInt(bh.stone, 0, 9999999, 0),
+      gems: clampInt(bh.gems, 0, 9999999, 0),
+    };
+  }
+
+  const checkpoint: SavedRunCheckpoint = {
     expeditionId,
     waveNumber,
     startWave,
@@ -390,6 +496,13 @@ function parseSavedRunCheckpoint(raw: unknown): SavedRunCheckpoint | null {
     runScore: clampInt(obj.runScore, 0, 99999999, 0),
     enemiesKilled: clampInt(obj.enemiesKilled, 0, 9999999, 0),
   };
+  if (bankedHarvested !== undefined) {
+    checkpoint.bankedHarvested = bankedHarvested;
+  }
+  if (obj.phoenixFeatherUsed !== undefined) {
+    checkpoint.phoenixFeatherUsed = Boolean(obj.phoenixFeatherUsed);
+  }
+  return checkpoint;
 }
 
 /**
@@ -427,6 +540,41 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
       spire: clampInt(levels.spire, 1, 5, 1),
     };
 
+    const rawMastery = (parsed.factionMasteryLevels ?? {}) as Partial<Record<FactionId, unknown>>;
+    const factionMasteryLevels = {} as Record<FactionId, number>;
+    for (const fid of ALL_FACTION_IDS) {
+      factionMasteryLevels[fid] = clampInt(rawMastery[fid], 1, 5, 1);
+    }
+
+    const ownedRelics: Record<string, number> = {};
+    if (parsed.ownedRelics && typeof parsed.ownedRelics === 'object') {
+      for (const [k, v] of Object.entries(parsed.ownedRelics)) {
+        if (VALID_RELIC_IDS.has(k) && typeof v === 'number' && Number.isFinite(v)) {
+          ownedRelics[k] = clampInt(v, 1, 3, 1);
+        }
+      }
+    }
+
+    const maxEquippedRelics = getMaxEquippedRelics(castleLevels.keep);
+    const equippedRelics: string[] = [];
+    if (Array.isArray(parsed.equippedRelics)) {
+      const seenRelics = new Set<string>();
+      for (const id of parsed.equippedRelics) {
+        if (
+          typeof id === 'string' &&
+          VALID_RELIC_IDS.has(id) &&
+          Object.prototype.hasOwnProperty.call(ownedRelics, id) &&
+          !seenRelics.has(id)
+        ) {
+          seenRelics.add(id);
+          equippedRelics.push(id);
+          if (equippedRelics.length >= maxEquippedRelics) break;
+        }
+      }
+    }
+
+    const relicPityCounter = clampInt(parsed.relicPityCounter, 0, 999, 0);
+
     // Ensure equipped kit matches unlocked forge level
     let safeKit = equippedKit;
     if (safeKit === 'longbow' && castleLevels.forge < 2) safeKit = 'crossbow';
@@ -456,11 +604,16 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
         ? parsed.equippedCommander
         : 'monarch';
 
-    // Migrate unlocked cards (always include starters)
+    // Migrate unlocked cards (always include starters + Hall Lv.4+ Prestige units)
     const unlockedSet = new Set<CardId>(STARTER_CARDS);
     if (Array.isArray(parsed.unlockedCards)) {
       for (const id of parsed.unlockedCards) {
         if (isValidCardId(id)) unlockedSet.add(id);
+      }
+    }
+    for (const fid of ALL_FACTION_IDS) {
+      if (factionMasteryLevels[fid] >= 4) {
+        unlockedSet.add(PRESTIGE_CARD_BY_FACTION[fid]);
       }
     }
     const unlockedCards = ALL_CARD_IDS.filter((id) => unlockedSet.has(id));
@@ -533,11 +686,26 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
     };
 
     const legacyMuted = Boolean(parsed.userAudioMuted);
-    const userMusicMuted =
+    const legacyMusicMuted =
       typeof parsed.userMusicMuted === 'boolean' ? parsed.userMusicMuted : legacyMuted;
-    const userSfxMuted =
+    const legacySfxMuted =
       typeof parsed.userSfxMuted === 'boolean' ? parsed.userSfxMuted : legacyMuted;
+    const musicVolume = clampVolume(parsed.musicVolume, legacyMusicMuted ? 0 : 1);
+    const sfxVolume = clampVolume(parsed.sfxVolume, legacySfxMuted ? 0 : 1);
+    const userMusicMuted = musicVolume <= 0.001;
+    const userSfxMuted = sfxVolume <= 0.001;
     const userAudioMuted = userMusicMuted && userSfxMuted;
+
+    const discoveredAscendedIds: string[] = [];
+    if (Array.isArray(parsed.discoveredAscendedIds)) {
+      const seenAsc = new Set<string>();
+      for (const id of parsed.discoveredAscendedIds) {
+        if (typeof id === 'string' && VALID_ASCENDED_PERK_IDS.has(id) && !seenAsc.has(id)) {
+          seenAsc.add(id);
+          discoveredAscendedIds.push(id);
+        }
+      }
+    }
     const castleHintDismissed =
       typeof parsed.castleHintDismissed === 'boolean' ? parsed.castleHintDismissed : false;
     const parsedRuns = clampInt(stats.runsCompleted, 0, 999999, 0);
@@ -560,6 +728,10 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
         gems: clampInt(res.gems, 0, 9999999, def.resources.gems),
       },
       castleLevels,
+      factionMasteryLevels,
+      ownedRelics,
+      equippedRelics,
+      relicPityCounter,
       expeditionStars,
       expeditionBestWave,
       unlockedFactions,
@@ -586,6 +758,9 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
       userAudioMuted,
       userMusicMuted,
       userSfxMuted,
+      musicVolume,
+      sfxVolume,
+      discoveredAscendedIds,
       castleHintDismissed,
       tutorialCompleted,
     };

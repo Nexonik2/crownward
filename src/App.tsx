@@ -14,15 +14,21 @@ import {
   COMMANDER_DEFS,
   EXPEDITIONS,
   FACTION_DEFS,
+  FACTION_MASTERY_DEFS,
   getBattleKeepSpriteKey,
+  getCardUpgradeCostWithDiscount,
   getExpeditionMilestoneUnlocks,
   getNewBuildingsUnlockedAtKeepLevel,
   isBuildingUnlocked,
   isWorldUnlocked,
+  PRESTIGE_HALL_CARDS,
+  RELIC_DEFS,
+  ROYAL_TRADER_OFFERS,
   WORLD_ORDER,
 } from './game/data';
 import {
   collectArenaOutlineSpecs,
+  ExpeditionCallbacks,
   ExpeditionEngine,
   ExpeditionHudSnapshot,
   ExpeditionResult,
@@ -38,6 +44,7 @@ import {
   createDefaultSave,
   ExpeditionId,
   FactionId,
+  getMaxEquippedRelics,
   getRequiredDeckSize,
   getStarsForWave,
   MAX_DECK_SIZE,
@@ -58,7 +65,6 @@ import {
 } from './game/sprites';
 import { ytPlayables } from './platform/ytPlayables';
 import { CastleHUD } from './ui/CastleHUD';
-import { CloudCurtain, CloudCurtainMode } from './ui/CloudCurtain';
 import { CardPortrait, CommanderPortrait, ExpeditionHUD } from './ui/ExpeditionHUD';
 import { HowToPlayModal } from './ui/HowToPlayModal';
 import { renderHighlightedDecreeDesc } from './ui/decreeKeywords';
@@ -162,7 +168,7 @@ function computeSmartNextStep(
     const def = CARD_DEFS[cardId];
     const lv = save.cardLevels[cardId] ?? 1;
     if (lv >= 5 || lv >= maxCardLvByWC) continue;
-    const cost = def.upgradeCosts[lv - 1];
+    const cost = getCardUpgradeCostWithDiscount(cardId, lv, save);
     if (!cost) continue;
     if (save.resources.coins >= cost.coins && save.resources.gems >= cost.gems) {
       return {
@@ -275,12 +281,7 @@ const GameApp: React.FC = () => {
   const [bootReady, setBootReady] = useState(false);
   const [bootProgress, setBootProgress] = useState(0);
   const [bootStageLabel, setBootStageLabel] = useState('Loading Citadel & Troops...');
-  const [cloudCurtain, setCloudCurtain] = useState<{
-    mode: CloudCurtainMode;
-    label?: string;
-    progress?: number;
-  } | null>(null);
-  const cloudPartTimerRef = useRef<number | null>(null);
+  const [sceneFadeVisible, setSceneFadeVisible] = useState(false);
   const [save, setSave] = useState<SaveDataV1>(() => createDefaultSave());
   const [ytAudioEnabled, setYtAudioEnabled] = useState(true);
   const [systemPaused, setSystemPaused] = useState(false);
@@ -296,6 +297,7 @@ const GameApp: React.FC = () => {
   const [selectedBuilding, setSelectedBuilding] = useState<CastleBuildingId | null>(() =>
     typeof window !== 'undefined' && window.innerWidth < 640 ? null : 'keep'
   );
+  const [selectedFactionHall, setSelectedFactionHall] = useState<FactionId | null>(null);
   const [selectedLockedFaction, setSelectedLockedFaction] = useState<FactionId | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const canFullscreen =
@@ -308,6 +310,8 @@ const GameApp: React.FC = () => {
   } | null>(null);
   const saveRef = useRef<SaveDataV1>(save);
   saveRef.current = save;
+  const lastSfxPreviewAtRef = useRef(0);
+  const unlockedPrestigeTriggeredRef = useRef<Set<CardId>>(new Set());
 
   const startingExpeditionRef = useRef(false);
   const [startingExpedition, setStartingExpedition] = useState(false);
@@ -337,7 +341,7 @@ const GameApp: React.FC = () => {
   const expCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const expEngineRef = useRef<ExpeditionEngine | null>(null);
 
-  // Boot lifecycle: firstFrameReady -> loadData -> boot-critical sprites -> audio -> shadows & outlines -> CloudCurtain reveal -> idle unpacker
+  // Boot lifecycle: firstFrameReady -> loadData -> boot-critical sprites -> audio -> shadows & outlines -> .scene-fade-overlay reveal -> idle unpacker
   useEffect(() => {
     ytPlayables.signalFirstFrameReady();
 
@@ -351,7 +355,6 @@ const GameApp: React.FC = () => {
     });
 
     let cancelled = false;
-    let idleStartTimerId: number | null = null;
     const enqueueRemainingIdleAssets = (loadedSave: SaveDataV1) => {
       if (cancelled) return;
       const bootSet = new Set<string>(getBootCriticalKeys(loadedSave));
@@ -404,45 +407,25 @@ const GameApp: React.FC = () => {
       const audioOn = ytPlayables.isAudioEnabled();
       setYtAudioEnabled(audioOn);
       soundEngine.setYtAudioEnabled(audioOn);
-      soundEngine.setUserMusicMuted(loadedSave.userMusicMuted);
-      soundEngine.setUserSfxMuted(loadedSave.userSfxMuted);
+      soundEngine.setUserMusicVolume(loadedSave.musicVolume);
+      soundEngine.setUserSfxVolume(loadedSave.sfxVolume);
       setSave(loadedSave);
       ytPlayables.sendScore(computeKingdomScore(loadedSave));
 
-      setCloudCurtain({ mode: 'closed' });
+      setSceneFadeVisible(!prefersReducedMotionEnabled());
       setBootReady(true);
       ytPlayables.signalGameReady();
+      soundEngine.startPostBootIdlePreload();
 
       await waitAnimationFrames(2);
       if (cancelled) return;
 
-      if (prefersReducedMotionEnabled()) {
-        setCloudCurtain(null);
-        enqueueRemainingIdleAssets(loadedSave);
-      } else {
-        setCloudCurtain({ mode: 'parting' });
-        if (cloudPartTimerRef.current !== null) {
-          window.clearTimeout(cloudPartTimerRef.current);
-        }
-        cloudPartTimerRef.current = window.setTimeout(() => {
-          cloudPartTimerRef.current = null;
-          setCloudCurtain(null);
-          enqueueRemainingIdleAssets(loadedSave);
-        }, 950);
-        // Fallback safety in case timer is inspected
-        idleStartTimerId = window.setTimeout(() => {
-          enqueueRemainingIdleAssets(loadedSave);
-        }, 1050);
-      }
+      setSceneFadeVisible(false);
+      enqueueRemainingIdleAssets(loadedSave);
     })();
 
     return () => {
       cancelled = true;
-      if (idleStartTimerId !== null) window.clearTimeout(idleStartTimerId);
-      if (cloudPartTimerRef.current !== null) {
-        window.clearTimeout(cloudPartTimerRef.current);
-        cloudPartTimerRef.current = null;
-      }
       unsubAudio();
       unsubPause();
     };
@@ -455,12 +438,12 @@ const GameApp: React.FC = () => {
     );
   }, [scene, expeditionHud?.phase]);
 
-  // Keep split Music & SFX mute state synced to soundEngine on save changes
+  // Keep split Music & SFX volume state synced to soundEngine on save changes
   useEffect(() => {
     if (!bootReady) return;
-    soundEngine.setUserMusicMuted(save.userMusicMuted);
-    soundEngine.setUserSfxMuted(save.userSfxMuted);
-  }, [bootReady, save.userMusicMuted, save.userSfxMuted]);
+    soundEngine.setUserMusicVolume(save.musicVolume);
+    soundEngine.setUserSfxVolume(save.sfxVolume);
+  }, [bootReady, save.musicVolume, save.sfxVolume]);
 
   // Tier 2: preload newly unlocked faction & world sprites in background when unlocked
   useEffect(() => {
@@ -534,6 +517,7 @@ const GameApp: React.FC = () => {
         if (startingExpeditionRef.current) return;
         soundEngine.playClick();
         setSelectedLockedFaction(null);
+        setSelectedFactionHall(null);
         setSelectedBuilding(id);
         if (id !== null && !saveRef.current.castleHintDismissed) {
           persistSave((prev) =>
@@ -545,13 +529,13 @@ const GameApp: React.FC = () => {
         if (startingExpeditionRef.current) return;
         soundEngine.playClick();
         if (saveRef.current.unlockedFactions.includes(factionId)) {
+          setSelectedBuilding(null);
+          castleEngineRef.current?.setSelectedBuilding(null);
           setSelectedLockedFaction(null);
-          setOpenCardsFactionReq((prev) => ({
-            faction: factionId,
-            nonce: (prev?.nonce ?? 0) + 1,
-          }));
+          setSelectedFactionHall(factionId);
         } else {
           setSelectedBuilding(null);
+          setSelectedFactionHall(null);
           setSelectedLockedFaction(factionId);
         }
       },
@@ -603,14 +587,29 @@ const GameApp: React.FC = () => {
 
     spriteRegistry.evictInactiveWorldBgs(activeExpedition.id);
     setExpeditionResult(null);
-    const engine = new ExpeditionEngine(
-      expCanvasRef.current,
-      activeExpedition.id,
-      activeExpedition.startWave,
-      save,
-      {
-        onHudUpdate: (snap) => setExpeditionHud(snap),
-        onWaveCheckpoint: (checkpoint, clearedWave) => {
+    const expCallbacks: ExpeditionCallbacks = {
+      onHudUpdate: (snap) => setExpeditionHud(snap),
+      onAscendedDiscovered: (perkId: string) => {
+        persistSave((prev) => {
+          if (prev.discoveredAscendedIds.includes(perkId)) return prev;
+          return {
+            ...prev,
+            discoveredAscendedIds: [...prev.discoveredAscendedIds, perkId],
+          };
+        });
+      },
+      onRelicFound: (relicId, level, _isNew, nextPityCounter) => {
+        persistSave((prev) => ({
+          ...prev,
+          ownedRelics: {
+            ...prev.ownedRelics,
+            [relicId]: level,
+          },
+          relicPityCounter: nextPityCounter,
+        }));
+      },
+      onWaveCheckpoint: (checkpoint, clearedWave, _isBossWave, unbankedDelta, relicPityCounter) => {
+          const delta = unbankedDelta ?? { coins: 0, wood: 0, stone: 0, gems: 0 };
           const curSave = saveRef.current;
           const prevBest = curSave.expeditionBestWave[checkpoint.expeditionId] ?? 0;
           const nextBestForAccum = Math.max(prevBest, clearedWave);
@@ -669,6 +668,13 @@ const GameApp: React.FC = () => {
             for (const cardId of grants.cards) nextCards.add(cardId);
             return {
               ...prev,
+              resources: {
+                coins: prev.resources.coins + delta.coins,
+                wood: prev.resources.wood + delta.wood,
+                stone: prev.resources.stone + delta.stone,
+                gems: prev.resources.gems + delta.gems,
+              },
+              relicPityCounter: relicPityCounter ?? prev.relicPityCounter,
               expeditionBestWave: {
                 ...prev.expeditionBestWave,
                 [checkpoint.expeditionId]: nextBest,
@@ -749,14 +755,17 @@ const GameApp: React.FC = () => {
             for (const fid of grants.factions) nextFactions.add(fid);
             for (const cid of grants.commanders) nextCmds.add(cid);
             for (const cardId of grants.cards) nextCards.add(cardId);
+            const credit =
+              result.unbankedDelta !== undefined ? result.unbankedDelta : result.harvested;
             return {
               ...prev,
               resources: {
-                coins: prev.resources.coins + result.harvested.coins,
-                wood: prev.resources.wood + result.harvested.wood,
-                stone: prev.resources.stone + result.harvested.stone,
-                gems: prev.resources.gems + result.harvested.gems,
+                coins: prev.resources.coins + credit.coins,
+                wood: prev.resources.wood + credit.wood,
+                stone: prev.resources.stone + credit.stone,
+                gems: prev.resources.gems + credit.gems,
               },
+              relicPityCounter: result.relicPityCounter ?? prev.relicPityCounter,
               expeditionBestWave: {
                 ...prev.expeditionBestWave,
                 [result.expeditionId]: nextBest,
@@ -795,7 +804,13 @@ const GameApp: React.FC = () => {
             soundEngine.playCardUnlock();
           }
         },
-      },
+    };
+    const engine = new ExpeditionEngine(
+      expCanvasRef.current,
+      activeExpedition.id,
+      activeExpedition.startWave,
+      save,
+      expCallbacks,
       activeExpedition.resumeCheckpoint
     );
     expEngineRef.current = engine;
@@ -812,12 +827,16 @@ const GameApp: React.FC = () => {
     const nextMuted = !(cur.userMusicMuted && cur.userSfxMuted);
     soundEngine.setUserMusicMuted(nextMuted);
     soundEngine.setUserSfxMuted(nextMuted);
+    const nextMusicVol = soundEngine.getUserMusicVolume();
+    const nextSfxVol = soundEngine.getUserSfxVolume();
     if (!nextMuted) {
       soundEngine.unlock();
       soundEngine.playClick();
     }
     persistSave((prev) => ({
       ...prev,
+      musicVolume: nextMusicVol,
+      sfxVolume: nextSfxVol,
       userAudioMuted: nextMuted,
       userMusicMuted: nextMuted,
       userSfxMuted: nextMuted,
@@ -828,6 +847,7 @@ const GameApp: React.FC = () => {
     const cur = saveRef.current;
     const nextMusicMuted = !cur.userMusicMuted;
     soundEngine.setUserMusicMuted(nextMusicMuted);
+    const nextMusicVol = soundEngine.getUserMusicVolume();
     if (!nextMusicMuted || !cur.userSfxMuted) {
       soundEngine.unlock();
     }
@@ -836,6 +856,7 @@ const GameApp: React.FC = () => {
     }
     persistSave((prev) => ({
       ...prev,
+      musicVolume: nextMusicVol,
       userMusicMuted: nextMusicMuted,
       userAudioMuted: nextMusicMuted && prev.userSfxMuted,
     }));
@@ -845,16 +866,61 @@ const GameApp: React.FC = () => {
     const cur = saveRef.current;
     const nextSfxMuted = !cur.userSfxMuted;
     soundEngine.setUserSfxMuted(nextSfxMuted);
+    const nextSfxVol = soundEngine.getUserSfxVolume();
     if (!nextSfxMuted) {
       soundEngine.unlock();
       soundEngine.playClick();
     }
     persistSave((prev) => ({
       ...prev,
+      sfxVolume: nextSfxVol,
       userSfxMuted: nextSfxMuted,
       userAudioMuted: prev.userMusicMuted && nextSfxMuted,
     }));
   }, [persistSave]);
+
+  const handleSetMusicVolume = useCallback(
+    (rawVol: number) => {
+      const clamped = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 1;
+      if (clamped > 0.001) {
+        soundEngine.unlock();
+      }
+      soundEngine.setUserMusicVolume(clamped);
+      const nextMusicMuted = clamped <= 0.001;
+      persistSave((prev) => ({
+        ...prev,
+        musicVolume: clamped,
+        userMusicMuted: nextMusicMuted,
+        userAudioMuted: nextMusicMuted && prev.userSfxMuted,
+      }));
+    },
+    [persistSave]
+  );
+
+  const handleSetSfxVolume = useCallback(
+    (rawVol: number) => {
+      const clamped = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 1;
+      if (clamped > 0.001) {
+        soundEngine.unlock();
+      }
+      soundEngine.setUserSfxVolume(clamped);
+      if (clamped > 0.001) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now - lastSfxPreviewAtRef.current >= 120) {
+          lastSfxPreviewAtRef.current = now;
+          soundEngine.playUiTap('click');
+        }
+      }
+      const nextSfxMuted = clamped <= 0.001;
+      persistSave((prev) => ({
+        ...prev,
+        sfxVolume: clamped,
+        userSfxMuted: nextSfxMuted,
+        userAudioMuted: prev.userMusicMuted && nextSfxMuted,
+      }));
+    },
+    [persistSave]
+  );
 
   const handleDismissCastleHint = useCallback(() => {
     persistSave((prev) =>
@@ -871,6 +937,7 @@ const GameApp: React.FC = () => {
   const handleReplayTutorial = useCallback(() => {
     soundEngine.playUiTap('tab');
     setSelectedBuilding(null);
+    setSelectedFactionHall(null);
     setSelectedLockedFaction(null);
     persistSave((prev) => ({
       ...prev,
@@ -889,8 +956,10 @@ const GameApp: React.FC = () => {
     setShowHowToPlay(false);
     setUnlockModalData(null);
     setSelectedBuilding(null);
+    setSelectedFactionHall(null);
     setSelectedLockedFaction(null);
     setOpenCardsFactionReq(null);
+    unlockedPrestigeTriggeredRef.current.clear();
     runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
     prevUnlockedFactionsRef.current = new Set(STARTER_FACTIONS);
     prevUnlockedWorldsRef.current = new Set(['elven_greatwood']);
@@ -899,6 +968,9 @@ const GameApp: React.FC = () => {
       userMusicMuted: prev.userMusicMuted,
       userSfxMuted: prev.userSfxMuted,
       userAudioMuted: prev.userAudioMuted,
+      musicVolume: prev.musicVolume,
+      sfxVolume: prev.sfxVolume,
+      discoveredAscendedIds: [],
     }));
   }, [persistSave]);
 
@@ -1097,32 +1169,45 @@ const GameApp: React.FC = () => {
   };
 
   const handleUpgradeCard = (cardId: CardId) => {
-    const def = CARD_DEFS[cardId];
-    const lv = save.cardLevels[cardId] ?? 1;
-    const maxByWC = Math.min(5, save.castleLevels.warCollege + 1);
+    const cur = saveRef.current;
+    const lv = cur.cardLevels[cardId] ?? 1;
+    const maxByWC = Math.min(5, cur.castleLevels.warCollege + 1);
     if (lv >= 5 || lv >= maxByWC) {
       soundEngine.playDeny();
       return;
     }
-    const cost = def.upgradeCosts[lv - 1];
+    const cost = getCardUpgradeCostWithDiscount(cardId, lv, cur);
     if (!cost) return;
-    if (save.resources.coins < cost.coins || save.resources.gems < cost.gems) {
+    if (cur.resources.coins < cost.coins || cur.resources.gems < cost.gems) {
       soundEngine.playDeny();
       return;
     }
     soundEngine.playCardUpgrade(lv + 1);
-    persistSave((prev) => ({
-      ...prev,
-      resources: {
-        ...prev.resources,
-        coins: prev.resources.coins - cost.coins,
-        gems: prev.resources.gems - cost.gems,
-      },
-      cardLevels: {
-        ...prev.cardLevels,
-        [cardId]: Math.min(5, (prev.cardLevels[cardId] ?? 1) + 1),
-      },
-    }));
+    persistSave((prev) => {
+      const prevLv = prev.cardLevels[cardId] ?? 1;
+      const prevMaxByWC = Math.min(5, prev.castleLevels.warCollege + 1);
+      if (prevLv >= 5 || prevLv >= prevMaxByWC) return prev;
+      const prevCost = getCardUpgradeCostWithDiscount(cardId, prevLv, prev);
+      if (
+        !prevCost ||
+        prev.resources.coins < prevCost.coins ||
+        prev.resources.gems < prevCost.gems
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        resources: {
+          ...prev.resources,
+          coins: prev.resources.coins - prevCost.coins,
+          gems: prev.resources.gems - prevCost.gems,
+        },
+        cardLevels: {
+          ...prev.cardLevels,
+          [cardId]: Math.min(5, prevLv + 1),
+        },
+      };
+    });
   };
 
   const handleToggleDeckCard = (cardId: CardId) => {
@@ -1187,6 +1272,197 @@ const GameApp: React.FC = () => {
     setSelectedLockedFaction(null);
   }, []);
 
+  const handleUpgradeFactionMastery = useCallback(
+    (factionId: FactionId) => {
+      const cur = saveRef.current;
+      if (!cur.unlockedFactions.includes(factionId)) {
+        soundEngine.playDeny();
+        return;
+      }
+      const lv = cur.factionMasteryLevels[factionId] ?? 1;
+      if (lv >= 5) {
+        soundEngine.playDeny();
+        return;
+      }
+      const cost = FACTION_MASTERY_DEFS[factionId].upgradeCosts[lv - 1];
+      if (!cost || !canAffordCost(cur.resources, cost)) {
+        soundEngine.playDeny();
+        return;
+      }
+      const nextLv = lv + 1;
+      const prestigeCardId = PRESTIGE_HALL_CARDS[factionId];
+      const unlocksPrestige =
+        lv < 4 &&
+        nextLv >= 4 &&
+        !unlockedPrestigeTriggeredRef.current.has(prestigeCardId);
+      if (unlocksPrestige) {
+        unlockedPrestigeTriggeredRef.current.add(prestigeCardId);
+      } else {
+        soundEngine.previewSfxSample('jingle_upgrade', 0.74);
+      }
+
+      persistSave((prev) => {
+        const curLv = prev.factionMasteryLevels[factionId] ?? 1;
+        if (!prev.unlockedFactions.includes(factionId) || curLv >= 5) return prev;
+        const curCost = FACTION_MASTERY_DEFS[factionId].upgradeCosts[curLv - 1];
+        if (!curCost || !canAffordCost(prev.resources, curCost)) return prev;
+        const upgradedLv = curLv + 1;
+        const pCard = PRESTIGE_HALL_CARDS[factionId];
+        let nextUnlockedCards = prev.unlockedCards;
+        let nextEquippedDeck = prev.equippedDeck;
+        if (curLv < 4 && upgradedLv >= 4) {
+          if (!prev.unlockedCards.includes(pCard)) {
+            nextUnlockedCards = [...prev.unlockedCards, pCard];
+          }
+          if (
+            prev.equippedDeck.length < MAX_DECK_SIZE &&
+            !prev.equippedDeck.includes(pCard)
+          ) {
+            nextEquippedDeck = [...prev.equippedDeck, pCard];
+          }
+        }
+        return {
+          ...prev,
+          resources: {
+            coins: prev.resources.coins - curCost.coins,
+            wood: prev.resources.wood - curCost.wood,
+            stone: prev.resources.stone - curCost.stone,
+            gems: prev.resources.gems - curCost.gems,
+          },
+          factionMasteryLevels: {
+            ...prev.factionMasteryLevels,
+            [factionId]: upgradedLv,
+          },
+          unlockedCards: nextUnlockedCards,
+          equippedDeck: nextEquippedDeck,
+        };
+      });
+
+      if (unlocksPrestige) {
+        const pDef = CARD_DEFS[prestigeCardId];
+        if (pDef) {
+          const keysToWarm: string[] = [];
+          if (pDef.walkSpriteKey) keysToWarm.push(pDef.walkSpriteKey);
+          if (pDef.attackSpriteKey) keysToWarm.push(pDef.attackSpriteKey);
+          if (keysToWarm.length > 0) void spriteRegistry.preloadKeys(keysToWarm);
+        }
+        setUnlockModalData({
+          worlds: [],
+          factions: [],
+          commanders: [],
+          cards: [prestigeCardId],
+        });
+        soundEngine.playCardUnlock();
+      }
+    },
+    [persistSave]
+  );
+
+  const handleTradeResource = useCallback(
+    (offerId: string, multiplier: 1 | 5) => {
+      const cur = saveRef.current;
+      if (!isBuildingUnlocked('treasury', cur)) {
+        soundEngine.playDeny();
+        return;
+      }
+      if (multiplier !== 1 && multiplier !== 5) {
+        soundEngine.playDeny();
+        return;
+      }
+      const offer = ROYAL_TRADER_OFFERS.find((o) => o.id === offerId);
+      if (!offer || cur.resources[offer.costKey] < offer.costAmount * multiplier) {
+        soundEngine.playDeny();
+        return;
+      }
+      soundEngine.playClick();
+      persistSave((prev) => {
+        if (!isBuildingUnlocked('treasury', prev)) return prev;
+        if (prev.resources[offer.costKey] < offer.costAmount * multiplier) return prev;
+        return {
+          ...prev,
+          resources: {
+            ...prev.resources,
+            [offer.costKey]: prev.resources[offer.costKey] - offer.costAmount * multiplier,
+            [offer.gainKey]: prev.resources[offer.gainKey] + offer.gainAmount * multiplier,
+          },
+        };
+      });
+    },
+    [persistSave]
+  );
+
+  const handleEquipRelic = useCallback(
+    (relicId: string) => {
+      const cur = saveRef.current;
+      if (!(relicId in cur.ownedRelics)) {
+        soundEngine.playDeny();
+        return;
+      }
+      const isEquipped = cur.equippedRelics.includes(relicId);
+      const maxSlots = getMaxEquippedRelics(cur.castleLevels.keep);
+      if (!isEquipped && cur.equippedRelics.length >= maxSlots) {
+        soundEngine.playDeny();
+        return;
+      }
+      soundEngine.playClick();
+      persistSave((prev) => {
+        if (!(relicId in prev.ownedRelics)) return prev;
+        if (prev.equippedRelics.includes(relicId)) {
+          return {
+            ...prev,
+            equippedRelics: prev.equippedRelics.filter((id) => id !== relicId),
+          };
+        }
+        const cap = getMaxEquippedRelics(prev.castleLevels.keep);
+        if (prev.equippedRelics.length >= cap) return prev;
+        return {
+          ...prev,
+          equippedRelics: [...prev.equippedRelics, relicId],
+        };
+      });
+    },
+    [persistSave]
+  );
+
+  const handleUpgradeRelic = useCallback(
+    (relicId: string) => {
+      const cur = saveRef.current;
+      const lv = cur.ownedRelics[relicId] ?? 0;
+      if (lv < 1 || lv >= 3) {
+        soundEngine.playDeny();
+        return;
+      }
+      const def = RELIC_DEFS.find((r) => r.id === relicId);
+      const cost = def?.upgradeCosts[lv - 1];
+      if (!cost || !canAffordCost(cur.resources, cost)) {
+        soundEngine.playDeny();
+        return;
+      }
+      soundEngine.previewSfxSample('jingle_upgrade', 0.74);
+      persistSave((prev) => {
+        const curLv = prev.ownedRelics[relicId] ?? 0;
+        if (curLv < 1 || curLv >= 3) return prev;
+        const rDef = RELIC_DEFS.find((r) => r.id === relicId);
+        const curCost = rDef?.upgradeCosts[curLv - 1];
+        if (!curCost || !canAffordCost(prev.resources, curCost)) return prev;
+        return {
+          ...prev,
+          resources: {
+            coins: prev.resources.coins - curCost.coins,
+            wood: prev.resources.wood - curCost.wood,
+            stone: prev.resources.stone - curCost.stone,
+            gems: prev.resources.gems - curCost.gems,
+          },
+          ownedRelics: {
+            ...prev.ownedRelics,
+            [relicId]: curLv + 1,
+          },
+        };
+      });
+    },
+    [persistSave]
+  );
+
   const handleConsumeOpenCardsReq = useCallback(() => {
     setOpenCardsFactionReq(null);
   }, []);
@@ -1211,71 +1487,44 @@ const GameApp: React.FC = () => {
         outlineSpecs.some((s) => !isOutlinedSheetCached(s.spriteKey, s.team, s.frameCount));
 
       if (needsWorldWarm) {
-        if (cloudPartTimerRef.current !== null) {
-          window.clearTimeout(cloudPartTimerRef.current);
-          cloudPartTimerRef.current = null;
-        }
         const reduced = prefersReducedMotionEnabled();
-        setCloudCurtain({
-          mode: 'closing',
-          label: 'Preparing Battlefield...',
-          progress: 0,
-        });
-
-        const minBeatPromise = reduced
-          ? Promise.resolve()
-          : new Promise<void>((resolve) => setTimeout(resolve, 320));
+        setSceneFadeVisible(true);
 
         const warmWork = async () => {
           if (!spriteRegistry.isWorldPreloaded(id, curSave)) {
             await Promise.race([
-              spriteRegistry.preloadWorld(id, curSave, (ratio) => {
-                setCloudCurtain((prev) =>
-                  prev && prev.mode === 'closing'
-                    ? { ...prev, progress: Math.round(ratio * 70) }
-                    : prev
-                );
-              }),
+              spriteRegistry.preloadWorld(id, curSave),
               new Promise<void>((resolve) => setTimeout(resolve, 2500)),
             ]);
           }
           spriteRegistry.evictInactiveWorldBgs(id);
-          await prewarmOutlinedSheetsAsync(outlineSpecs, (ratio) => {
-            setCloudCurtain((prev) =>
-              prev && prev.mode === 'closing'
-                ? { ...prev, progress: 70 + Math.round(ratio * 30) }
-                : prev
-            );
-          });
+          await prewarmOutlinedSheetsAsync(outlineSpecs);
         };
 
-        await Promise.all([minBeatPromise, warmWork()]);
+        await Promise.all([
+          reduced ? Promise.resolve() : new Promise<void>((r) => setTimeout(r, 220)),
+          warmWork(),
+        ]);
 
         runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
         setUnlockModalData(null);
         soundEngine.playWaveStart();
         setSelectedLockedFaction(null);
+        setSelectedFactionHall(null);
         setOpenCardsFactionReq(null);
         setUserPaused(false);
         setActiveExpedition({ id, startWave, resumeCheckpoint });
         setScene('expedition');
 
-        await waitAnimationFrames(2);
-        if (reduced) {
-          setCloudCurtain(null);
-        } else {
-          setCloudCurtain({ mode: 'parting' });
-          cloudPartTimerRef.current = window.setTimeout(() => {
-            cloudPartTimerRef.current = null;
-            setCloudCurtain(null);
-          }, 950);
-        }
+        await waitAnimationFrames(1);
+        setSceneFadeVisible(false);
       } else {
         spriteRegistry.evictInactiveWorldBgs(id);
         runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
         setUnlockModalData(null);
         soundEngine.playWaveStart();
         setSelectedLockedFaction(null);
+        setSelectedFactionHall(null);
         setOpenCardsFactionReq(null);
         setUserPaused(false);
         setActiveExpedition({ id, startWave, resumeCheckpoint });
@@ -1329,6 +1578,8 @@ const GameApp: React.FC = () => {
   const effectiveMusicMuted = save.userMusicMuted || !ytAudioEnabled;
   const effectiveSfxMuted = save.userSfxMuted || !ytAudioEnabled;
   const effectiveMuted = effectiveMusicMuted && effectiveSfxMuted;
+  const effectiveMusicVolume = ytAudioEnabled ? save.musicVolume : 0;
+  const effectiveSfxVolume = ytAudioEnabled ? save.sfxVolume : 0;
 
   return (
     <div className="game-shell">
@@ -1338,11 +1589,15 @@ const GameApp: React.FC = () => {
           <CastleHUD
             save={save}
             selectedBuilding={selectedBuilding}
+            selectedFactionHall={selectedFactionHall}
             selectedLockedFaction={selectedLockedFaction}
             openCardsFactionReq={openCardsFactionReq}
             audioMuted={effectiveMuted}
             musicMuted={effectiveMusicMuted}
             sfxMuted={effectiveSfxMuted}
+            musicVolume={effectiveMusicVolume}
+            sfxVolume={effectiveSfxVolume}
+            ytAudioEnabled={ytAudioEnabled}
             canFullscreen={canFullscreen}
             isFullscreen={isFullscreen}
             startingExpedition={startingExpedition}
@@ -1350,6 +1605,8 @@ const GameApp: React.FC = () => {
             onToggleAudio={handleToggleAudio}
             onToggleMusicMuted={handleToggleMusicMuted}
             onToggleSfxMuted={handleToggleSfxMuted}
+            onSetMusicVolume={handleSetMusicVolume}
+            onSetSfxVolume={handleSetSfxVolume}
             onDismissCastleHint={handleDismissCastleHint}
             onCompleteTutorial={handleCompleteTutorial}
             onOpenHowToPlay={handleOpenHowToPlay}
@@ -1368,9 +1625,22 @@ const GameApp: React.FC = () => {
             onStartExpedition={handleStartExpedition}
             onDismissLockedFaction={handleDismissLockedFaction}
             onConsumeOpenCardsReq={handleConsumeOpenCardsReq}
+            onSelectFactionHall={(fid) => {
+              setSelectedFactionHall(fid);
+              if (fid) {
+                setSelectedBuilding(null);
+                castleEngineRef.current?.setSelectedBuilding(null);
+                setSelectedLockedFaction(null);
+              }
+            }}
+            onUpgradeFactionMastery={handleUpgradeFactionMastery}
+            onTradeResource={handleTradeResource}
+            onEquipRelic={handleEquipRelic}
+            onUpgradeRelic={handleUpgradeRelic}
             onSelectBuilding={(id) => {
               if (startingExpeditionRef.current) return;
               setSelectedLockedFaction(null);
+              setSelectedFactionHall(null);
               setSelectedBuilding(id);
               castleEngineRef.current?.setSelectedBuilding(id);
               if (id !== null && !saveRef.current.castleHintDismissed) {
@@ -1422,14 +1692,11 @@ const GameApp: React.FC = () => {
         </>
       )}
 
-      {/* Asymmetric Cartoon Cloud Curtain for Boot Reveal & Non-Warmed World Switches */}
-      {cloudCurtain && (
-        <CloudCurtain
-          mode={cloudCurtain.mode}
-          label={cloudCurtain.label}
-          progress={cloudCurtain.progress}
-        />
-      )}
+      {/* Lightweight GPU-composited Scene Fade Overlay */}
+      <div
+        className={`scene-fade-overlay ${sceneFadeVisible ? 'is-visible' : ''}`}
+        aria-hidden="true"
+      />
 
       {/* Celebratory "New Unlock!" Modal */}
       {unlockModalData && (
@@ -1564,7 +1831,7 @@ const GameApp: React.FC = () => {
                     <CardPortrait cardId={cardId} size={48} />
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontSize: 11, fontWeight: 800, color: card.accentColor, textTransform: 'uppercase' }}>
-                        New Starter Card
+                        {card.requiresHallLevel === 4 ? 'Prestige Card Unlocked' : 'New Starter Card'}
                       </div>
                       <strong style={{ fontSize: 15 }}>{card.name}</strong>
                       <div className="muted-text" style={{ fontSize: 12 }}>
@@ -1618,6 +1885,14 @@ const GameApp: React.FC = () => {
                   ? 'Waiting for YouTube Playables resume signal.'
                   : 'Your castle and battlefield await your command.'}
               </p>
+              {scene === 'expedition' && !systemPaused && (
+                <p
+                  className="muted-text"
+                  style={{ marginBottom: 10, color: 'var(--gold)', fontSize: 12.5 }}
+                >
+                  Wave loot auto-banked to Royal Treasury
+                </p>
+              )}
               {!systemPaused && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {scene === 'expedition' && expeditionHud && (
@@ -1638,26 +1913,82 @@ const GameApp: React.FC = () => {
                       </div>
                     </div>
                   )}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    <button
-                      type="button"
-                      className={`btn ${effectiveMusicMuted ? '' : 'btn-primary'}`}
-                      aria-pressed={!effectiveMusicMuted}
-                      onClick={handleToggleMusicMuted}
-                    >
-                      <GameIcon id={effectiveMusicMuted ? 'audio_off' : 'audio_on'} size={16} />
-                      <span>Music: {effectiveMusicMuted ? 'Off' : 'On'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn ${effectiveSfxMuted ? '' : 'btn-primary'}`}
-                      aria-pressed={!effectiveSfxMuted}
-                      onClick={handleToggleSfxMuted}
-                    >
-                      <GameIcon id={effectiveSfxMuted ? 'audio_off' : 'audio_on'} size={16} />
-                      <span>SFX: {effectiveSfxMuted ? 'Off' : 'On'}</span>
-                    </button>
-                  </div>
+                  {(() => {
+                    const musicPct = Math.round(
+                      Math.max(0, Math.min(1, effectiveMusicVolume)) * 100
+                    );
+                    const sfxPct = Math.round(
+                      Math.max(0, Math.min(1, effectiveSfxVolume)) * 100
+                    );
+                    return (
+                      <div className="pause-audio-sliders">
+                        <div className="audio-slider-row">
+                          <button
+                            type="button"
+                            className={`btn btn-icon audio-mute-btn ${
+                              effectiveMusicMuted ? 'is-muted' : 'btn-primary'
+                            }`}
+                            aria-pressed={!effectiveMusicMuted}
+                            aria-label={effectiveMusicMuted ? 'Unmute Music' : 'Mute Music'}
+                            disabled={!ytAudioEnabled}
+                            onClick={handleToggleMusicMuted}
+                          >
+                            <GameIcon
+                              id={effectiveMusicMuted ? 'audio_off' : 'audio_on'}
+                              size={16}
+                            />
+                          </button>
+                          <span className="audio-slider-label">Music</span>
+                          <input
+                            type="range"
+                            className="audio-range-slider"
+                            min={0}
+                            max={100}
+                            step={5}
+                            value={musicPct}
+                            disabled={!ytAudioEnabled}
+                            aria-label="Music volume"
+                            onChange={(e) => handleSetMusicVolume(Number(e.target.value) / 100)}
+                          />
+                          <span className="audio-slider-pct">
+                            {!ytAudioEnabled ? 'YT Off' : `${musicPct}%`}
+                          </span>
+                        </div>
+                        <div className="audio-slider-row">
+                          <button
+                            type="button"
+                            className={`btn btn-icon audio-mute-btn ${
+                              effectiveSfxMuted ? 'is-muted' : 'btn-primary'
+                            }`}
+                            aria-pressed={!effectiveSfxMuted}
+                            aria-label={effectiveSfxMuted ? 'Unmute SFX' : 'Mute SFX'}
+                            disabled={!ytAudioEnabled}
+                            onClick={handleToggleSfxMuted}
+                          >
+                            <GameIcon
+                              id={effectiveSfxMuted ? 'audio_off' : 'audio_on'}
+                              size={16}
+                            />
+                          </button>
+                          <span className="audio-slider-label">SFX</span>
+                          <input
+                            type="range"
+                            className="audio-range-slider"
+                            min={0}
+                            max={100}
+                            step={5}
+                            value={sfxPct}
+                            disabled={!ytAudioEnabled}
+                            aria-label="SFX volume"
+                            onChange={(e) => handleSetSfxVolume(Number(e.target.value) / 100)}
+                          />
+                          <span className="audio-slider-pct">
+                            {!ytAudioEnabled ? 'YT Off' : `${sfxPct}%`}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {canFullscreen && (
                     <button
                       type="button"

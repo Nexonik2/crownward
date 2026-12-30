@@ -1182,7 +1182,7 @@ export class CastleDioramaEngine {
     const lockedPadR = Math.max(60, minCssRadius);
     const mFont = Math.max(12, Math.min(18, Math.round(10 / cssZoom)));
     const mPillH = Math.max(22, Math.round(mFont * 1.75));
-    const pillHalfW = Math.max(108, Math.round(mFont * 9), 44 / cssZoom) / 2;
+    const iconSize = Math.max(14, Math.round(mFont * 1.15));
     const pillHalfH = Math.max(mPillH, 44 / cssZoom) / 2;
 
     let bestId: FactionId | null = null;
@@ -1197,6 +1197,18 @@ export class CastleDioramaEngine {
 
       let distToPill = Infinity;
       if (isUnlocked) {
+        const masteryLv = this.save.factionMasteryLevels?.[fid] ?? 1;
+        const label = masteryLv > 1 ? `${m.label} Lv.${masteryLv}` : m.label;
+        let measuredPillW = Math.max(128, Math.round(mFont * 10.5));
+        if (typeof this.ctx?.measureText === 'function') {
+          this.ctx.font = `bold ${mFont}px system-ui, sans-serif`;
+          const textW = this.ctx.measureText(label).width;
+          const iconImg = spriteRegistry.get(m.iconKey);
+          const hasIcon = Boolean(iconImg && iconImg.width > 0);
+          const contentW = (hasIcon ? iconSize + 5 : 0) + textW;
+          measuredPillW = Math.max(measuredPillW, contentW + Math.round(mFont * 1.3));
+        }
+        const pillHalfW = Math.max(measuredPillW, 44 / cssZoom) / 2;
         const pillCy = this.getMonumentPillY(fid) + mPillH / 2;
         if (
           Math.abs(wx - m.x) <= pillHalfW &&
@@ -2485,12 +2497,14 @@ export class CastleDioramaEngine {
       const m = FACTION_MONUMENTS[fid];
       if (!m) continue;
       const isHovered = this.hoveredMonument === fid;
+      const masteryLv = this.save.factionMasteryLevels?.[fid] ?? 1;
+      const label = masteryLv > 1 ? `${m.label} Lv.${masteryLv}` : m.label;
 
       ctx.font = `bold ${mFont}px system-ui, sans-serif`;
       const iconImg = spriteRegistry.get(m.iconKey);
       const hasIcon = Boolean(iconImg && iconImg.width > 0);
       const gap = hasIcon ? 5 : 0;
-      const textW = ctx.measureText(m.label).width;
+      const textW = ctx.measureText(label).width;
       const contentW = (hasIcon ? iconSize : 0) + gap + textW;
       const pillW = contentW + Math.round(mFont * 1.3);
       const pillX = Math.max(
@@ -2514,7 +2528,7 @@ export class CastleDioramaEngine {
       ctx.fillStyle = '#fff8e7';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(m.label, startX + (hasIcon ? iconSize + gap : 0), pillY + mPillH / 2 + 0.5);
+      ctx.fillText(label, startX + (hasIcon ? iconSize + gap : 0), pillY + mPillH / 2 + 0.5);
     }
   }
 

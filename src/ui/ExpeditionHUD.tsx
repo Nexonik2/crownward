@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../game/audio';
 import {
+  ALL_PERK_DEFS,
+  AscendedPerkDef,
   CARD_DEFS,
   COMMANDER_DEFS,
   FACTION_DEFS,
@@ -8,19 +10,26 @@ import {
   getLevelBandRarity,
   getMaxDecreeRarityForKeepLevel,
   getPerkDescAtLevel,
-  PERK_DEFS,
+  getRelicDefById,
   PERK_RARITY_ORDER,
   PerkDef,
   PerkRarity,
   RESOURCE_META,
 } from '../game/data';
-import { ExpeditionHudSnapshot, ExpeditionResult } from '../game/expeditionEngine';
+import {
+  ExpeditionHudSnapshot,
+  ExpeditionResult,
+  PerkChoiceWithImpact,
+} from '../game/expeditionEngine';
 import { CardId, CommanderId, FactionId, ResourceKey } from '../game/saveSchema';
 import { spriteRegistry } from '../game/sprites';
 import { renderHighlightedDecreeDesc } from './decreeKeywords';
+import { FactionManaBadge } from './FactionManaBadge';
 import { GameIcon, GameIconId } from './GameIcon';
 
-const PERK_BY_ID: Record<string, PerkDef> = Object.fromEntries(PERK_DEFS.map((p) => [p.id, p]));
+const PERK_BY_ID: Record<string, PerkDef> = Object.fromEntries(
+  ALL_PERK_DEFS.map((p) => [p.id, p])
+);
 
 const BoonLevelBar: React.FC<{
   current: number;
@@ -620,7 +629,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
               }}
             >
               <GameIcon id={hud.isBoss ? 'boss' : hud.isMiniboss ? 'swords' : 'wave'} size={17} />
-              <span>W{hud.waveNumber}/100</span>
+              <span>Wave {hud.waveNumber}/100</span>
               <span className="star-mini">
                 {'★'.repeat(hud.starsEarned)}
                 {'☆'.repeat(3 - hud.starsEarned)}
@@ -828,47 +837,81 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
         })()}
 
         {/* Active Decrees Popover */}
-        {decreesOpen && (
-          <div className="decrees-popover pointer-auto card-panel">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <strong style={{ color: 'var(--gold)' }}>Active Royal Decrees</strong>
-              <button
-                type="button"
-                className="btn btn-icon btn-close"
-                aria-label="Close Active Decrees"
-                onClick={() => setDecreesOpen(false)}
+        {decreesOpen && (() => {
+          const discoveredAscendedCount =
+            (hud as ExpeditionHudSnapshot & { discoveredAscendedCount?: number })
+              .discoveredAscendedCount ?? 0;
+          return (
+            <div className="decrees-popover pointer-auto card-panel">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  marginBottom: 8,
+                }}
               >
-                ✕
-              </button>
-            </div>
-            {pickedPerks.length === 0 ? (
-              <div className="muted-text">No decrees claimed yet. Clear a wave to draft one!</div>
-            ) : (
-              <div className="decrees-list">
-                {pickedPerks.map(({ perk, level, maxLevel, bandRarity }) => (
-                  <div key={perk.id} className="decree-row">
-                    <span className={`rarity-badge rarity-${bandRarity}`}>
-                      <GameIcon id={perk.icon} size={14} /> {bandRarity}
-                    </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 12.5 }}>{perk.name}</div>
-                      <BoonLevelBar
-                        current={level}
-                        next={level}
-                        max={maxLevel}
-                        threshold={perk.activationThreshold}
-                        compact
-                      />
-                      <div className="muted-text decree-row-desc" style={{ fontSize: 11.5 }}>
-                        {renderHighlightedDecreeDesc(getPerkDescAtLevel(perk.id, level, 0))}
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    minWidth: 0,
+                  }}
+                >
+                  <strong style={{ color: 'var(--gold)' }}>Active Royal Decrees</strong>
+                  <span
+                    className="ascended-discovered-pill"
+                    title="Ascended Decrees Discovered"
+                  >
+                    ✦ Discovered {discoveredAscendedCount}/18
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-close"
+                  aria-label="Close Active Decrees"
+                  onClick={() => setDecreesOpen(false)}
+                >
+                  ✕
+                </button>
               </div>
-            )}
-          </div>
-        )}
+              {pickedPerks.length === 0 ? (
+                <div className="muted-text">No decrees claimed yet. Clear a wave to draft one!</div>
+              ) : (
+                <div className="decrees-list">
+                  {pickedPerks.map(({ perk, level, maxLevel, bandRarity }) => {
+                    const isAsc = Boolean((perk as Partial<AscendedPerkDef>).isAscended);
+                    return (
+                      <div key={perk.id} className={`decree-row ${isAsc ? 'is-ascended' : ''}`}>
+                        <span className={`rarity-badge rarity-${bandRarity}`}>
+                          <GameIcon id={perk.icon} size={14} /> {isAsc ? 'ascended' : bandRarity}
+                        </span>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 12.5 }}>
+                            {isAsc ? `✦ ${perk.name}` : perk.name}
+                          </div>
+                          <BoonLevelBar
+                            current={level}
+                            next={level}
+                            max={maxLevel}
+                            threshold={perk.activationThreshold}
+                            compact
+                          />
+                          <div className="muted-text decree-row-desc" style={{ fontSize: 11.5 }}>
+                            {renderHighlightedDecreeDesc(getPerkDescAtLevel(perk.id, level, 0))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Boss / Miniboss Wave Entrance Banner */}
         {hud.phase === 'wave' && hud.waveBanner && (
@@ -1051,18 +1094,18 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                         };
                       }}
                     >
-                      <span className="battle-card-cost">{item.manaCost}</span>
+                      <span className="battle-card-cost" title={`Mana Cost: ${item.manaCost}`}>
+                        <FactionManaBadge
+                          faction={def.faction}
+                          cost={item.manaCost}
+                          size={hud.layoutMode === 'landscape-dock' ? 19 : 23}
+                        />
+                      </span>
                       <span className={`battle-card-badge ${def.spawnCount > 1 ? 'is-count' : ''}`}>
                         {badgeText}
                       </span>
                       <div className="battle-card-portrait-wrap">
                         <CardPortrait cardId={item.cardId} size={72} fluid />
-                        <span
-                          className={`faction-crest-micro faction-${def.faction}`}
-                          aria-hidden="true"
-                        >
-                          <GameIcon id={FACTION_DEFS[def.faction].icon} size={10} />
-                        </span>
                       </div>
                       <span className="battle-card-name">{def.name}</span>
                     </button>
@@ -1261,31 +1304,44 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 })()}
               </div>
 
-              {hud.bossChest && (
-                <div className="boss-chest-banner">
-                  <div className="boss-chest-top-row">
-                    <div className="boss-chest-title">
-                      <GameIcon id="chest" size={16} />
-                      <span>W{hud.bossChest.waveNumber} War Chest</span>
+              {hud.bossChest && (() => {
+                const foundRelic = hud.bossChest.relicFoundId
+                  ? getRelicDefById(hud.bossChest.relicFoundId)
+                  : undefined;
+                return (
+                  <div className="boss-chest-banner">
+                    <div className="boss-chest-top-row">
+                      <div className="boss-chest-title">
+                        <GameIcon id="chest" size={16} />
+                        <span>Wave {hud.bossChest.waveNumber} War Chest</span>
+                      </div>
+                      <span className="boss-chest-claimed-badge">✓ AUTO-CLAIMED</span>
                     </div>
-                    <span className="boss-chest-claimed-badge">✓ AUTO-CLAIMED</span>
-                  </div>
-                  <div className="wave-harvest-strip boss-chest-chips">
-                    {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
-                      .filter((k) => hud.bossChest!.resources[k] > 0)
-                      .map((k) => (
-                        <span key={k} className="harvest-chip gold">
-                          <GameIcon id={RESOURCE_META[k].icon} size={13} />+{hud.bossChest!.resources[k]}
+                    <div className="wave-harvest-strip boss-chest-chips">
+                      {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                        .filter((k) => hud.bossChest!.resources[k] > 0)
+                        .map((k) => (
+                          <span key={k} className="harvest-chip gold">
+                            <GameIcon id={RESOURCE_META[k].icon} size={13} />+{hud.bossChest!.resources[k]}
+                          </span>
+                        ))}
+                      {foundRelic && (
+                        <span
+                          className={`harvest-chip gold relic-discovered-chip rarity-${foundRelic.rarity}`}
+                        >
+                          <GameIcon id={foundRelic.icon} size={14} />
+                          <span>RELIC DISCOVERED! {foundRelic.name}</span>
                         </span>
-                      ))}
+                      )}
+                    </div>
+                    <div className="boss-chest-sub">
+                      {hud.bossChest.checkpointNewlyUnlocked
+                        ? `Wave ${hud.bossChest.waveNumber} checkpoint unlocked · Wave loot auto-banked to Royal Treasury.`
+                        : 'Wave loot auto-banked to Royal Treasury · Push onward or Cash Out.'}
+                    </div>
                   </div>
-                  <div className="boss-chest-sub">
-                    {hud.bossChest.checkpointNewlyUnlocked
-                      ? `W${hud.bossChest.waveNumber} checkpoint unlocked · Push onward or Cash Out to bank.`
-                      : 'Claimed to expedition satchel · Push onward or Cash Out to bank.'}
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {tutorialActive && !hud.isHeadstartDraft && (
                 <div className="tutorial-decree-tip" role="status">
@@ -1319,6 +1375,18 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     nextLevel,
                     levelDesc,
                   } = choice;
+                  const ascChoice = choice as PerkChoiceWithImpact & {
+                    isAscended?: boolean;
+                    isNewDiscovery?: boolean;
+                    ascendedComboLabel?: string;
+                    secondaryFactionId?: FactionId;
+                  };
+                  const ascPerk = perk as Partial<AscendedPerkDef>;
+                  const isAscended = Boolean(ascChoice.isAscended ?? ascPerk.isAscended);
+                  const isNewDiscovery = Boolean(ascChoice.isNewDiscovery);
+                  const ascendedComboLabel = ascChoice.ascendedComboLabel ?? ascPerk.comboLabel;
+                  const secondaryFactionId =
+                    ascChoice.secondaryFactionId ?? ascPerk.secondaryFactionId;
                   const isSelected = selectedPerkId === perk.id;
                   const isGrant = Boolean(perk.isRepeatableFallback);
                   const threshold = perk.activationThreshold;
@@ -1349,6 +1417,8 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       aria-pressed={isSelected}
                       className={`perk-card perk-rarity-${rolledRarity} ${
                         isSelected ? 'perk-selected' : ''
+                      } ${isAscended ? 'is-ascended' : ''} ${
+                        isNewDiscovery ? 'is-new-discovery' : ''
                       }`}
                       onClick={() => {
                         soundEngine.playUiTap('tab');
@@ -1356,11 +1426,21 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       }}
                       onDoubleClick={() => onPickPerk(perk.id)}
                     >
+                      {isAscended && <span className="ascended-sheen-layer" aria-hidden="true" />}
                       <span className="perk-watermark" aria-hidden="true">
                         <GameIcon id={perk.icon} size={82} />
                       </span>
                       <div className="perk-title-row">
                         <span className="perk-title">{perk.name}</span>
+                        {isAscended && (
+                          <span
+                            className={`perk-ascended-badge ${
+                              isNewDiscovery ? 'is-new' : ''
+                            }`}
+                          >
+                            {isNewDiscovery ? '✦ NEW DISCOVERY!' : '✦ ASCENDED'}
+                          </span>
+                        )}
                         {perk.factionId && (() => {
                           const fd = FACTION_DEFS[perk.factionId];
                           return (
@@ -1378,7 +1458,29 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                             </span>
                           );
                         })()}
-                        <span className={`perk-inline-tag ${tagClass}`}>{inlineTag}</span>
+                        {secondaryFactionId && (() => {
+                          const fd2 = FACTION_DEFS[secondaryFactionId];
+                          return (
+                            <span
+                              className={`perk-faction-chip faction-${secondaryFactionId}`}
+                              style={
+                                {
+                                  '--chip-accent': fd2.accentColor,
+                                  '--chip-text': fd2.textColor,
+                                } as React.CSSProperties
+                              }
+                            >
+                              <GameIcon id={fd2.icon} size={12} />
+                              <span>{fd2.name}</span>
+                            </span>
+                          );
+                        })()}
+                        {isAscended && ascendedComboLabel && (
+                          <span className="perk-combo-chip">{ascendedComboLabel}</span>
+                        )}
+                        {!isAscended && (
+                          <span className={`perk-inline-tag ${tagClass}`}>{inlineTag}</span>
+                        )}
                       </div>
                       <div className="perk-desc-panel" style={{ flexDirection: 'column', gap: 6 }}>
                         <div className="perk-desc">{renderHighlightedDecreeDesc(levelDesc)}</div>
@@ -1473,9 +1575,30 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   <span>
                     Unlocked Checkpoint{finalResult.checkpointsUnlocked.length > 1 ? 's' : ''}:{' '}
                     <strong>
-                      {finalResult.checkpointsUnlocked.map((w) => `W${w}`).join(', ')}
+                      {finalResult.checkpointsUnlocked.map((w) => `Wave ${w}`).join(', ')}
                     </strong>
                   </span>
+                </div>
+              )}
+
+              {finalResult.relicsFound && finalResult.relicsFound.length > 0 && (
+                <div
+                  className="cost-row relic-discovered-row"
+                  style={{ justifyContent: 'center', margin: '10px 0 4px', flexWrap: 'wrap', gap: 6 }}
+                >
+                  {finalResult.relicsFound.map((relicId) => {
+                    const relic = getRelicDefById(relicId);
+                    if (!relic) return null;
+                    return (
+                      <span
+                        key={relicId}
+                        className={`harvest-chip gold relic-discovered-chip rarity-${relic.rarity}`}
+                      >
+                        <GameIcon id={relic.icon} size={15} />
+                        <span>RELIC DISCOVERED! {relic.name}</span>
+                      </span>
+                    );
+                  })}
                 </div>
               )}
 

@@ -1,5 +1,6 @@
 import {
   drawAnimatedWalkSprite,
+  getOutlinedStaticSprite,
   MONARCH_WALK_ANIM,
   Point2D,
   WalkAnimState,
@@ -75,10 +76,12 @@ export function drawMonarchWithWeapon(
 
   const moving = anim.isMoving ?? false;
   if (!moving) {
-    const readySprite = spriteRegistry.get(`${gender}_${kitId}_ready`);
+    const readyKey = `${gender}_${kitId}_ready`;
+    const readySprite = spriteRegistry.get(readyKey);
     if (readySprite && readySprite.width > 0 && readySprite.height > 0) {
       drawReadyMonarchSprite(ctx, readySprite, {
         kitId,
+        cacheKey: readyKey,
         x,
         footY,
         drawSize,
@@ -198,6 +201,7 @@ function drawReadyMonarchSprite(
   readySprite: HTMLImageElement,
   opts: {
     kitId: RoyalKitId;
+    cacheKey?: string;
     x: number;
     footY: number;
     drawSize: number;
@@ -213,6 +217,7 @@ function drawReadyMonarchSprite(
 ): void {
   const {
     kitId,
+    cacheKey,
     x,
     footY,
     drawSize,
@@ -272,6 +277,11 @@ function drawReadyMonarchSprite(
   const size = drawSize * (104 / 128) * (256 / 200);
   const drawLeft = -size * 0.5;
   const drawTop = -size * (236 / 256);
+  const outlined = getOutlinedStaticSprite(
+    readySprite,
+    cacheKey ?? `${kitId}_ready`,
+    '#ffd54f'
+  );
 
   ctx.save();
   ctx.translate(x, footY + dropOffsetY);
@@ -279,7 +289,19 @@ function drawReadyMonarchSprite(
   ctx.translate(recoilX, liftY);
   ctx.rotate(tilt);
   ctx.scale(sx * squashX, sy * squashY);
-  ctx.drawImage(readySprite, drawLeft, drawTop, size, size);
+  if (outlined) {
+    const padX = outlined.pad * (size / Math.max(1, outlined.srcW));
+    const padY = outlined.pad * (size / Math.max(1, outlined.srcH));
+    ctx.drawImage(
+      outlined.canvas,
+      drawLeft - padX,
+      drawTop - padY,
+      size + padX * 2,
+      size + padY * 2
+    );
+  } else {
+    ctx.drawImage(readySprite, drawLeft, drawTop, size, size);
+  }
 
   if (shimmerProgress > 0) {
     const shim = Math.max(0, Math.min(1, shimmerProgress));

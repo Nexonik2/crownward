@@ -1,11 +1,13 @@
 import type { GameIconId } from '../ui/GameIcon';
 import {
   ALL_FACTION_IDS,
+  AscendedPerkId,
   CardId,
   CastleBuildingId,
   CommanderId,
   ExpeditionId,
   FactionId,
+  PRESTIGE_CARD_BY_FACTION,
   ResourceKey,
   Resources,
   RoyalKitId,
@@ -156,8 +158,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     upgradeCosts: [
       { coins: 35, wood: 30, stone: 20, gems: 0 },
       { coins: 70, wood: 65, stone: 50, gems: 1 },
-      { coins: 120, wood: 115, stone: 95, gems: 2 },
-      { coins: 200, wood: 185, stone: 155, gems: 5 },
+      { coins: 190, wood: 185, stone: 150, gems: 3 },
+      { coins: 500, wood: 460, stone: 390, gems: 12 },
     ],
   },
   forge: {
@@ -178,8 +180,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     upgradeCosts: [
       { coins: 40, wood: 25, stone: 25, gems: 0 },
       { coins: 85, wood: 55, stone: 60, gems: 1 },
-      { coins: 145, wood: 95, stone: 110, gems: 3 },
-      { coins: 225, wood: 150, stone: 170, gems: 6 },
+      { coins: 230, wood: 150, stone: 175, gems: 5 },
+      { coins: 560, wood: 375, stone: 425, gems: 15 },
     ],
   },
   masons: {
@@ -200,8 +202,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     upgradeCosts: [
       { coins: 30, wood: 35, stone: 25, gems: 0 },
       { coins: 65, wood: 75, stone: 70, gems: 1 },
-      { coins: 115, wood: 125, stone: 120, gems: 2 },
-      { coins: 185, wood: 195, stone: 185, gems: 5 },
+      { coins: 185, wood: 200, stone: 190, gems: 3 },
+      { coins: 460, wood: 490, stone: 460, gems: 12 },
     ],
   },
   warCollege: {
@@ -222,8 +224,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     upgradeCosts: [
       { coins: 35, wood: 30, stone: 20, gems: 0 },
       { coins: 75, wood: 60, stone: 50, gems: 1 },
-      { coins: 130, wood: 105, stone: 90, gems: 3 },
-      { coins: 210, wood: 165, stone: 145, gems: 5 },
+      { coins: 210, wood: 170, stone: 145, gems: 5 },
+      { coins: 525, wood: 415, stone: 360, gems: 13 },
     ],
   },
   treasury: {
@@ -244,8 +246,8 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     upgradeCosts: [
       { coins: 40, wood: 25, stone: 25, gems: 0 },
       { coins: 80, wood: 55, stone: 55, gems: 1 },
-      { coins: 140, wood: 100, stone: 95, gems: 3 },
-      { coins: 220, wood: 155, stone: 150, gems: 6 },
+      { coins: 225, wood: 160, stone: 150, gems: 5 },
+      { coins: 550, wood: 390, stone: 375, gems: 15 },
     ],
   },
   spire: {
@@ -266,11 +268,28 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     upgradeCosts: [
       { coins: 40, wood: 20, stone: 25, gems: 1 },
       { coins: 85, wood: 45, stone: 55, gems: 2 },
-      { coins: 145, wood: 80, stone: 95, gems: 4 },
-      { coins: 230, wood: 130, stone: 145, gems: 7 },
+      { coins: 230, wood: 130, stone: 150, gems: 6 },
+      { coins: 575, wood: 325, stone: 360, gems: 18 },
     ],
   },
 };
+
+export interface RoyalTraderOffer {
+  id: string;
+  costKey: ResourceKey;
+  costAmount: number;
+  gainKey: ResourceKey;
+  gainAmount: number;
+  label: string;
+}
+
+export const ROYAL_TRADER_OFFERS: RoyalTraderOffer[] = [
+  { id: 'wood_to_stone', costKey: 'wood', costAmount: 10, gainKey: 'stone', gainAmount: 7, label: 'Timber for Masonry' },
+  { id: 'stone_to_wood', costKey: 'stone', costAmount: 10, gainKey: 'wood', gainAmount: 7, label: 'Masonry for Timber' },
+  { id: 'wood_to_coins', costKey: 'wood', costAmount: 10, gainKey: 'coins', gainAmount: 15, label: 'Sell Timber' },
+  { id: 'stone_to_coins', costKey: 'stone', costAmount: 10, gainKey: 'coins', gainAmount: 18, label: 'Sell Stone' },
+  { id: 'coins_to_gem', costKey: 'coins', costAmount: 150, gainKey: 'gems', gainAmount: 1, label: 'Mint Royal Gem' },
+];
 
 export const FACTION_MONUMENT_POSITIONS: Record<FactionId, { x: number; y: number }> = {
   crownward: { x: 645, y: 475 },
@@ -882,8 +901,10 @@ export function getPerkDescAtLevel(
       return `Heals & Royal Shields: +${18 * lv}% Healing, +${10 * lv}% Royal Shields`;
     case 'role_architect':
       return `Buildings: +${25 * lv}% HP & Lifetime, +${15 * lv}% Pulse Speed`;
-    default:
-      return '';
+    default: {
+      const asc = ASCENDED_PERK_DEFS.find((p) => p.id === perkId);
+      return asc ? asc.desc : '';
+    }
   }
 }
 
@@ -905,6 +926,9 @@ export interface PerkDef {
   isRepeatableFallback?: boolean;
   requiresWarCollegeLv?: number;
   requiresSpireLv?: number;
+  isAscended?: boolean;
+  comboLabel?: string;
+  secondaryFactionId?: FactionId;
 }
 
 export const PERK_DEFS: PerkDef[] = [
@@ -1312,6 +1336,376 @@ export const PERK_DEFS: PerkDef[] = [
   },
 ];
 
+export type AscendedTreeId =
+  | FactionId
+  | 'spells'
+  | 'swarm'
+  | 'buildings'
+  | 'ranged'
+  | 'heavy'
+  | 'heals';
+
+export interface AscendedRequirement {
+  tree: AscendedTreeId;
+  points: number;
+}
+
+export interface AscendedPerkDef extends PerkDef {
+  id: AscendedPerkId;
+  isAscended: true;
+  requirements: AscendedRequirement[];
+  comboLabel: string;
+  secondaryFactionId?: FactionId;
+}
+
+export const PERK_TREE_TAGS: Record<string, AscendedTreeId[]> = {
+  mana_spring: ['spells'],
+  vanguard_steel: [],
+  iron_bastion: ['heavy'],
+  battle_haste: ['swarm'],
+  siege_breaker: ['buildings'],
+  spell_surge: ['spells'],
+  keep_masonry: ['buildings', 'heals'],
+  bountiful_tithe: [],
+  ambush_deployment: [],
+  frost_shields: ['heals'],
+  twin_bolts: ['orcs', 'ranged'],
+  heavy_impact: ['heavy'],
+  splitting_sappers: ['orcs', 'swarm'],
+  frenzy_surge: ['spells'],
+  crownward_emblem: ['crownward'],
+  orc_emblem: ['orcs'],
+  elf_emblem: ['sylvan'],
+  spartan_emblem: ['solar'],
+  wizard_emblem: ['pyre'],
+  human_aegis_nova: ['crownward', 'heals'],
+  human_divine_mend: ['crownward', 'heals'],
+  human_lance_impact: ['crownward'],
+  orc_bloodlust_leech: ['orcs', 'heals'],
+  orc_volatile_kegs: ['orcs'],
+  orc_ironhide_charge: ['orcs', 'heavy'],
+  elf_ricochet_marks: ['sylvan', 'ranged'],
+  elf_crit_burst: ['sylvan'],
+  elf_forest_stride: ['sylvan'],
+  spartan_sun_shatter: ['solar'],
+  spartan_phalanx_wall: ['solar', 'heavy'],
+  spartan_siege_salvo: ['solar', 'ranged'],
+  wiz_chain_sparks: ['pyre'],
+  wiz_ember_overflow: ['pyre', 'spells'],
+  wiz_phoenix_rekindle: ['pyre'],
+  role_swarm_rush: ['swarm'],
+  role_eagle_eye: ['ranged'],
+  role_juggernaut: ['heavy'],
+  role_spellweaver: ['spells'],
+  role_field_medic: ['heals'],
+  role_architect: ['buildings'],
+};
+
+export const ASCENDED_PERK_DEFS: AscendedPerkDef[] = [
+  // ===== 10 Pure Faction Ascended =====
+  {
+    id: 'asc_human_holy_aura',
+    name: 'Holy Aura',
+    desc: 'Humans (First Shield Break): Pass a fresh 100% Royal Shield to a nearby unshielded Human ally (or re-shield self)',
+    rarity: 'heroic',
+    icon: 'shield',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'crownward',
+    isAscended: true,
+    requirements: [{ tree: 'crownward', points: 10 }],
+    comboLabel: '10 Humans',
+  },
+  {
+    id: 'asc_human_crown_judgment',
+    name: 'Judgment of the Crown',
+    desc: 'Humans (Every 3rd Card): Drop a radiant pillar (1.1s Stun) and heal nearby Humans 12% Max HP',
+    rarity: 'heroic',
+    icon: 'dawn_cross',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'crownward',
+    isAscended: true,
+    requirements: [{ tree: 'crownward', points: 16 }],
+    comboLabel: '16 Humans',
+  },
+  {
+    id: 'asc_elf_phantom_volley',
+    name: 'Phantom Volley',
+    desc: "Hunter's Mark (On Crit): Fire a homing emerald arrow (65% Attack Damage) at another enemy and add +1 Mark",
+    rarity: 'heroic',
+    icon: 'bow',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'sylvan',
+    isAscended: true,
+    requirements: [{ tree: 'sylvan', points: 10 }],
+    comboLabel: '10 Elves',
+  },
+  {
+    id: 'asc_elf_heartwood_snare',
+    name: 'Heartwood Snare',
+    desc: 'Marked Enemies (On Defeat): Root nearby enemies within 85px (1.2s) and heal nearby Elves 8% Max HP',
+    rarity: 'heroic',
+    icon: 'leaf',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'sylvan',
+    isAscended: true,
+    requirements: [{ tree: 'sylvan', points: 16 }],
+    comboLabel: '16 Elves',
+  },
+  {
+    id: 'asc_spartan_testudo_deflect',
+    name: 'Testudo Deflect',
+    desc: 'Linked Spartans (4s Cooldown): Block 1 enemy bolt and hurl a bronze javelin (75% Attack Damage) back',
+    rarity: 'heroic',
+    icon: 'shield',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'solar',
+    isAscended: true,
+    requirements: [{ tree: 'solar', points: 10 }],
+    comboLabel: '10 Spartans',
+  },
+  {
+    id: 'asc_spartan_sun_phalanx',
+    name: 'Synchronized Thrust',
+    desc: 'Linked Spartans (Vs Shattered): Nearby Linked Spartans within 95px unleash a piercing spear thrust (70% Attack Damage, 3s Cooldown)',
+    rarity: 'heroic',
+    icon: 'sun',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'solar',
+    isAscended: true,
+    requirements: [{ tree: 'solar', points: 16 }],
+    comboLabel: '16 Spartans',
+  },
+  {
+    id: 'asc_orc_unstoppable_stampede',
+    name: 'Unstoppable Stampede',
+    desc: 'Orcs (At 3 Rampage Stacks): Immune to Stun & Slow · Every 3rd Hit: Knockback stomp (55% Attack Damage, 72px)',
+    rarity: 'heroic',
+    icon: 'axe',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'orcs',
+    isAscended: true,
+    requirements: [{ tree: 'orcs', points: 10 }],
+    comboLabel: '10 Orcs',
+  },
+  {
+    id: 'asc_orc_scrap_encore',
+    name: 'Scrap-Boom Encore',
+    desc: 'Orcs (Defeated at 3 Rampage Stacks): Drop a bouncing Powder Keg (110% Attack Damage AoE + Knockback)',
+    rarity: 'heroic',
+    icon: 'keg',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'orcs',
+    isAscended: true,
+    requirements: [{ tree: 'orcs', points: 16 }],
+    comboLabel: '16 Orcs',
+  },
+  {
+    id: 'asc_wiz_arcane_echo',
+    name: 'Arcane Echo',
+    desc: 'Spells (On Cast): Trigger a free 50%-power echo 1.2s later and trim 1.5s off your Hero Skill Cooldown',
+    rarity: 'heroic',
+    icon: 'spark',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'pyre',
+    isAscended: true,
+    requirements: [{ tree: 'pyre', points: 10 }],
+    comboLabel: '10 Wizards',
+  },
+  {
+    id: 'asc_wiz_supernova_conflux',
+    name: 'Supernova Conflux',
+    desc: 'Wizards (3-Charge Detonation): Spread Burn within 110px and refund +1 Mana (4s Cooldown)',
+    rarity: 'heroic',
+    icon: 'flame',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'pyre',
+    isAscended: true,
+    requirements: [{ tree: 'pyre', points: 16 }],
+    comboLabel: '16 Wizards',
+  },
+  // ===== 8 Mixed / Duo Ascended =====
+  {
+    id: 'asc_mix_dawnstar_wardens',
+    name: 'Dawnstar Wardens',
+    desc: 'Ranged Units (On Crit): Grant a 15% Royal Shield to your most injured frontline ally',
+    rarity: 'heroic',
+    icon: 'target',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'crownward',
+    secondaryFactionId: 'sylvan',
+    isAscended: true,
+    requirements: [
+      { tree: 'crownward', points: 6 },
+      { tree: 'sylvan', points: 6 },
+    ],
+    comboLabel: '6 Humans + 6 Elves',
+  },
+  {
+    id: 'asc_mix_aegis_phalanx',
+    name: 'Aegis Phalanx',
+    desc: 'Allied Shields (While Active): Units count as Shield-Wall Linked and reflect 12% melee Thorns',
+    rarity: 'heroic',
+    icon: 'shield',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'crownward',
+    secondaryFactionId: 'solar',
+    isAscended: true,
+    requirements: [
+      { tree: 'crownward', points: 6 },
+      { tree: 'solar', points: 6 },
+    ],
+    comboLabel: '6 Humans + 6 Spartans',
+  },
+  {
+    id: 'asc_mix_brimstone_warband',
+    name: 'Brimstone Warband',
+    desc: 'Orcs & Wizards (On Rampage Hit): Ignite enemies (2.5s Burn), and burning enemy defeats grant Rampage',
+    rarity: 'heroic',
+    icon: 'flame',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'orcs',
+    secondaryFactionId: 'pyre',
+    isAscended: true,
+    requirements: [
+      { tree: 'orcs', points: 6 },
+      { tree: 'pyre', points: 6 },
+    ],
+    comboLabel: '6 Orcs + 6 Wizards',
+  },
+  {
+    id: 'asc_mix_sun_piercer',
+    name: 'Sun-Piercer Mark',
+    desc: "Hunter's Mark (On Crit): Shatter Armor (4s), and Shattered enemies take +30% Crit splash damage",
+    rarity: 'heroic',
+    icon: 'sun',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'sylvan',
+    secondaryFactionId: 'solar',
+    isAscended: true,
+    requirements: [
+      { tree: 'sylvan', points: 6 },
+      { tree: 'solar', points: 6 },
+    ],
+    comboLabel: '6 Elves + 6 Spartans',
+  },
+  {
+    id: 'asc_mix_volatile_vanguard',
+    name: 'Volatile Vanguard',
+    desc: 'Humans (On Shield Break): Launch a mini powder keg (75px AoE Knockback + 0.7s Stun)',
+    rarity: 'heroic',
+    icon: 'bomb',
+    maxLevel: 1,
+    category: 'faction',
+    factionId: 'crownward',
+    secondaryFactionId: 'orcs',
+    isAscended: true,
+    requirements: [
+      { tree: 'crownward', points: 6 },
+      { tree: 'orcs', points: 6 },
+    ],
+    comboLabel: '6 Humans + 6 Orcs',
+  },
+  {
+    id: 'asc_mix_spellblade_swarm',
+    name: 'Spellblade Swarm',
+    desc: 'Spells (Every 2nd Cast): Drop 2 free copies of your deck Swarm unit at the cast center',
+    rarity: 'heroic',
+    icon: 'paw',
+    maxLevel: 1,
+    category: 'role',
+    isAscended: true,
+    requirements: [
+      { tree: 'spells', points: 6 },
+      { tree: 'swarm', points: 6 },
+    ],
+    comboLabel: '6 Spells + 6 Swarm',
+  },
+  {
+    id: 'asc_mix_siege_engineers',
+    name: 'Siege Engineers',
+    desc: 'Buildings & Ranged: Allied Buildings gain +30% Range and fire a bonus shot when playing Ranged cards (3s Cooldown)',
+    rarity: 'heroic',
+    icon: 'hammer',
+    maxLevel: 1,
+    category: 'role',
+    isAscended: true,
+    requirements: [
+      { tree: 'buildings', points: 6 },
+      { tree: 'ranged', points: 6 },
+    ],
+    comboLabel: '6 Buildings + 6 Ranged',
+  },
+  {
+    id: 'asc_mix_titans_bastion',
+    name: "Titan's Bastion",
+    desc: 'Heavy Units 250+ HP (Every 4s): Heal nearby allies 6% Max HP and repair Royal Keep 1.5% HP',
+    rarity: 'heroic',
+    icon: 'heal_gold',
+    maxLevel: 1,
+    category: 'role',
+    isAscended: true,
+    requirements: [
+      { tree: 'heavy', points: 6 },
+      { tree: 'heals', points: 6 },
+    ],
+    comboLabel: '6 Heavy + 6 Heals',
+  },
+];
+
+export const ALL_PERK_DEFS: PerkDef[] = [...PERK_DEFS, ...ASCENDED_PERK_DEFS];
+
+const ALL_PERK_BY_ID = new Map<string, PerkDef>(
+  ALL_PERK_DEFS.map((p) => [p.id, p])
+);
+
+export function getPerkDefById(id: string): PerkDef | undefined {
+  return ALL_PERK_BY_ID.get(id);
+}
+
+export function computeTreePoints(
+  ownedPerks: ReadonlyMap<string, number> | Record<string, number>
+): Record<AscendedTreeId, number> {
+  const totals: Record<AscendedTreeId, number> = {
+    crownward: 0,
+    sylvan: 0,
+    solar: 0,
+    orcs: 0,
+    pyre: 0,
+    spells: 0,
+    swarm: 0,
+    buildings: 0,
+    ranged: 0,
+    heavy: 0,
+    heals: 0,
+  };
+  const entries: Iterable<[string, number]> =
+    ownedPerks instanceof Map ? ownedPerks.entries() : Object.entries(ownedPerks);
+  for (const [id, lv] of entries) {
+    if (typeof lv !== 'number' || !Number.isFinite(lv) || lv <= 0) continue;
+    const tags = PERK_TREE_TAGS[id];
+    if (!tags) continue;
+    const pts = Math.floor(lv);
+    for (const tag of tags) {
+      totals[tag] += pts;
+    }
+  }
+  return totals;
+}
+
 export const OVERFLOW_GRANT_PERKS: PerkDef[] = [
   {
     id: 'treasury_grant_coins',
@@ -1416,9 +1810,9 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     textColor: '#6ec0ff',
     traitName: 'Royal Shield',
     traitIcon: 'shield',
-    tier2Desc: 'Humans (On Spawn): Gain a 12% Max HP Royal Shield',
-    tier4Desc: 'Humans (On Spawn): Gain a 20% Max HP Royal Shield · Out of Combat (3s): Regenerate 3% Shield per second',
-    tier6Desc: 'Humans (On Spawn): Gain a 30% Max HP Royal Shield · On Shield Break: Heal nearby allies 8% Max HP',
+    tier2Desc: 'Humans (On Spawn): Gain an 8% Max HP Royal Shield',
+    tier4Desc: 'Humans (On Spawn): 20% Royal Shield (Non-Humans: 10%) · Out of Combat (3s): Regenerate 3% Shield/s',
+    tier6Desc: 'Humans (On Spawn): 32% Royal Shield (Non-Humans: 16%) · On Shield Break: Heal nearby allies 8% Max HP',
     unlockHint: 'Starter Faction',
     comingSoon: false,
   },
@@ -1431,9 +1825,9 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     textColor: '#4ee5ad',
     traitName: "Hunter's Mark",
     traitIcon: 'target',
-    tier2Desc: "Elves (Every 3rd Hit): Trigger Hunter's Mark for a guaranteed 160% Crit",
-    tier4Desc: "Elves (Every 3rd Hit): Trigger Hunter's Mark for a guaranteed 210% Crit burst",
-    tier6Desc: "Elves (Every 3rd Hit): 275% Crit · On Crit Defeat: Chain Marks to 2 nearby enemies",
+    tier2Desc: "Elves (Every 3rd Hit): Trigger Hunter's Mark for a guaranteed 145% Crit",
+    tier4Desc: "Elves (Every 3rd Hit): 210% Crit · Non-Elves apply Marks & trigger 155% Crit",
+    tier6Desc: "Elves (Every 3rd Hit): 280% Crit + Crit-Defeat bounce · Non-Elves trigger 190% Crit",
     unlockHint: 'Reach Wave 20 ★ on Elven Greatwood',
     comingSoon: false,
   },
@@ -1446,9 +1840,9 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     textColor: '#ffd066',
     traitName: 'Shield Wall',
     traitIcon: 'shield',
-    tier2Desc: 'Spartans (Within 95px): Link Shield Wall for +12% Armor and Attack Damage',
-    tier4Desc: 'Spartans (Within 95px): Link Shield Wall for +24% Armor and Attack Damage',
-    tier6Desc: 'Spartans (Within 95px): +38% Armor and Attack Damage · Every 4th Hit: Piercing spear thrust',
+    tier2Desc: 'Spartans (Within 95px): Link Shield Wall for +10% Armor and Attack Damage',
+    tier4Desc: 'Spartans (Within 95px): +24% Armor & Attack Damage (Linked Non-Spartans: +12%)',
+    tier6Desc: 'Spartans (Within 95px): +38% Armor & Attack Damage (Linked Non-Spartans: +19%) · Every 4th Hit: Piercing thrust',
     unlockHint: 'Reach Wave 20 ★ on Spartan Sun-Gorge',
     comingSoon: false,
   },
@@ -1461,9 +1855,9 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     textColor: '#e6765f',
     traitName: 'Rampage',
     traitIcon: 'flame',
-    tier2Desc: 'Orcs (On Defeat): Nearby allies gain +12% Move Speed, +12% Attack Speed, and +6% Attack Damage per Rampage stack for 4.5s (max 3 stacks)',
-    tier4Desc: 'Orcs (On Defeat): Nearby allies gain +20% Move Speed, +20% Attack Speed, and +10% Attack Damage per Rampage stack for 4.5s (max 3 stacks)',
-    tier6Desc: 'Orcs (On Defeat): +30% Move Speed, +30% Attack Speed, and +16% Attack Damage per stack · At 3 Stacks: Melee attacks cleave 56px',
+    tier2Desc: 'Orcs (On Defeat): Nearby Orcs gain +10% Move & Attack Speed and +4% Attack Damage per Rampage stack (4.5s, max 3)',
+    tier4Desc: 'Orcs (On Defeat): Orcs gain +22% Speed & +10% Damage per stack · Nearby Non-Orcs gain +11% Speed & +5% Damage per stack',
+    tier6Desc: 'Orcs (On Defeat): +34% Speed & +16% Damage per stack (Non-Orcs: +17% & +8%) · At 3 Stacks: Orcs cleave 56px',
     unlockHint: 'Reach Wave 20 ★ on Orc War-Marsh',
     comingSoon: false,
   },
@@ -1476,13 +1870,359 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     textColor: '#c8a6ff',
     traitName: 'Spellfire',
     traitIcon: 'spark',
-    tier2Desc: 'Spells (On Cast): Grant +1 Ember Charge to Wizards and refund 0.5 Mana',
-    tier4Desc: 'Spells (On Cast): Refund 1.0 Mana · At 3 Ember Charges: Attacks leave burning Ember Patches',
-    tier6Desc: 'Wizards (At 3 Ember Charges): Blast burning enemies and discount your next card -1 Mana',
+    tier2Desc: 'Spells (On Cast): Grant +1 Ember Charge to Wizards and refund 0.4 Mana',
+    tier4Desc: 'Spells (On Cast): Refund 1.0 Mana · Ember Patches · Non-Wizards gain +12% Damage & Ignite (3s) for 4s',
+    tier6Desc: 'Spells: Refund 1.2 Mana & Ignite Blast/-1 Discount · Non-Wizards gain +22% Damage & Ignite (3s) for 5s',
     unlockHint: 'Reach Wave 20 ★ on Wizard Ember-Spire',
     comingSoon: false,
   },
 };
+
+export interface FactionMasteryDef {
+  factionId: FactionId;
+  hallName: string;
+  maxLevel: 5;
+  passiveName: string;
+  passiveSummary: string;
+  upgradeCosts: Resources[]; // index 0 = Lv.1->2 .. index 3 = Lv.4->5
+  levelDescriptions: [string, string, string, string, string];
+}
+
+const FACTION_MASTERY_UPGRADE_COSTS: Resources[] = [
+  { coins: 90, wood: 45, stone: 45, gems: 1 },
+  { coins: 180, wood: 90, stone: 90, gems: 3 },
+  { coins: 340, wood: 165, stone: 165, gems: 6 },
+  { coins: 600, wood: 280, stone: 280, gems: 12 },
+];
+
+export const PRESTIGE_HALL_CARDS: Record<FactionId, CardId> = PRESTIGE_CARD_BY_FACTION;
+
+export const FACTION_MASTERY_DEFS: Record<FactionId, FactionMasteryDef> = {
+  crownward: {
+    factionId: 'crownward',
+    hallName: 'Human Royal Hall',
+    maxLevel: 5,
+    passiveName: 'Bulwark Oath',
+    passiveSummary: '+15% Royal Shield capacity when fielding >= 2 Human cards.',
+    upgradeCosts: FACTION_MASTERY_UPGRADE_COSTS.map((c) => ({ ...c })),
+    levelDescriptions: [
+      'Lv 1: Base Faction Hall. Houses Human cards and Ascended traditions.',
+      'Lv 2: Guild Training — -15% Coin cost on all Human card upgrades.',
+      'Lv 3: Signature Passive (>= 2 Human cards in deck) — +15% Royal Shield capacity.',
+      'Lv 4: Unlocks Royal Arbalest (4 Mana) + +15% bonus roll chance for Human Ascended Decrees.',
+      'Lv 5: Grand Banner — Counts as +1 permanent Synergy Emblem when fielding >= 3 Human cards.',
+    ],
+  },
+  sylvan: {
+    factionId: 'sylvan',
+    hallName: 'Elven Grove Hall',
+    maxLevel: 5,
+    passiveName: 'Twin-Quiver Mark',
+    passiveSummary: "First Elf hit on an unmarked enemy applies 2 Hunter's Marks (first Crit on 2nd hit) when fielding >= 2 Elf cards.",
+    upgradeCosts: FACTION_MASTERY_UPGRADE_COSTS.map((c) => ({ ...c })),
+    levelDescriptions: [
+      'Lv 1: Base Faction Hall. Houses Elf cards and Ascended traditions.',
+      'Lv 2: Guild Training — -15% Coin cost on all Elf card upgrades.',
+      "Lv 3: Signature Passive (>= 2 Elf cards in deck) — First Elf hit on an unmarked enemy applies 2 Hunter's Marks (first Crit on 2nd hit).",
+      'Lv 4: Unlocks Dark Elf Ranger (4 Mana) + +15% bonus roll chance for Elf Ascended Decrees.',
+      'Lv 5: Grand Banner — Counts as +1 permanent Synergy Emblem when fielding >= 3 Elf cards.',
+    ],
+  },
+  solar: {
+    factionId: 'solar',
+    hallName: 'Spartan Sun-Hall',
+    maxLevel: 5,
+    passiveName: 'Extended Phalanx',
+    passiveSummary: 'Shield Wall link radius increases from 95px to 115px when fielding >= 2 Spartan cards.',
+    upgradeCosts: FACTION_MASTERY_UPGRADE_COSTS.map((c) => ({ ...c })),
+    levelDescriptions: [
+      'Lv 1: Base Faction Hall. Houses Spartan cards and Ascended traditions.',
+      'Lv 2: Guild Training — -15% Coin cost on all Spartan card upgrades.',
+      'Lv 3: Signature Passive (>= 2 Spartan cards in deck) — Shield Wall link radius increases from 95px to 115px.',
+      'Lv 4: Unlocks Sun-Herald Oracle (4 Mana) + +15% bonus roll chance for Spartan Ascended Decrees.',
+      'Lv 5: Grand Banner — Counts as +1 permanent Synergy Emblem when fielding >= 3 Spartan cards.',
+    ],
+  },
+  orcs: {
+    factionId: 'orcs',
+    hallName: 'Orcish War-Hall',
+    maxLevel: 5,
+    passiveName: 'Relentless Frenzy',
+    passiveSummary: 'Rampage duration increases by +1.0s (4.5s -> 5.5s) when fielding >= 2 Orc cards.',
+    upgradeCosts: FACTION_MASTERY_UPGRADE_COSTS.map((c) => ({ ...c })),
+    levelDescriptions: [
+      'Lv 1: Base Faction Hall. Houses Orc cards and Ascended traditions.',
+      'Lv 2: Guild Training — -15% Coin cost on all Orc card upgrades.',
+      'Lv 3: Signature Passive (>= 2 Orc cards in deck) — Rampage duration increases by +1.0s (4.5s → 5.5s).',
+      'Lv 4: Unlocks Keg Bombardier (4 Mana) + +15% bonus roll chance for Orc Ascended Decrees.',
+      'Lv 5: Grand Banner — Counts as +1 permanent Synergy Emblem when fielding >= 3 Orc cards.',
+    ],
+  },
+  pyre: {
+    factionId: 'pyre',
+    hallName: 'Wizard Arcane Hall',
+    maxLevel: 5,
+    passiveName: 'Primed Conduit',
+    passiveSummary: 'Wizards spawn with 2 Ember Charges instead of 1 when fielding >= 2 Wizard cards.',
+    upgradeCosts: FACTION_MASTERY_UPGRADE_COSTS.map((c) => ({ ...c })),
+    levelDescriptions: [
+      'Lv 1: Base Faction Hall. Houses Wizard cards and Ascended traditions.',
+      'Lv 2: Guild Training — -15% Coin cost on all Wizard card upgrades.',
+      'Lv 3: Signature Passive (>= 2 Wizard cards in deck) — Wizards spawn with 2 Ember Charges instead of 1.',
+      'Lv 4: Unlocks Void Arcanist (4 Mana) + +15% bonus roll chance for Wizard Ascended Decrees.',
+      'Lv 5: Grand Banner — Counts as +1 permanent Synergy Emblem when fielding >= 3 Wizard cards.',
+    ],
+  },
+};
+
+export interface RelicDef {
+  id: string;
+  name: string;
+  worldId: ExpeditionId;
+  rarity: PerkRarity; // 'uncommon' | 'rare' | 'epic' | 'heroic'
+  icon: GameIconId;
+  maxLevel: 3;
+  upgradeCosts: [Resources, Resources]; // Lv.1->2, Lv.2->3
+  levelDescs: [string, string, string];
+  unlockHint: string;
+}
+
+export const RELIC_DEFS: RelicDef[] = [
+  // Elven Greatwood (3)
+  {
+    id: 'relic_dewdrop_vial',
+    name: 'Dewdrop Vial',
+    worldId: 'elven_greatwood',
+    rarity: 'uncommon',
+    icon: 'heal_green',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 120, wood: 55, stone: 55, gems: 2 },
+      { coins: 260, wood: 120, stone: 120, gems: 5 },
+    ],
+    levelDescs: [
+      'Allies regenerate 1.2% Max HP/s.',
+      'Allies regenerate 2.0% Max HP/s.',
+      'Allies regenerate 3.0% Max HP/s.',
+    ],
+    unlockHint: 'Boss War Chest drop in Elven Greatwood (Wave 10+)',
+  },
+  {
+    id: 'relic_oak_heartwood',
+    name: 'Oak Heartwood',
+    worldId: 'elven_greatwood',
+    rarity: 'rare',
+    icon: 'leaf',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 165, wood: 75, stone: 75, gems: 3 },
+      { coins: 350, wood: 160, stone: 160, gems: 7 },
+    ],
+    levelDescs: [
+      'Royal Keep gains +12% Max HP and regenerates 0.5% Max HP/s.',
+      'Royal Keep gains +20% Max HP and regenerates 0.9% Max HP/s.',
+      'Royal Keep gains +30% Max HP and regenerates 1.4% Max HP/s.',
+    ],
+    unlockHint: 'Boss War Chest drop in Elven Greatwood (Wave 10+)',
+  },
+  {
+    id: 'relic_starleaf_quiver',
+    name: 'Starleaf Quiver',
+    worldId: 'elven_greatwood',
+    rarity: 'epic',
+    icon: 'bow',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 220, wood: 100, stone: 100, gems: 5 },
+      { coins: 460, wood: 210, stone: 210, gems: 10 },
+    ],
+    levelDescs: [
+      'Ranged allies gain +10% Attack Speed & +8% Attack Range.',
+      'Ranged allies gain +18% Attack Speed & +14% Attack Range.',
+      'Ranged allies gain +28% Attack Speed & +22% Attack Range.',
+    ],
+    unlockHint: 'Boss War Chest drop in Elven Greatwood (Wave 10+)',
+  },
+  // Spartan Sun-Gorge (3)
+  {
+    id: 'relic_sunforged_horn',
+    name: 'Sunforged Horn',
+    worldId: 'spartan_sun_gorge',
+    rarity: 'uncommon',
+    icon: 'flag',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 120, wood: 55, stone: 55, gems: 2 },
+      { coins: 260, wood: 120, stone: 120, gems: 5 },
+    ],
+    levelDescs: [
+      'Gain +0.8 Bonus Starting Mana each wave and +12% Move Speed for the first 5s.',
+      'Gain +1.4 Bonus Starting Mana each wave and +20% Move Speed for the first 5s.',
+      'Gain +2.0 Bonus Starting Mana each wave and +30% Move Speed for the first 5s.',
+    ],
+    unlockHint: 'Boss War Chest drop in Spartan Sun-Gorge (Wave 10+)',
+  },
+  {
+    id: 'relic_bronze_aegis',
+    name: 'Bronze Aegis',
+    worldId: 'spartan_sun_gorge',
+    rarity: 'rare',
+    icon: 'shield',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 165, wood: 75, stone: 75, gems: 3 },
+      { coins: 350, wood: 160, stone: 160, gems: 7 },
+    ],
+    levelDescs: [
+      'Melee allies gain +8% Armor (0.65 cap) and +10% Max HP.',
+      'Melee allies gain +14% Armor (0.65 cap) and +16% Max HP.',
+      'Melee allies gain +20% Armor (0.65 cap) and +24% Max HP.',
+    ],
+    unlockHint: 'Boss War Chest drop in Spartan Sun-Gorge (Wave 10+)',
+  },
+  {
+    id: 'relic_solar_lens',
+    name: 'Solar Lens',
+    worldId: 'spartan_sun_gorge',
+    rarity: 'epic',
+    icon: 'sun',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 220, wood: 100, stone: 100, gems: 5 },
+      { coins: 460, wood: 210, stone: 210, gems: 10 },
+    ],
+    levelDescs: [
+      'Spells & Hero Skills deal +14% Damage and Shatter Armor (2.5s).',
+      'Spells & Hero Skills deal +24% Damage and Shatter Armor (2.5s).',
+      'Spells & Hero Skills deal +36% Damage and Shatter Armor (2.5s).',
+    ],
+    unlockHint: 'Boss War Chest drop in Spartan Sun-Gorge (Wave 10+)',
+  },
+  // Orc War-Marsh (3)
+  {
+    id: 'relic_marsh_powderhorn',
+    name: 'Marsh Powderhorn',
+    worldId: 'orc_war_marsh',
+    rarity: 'uncommon',
+    icon: 'keg',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 120, wood: 55, stone: 55, gems: 2 },
+      { coins: 260, wood: 120, stone: 120, gems: 5 },
+    ],
+    levelDescs: [
+      'Enemy Gates & Guard Towers take +15% Siege Damage.',
+      'Enemy Gates & Guard Towers take +25% Siege Damage.',
+      'Enemy Gates & Guard Towers take +38% Siege Damage.',
+    ],
+    unlockHint: 'Boss War Chest drop in Orc War-Marsh (Wave 10+)',
+  },
+  {
+    id: 'relic_iron_war_drum',
+    name: 'Iron War Drum',
+    worldId: 'orc_war_marsh',
+    rarity: 'rare',
+    icon: 'feast',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 165, wood: 75, stone: 75, gems: 3 },
+      { coins: 350, wood: 160, stone: 160, gems: 7 },
+    ],
+    levelDescs: [
+      'Every Boss/Miniboss or 8th enemy KO grants allies +18% Haste (3.5s).',
+      'Every Boss/Miniboss or 8th enemy KO grants allies +28% Haste (3.5s).',
+      'Every Boss/Miniboss or 8th enemy KO grants allies +40% Haste (3.5s).',
+    ],
+    unlockHint: 'Boss War Chest drop in Orc War-Marsh (Wave 10+)',
+  },
+  {
+    id: 'relic_goblin_satchel',
+    name: 'Goblin Satchel',
+    worldId: 'orc_war_marsh',
+    rarity: 'epic',
+    icon: 'chest',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 220, wood: 100, stone: 100, gems: 5 },
+      { coins: 460, wood: 210, stone: 210, gems: 10 },
+    ],
+    levelDescs: [
+      'Wave & Siege Plunder yields +12% bonus Coins, Wood & Stone.',
+      'Wave & Siege Plunder yields +22% bonus Coins, Wood & Stone.',
+      'Wave & Siege Plunder yields +35% bonus Coins, Wood & Stone.',
+    ],
+    unlockHint: 'Boss War Chest drop in Orc War-Marsh (Wave 10+)',
+  },
+  // Wizard Ember-Spire (3)
+  {
+    id: 'relic_ember_hourglass',
+    name: 'Ember Hourglass',
+    worldId: 'wizard_ember_spire',
+    rarity: 'uncommon',
+    icon: 'hourglass',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 120, wood: 55, stone: 55, gems: 2 },
+      { coins: 260, wood: 120, stone: 120, gems: 5 },
+    ],
+    levelDescs: [
+      'Hero Active Skill cooldown -12%; Spell casts trim 0.5s off cooldown.',
+      'Hero Active Skill cooldown -20%; Spell casts trim 0.8s off cooldown.',
+      'Hero Active Skill cooldown -28%; Spell casts trim 1.2s off cooldown.',
+    ],
+    unlockHint: 'Boss War Chest drop in Wizard Ember-Spire (Wave 10+)',
+  },
+  {
+    id: 'relic_arcane_conduit',
+    name: 'Arcane Conduit',
+    worldId: 'wizard_ember_spire',
+    rarity: 'rare',
+    icon: 'spark',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 165, wood: 75, stone: 75, gems: 3 },
+      { coins: 350, wood: 160, stone: 160, gems: 7 },
+    ],
+    levelDescs: [
+      'Mana regenerates +10% faster.',
+      'Mana regenerates +18% faster.',
+      'Mana regenerates +28% faster.',
+    ],
+    unlockHint: 'Boss War Chest drop in Wizard Ember-Spire (Wave 10+)',
+  },
+  {
+    id: 'relic_phoenix_feather',
+    name: 'Phoenix Feather',
+    worldId: 'wizard_ember_spire',
+    rarity: 'heroic',
+    icon: 'phoenix',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 300, wood: 140, stone: 140, gems: 8 },
+      { coins: 620, wood: 280, stone: 280, gems: 16 },
+    ],
+    levelDescs: [
+      'Once per run, prevents Royal Keep KO — revives Keep to 25% Max HP with an AoE stun shockwave (2.5s).',
+      'Once per run, prevents Royal Keep KO — revives Keep to 38% Max HP with an AoE stun shockwave (2.5s).',
+      'Once per run, prevents Royal Keep KO — revives Keep to 50% Max HP with an AoE stun shockwave (2.5s).',
+    ],
+    unlockHint: 'Boss War Chest drop in Wizard Ember-Spire (Wave 10+)',
+  },
+];
+
+const RELIC_BY_ID = new Map<string, RelicDef>(RELIC_DEFS.map((r) => [r.id, r]));
+
+export function getRelicDefById(id: string): RelicDef | undefined {
+  return RELIC_BY_ID.get(id);
+}
+
+export function getRelicDropChance(waveNumber: number): number {
+  return Math.min(0.65, 0.14 + Math.floor(Math.max(1, waveNumber) / 10) * 0.05);
+}
+
+export function getRelicsForWorld(worldId: ExpeditionId): RelicDef[] {
+  return RELIC_DEFS.filter((r) => r.worldId === worldId);
+}
 
 export interface CommanderDef {
   id: CommanderId;
@@ -1756,6 +2496,7 @@ export interface CardDef {
   spellSlowFactor?: number;
   spellSlowDuration?: number;
   spellFreezeDuration?: number;
+  requiresHallLevel?: 4;
   unlockCost?: { coins: number; gems: number };
   upgradeCosts: Array<{ coins: number; gems: number }>;
   lv3Trait: string;
@@ -1764,7 +2505,7 @@ export interface CardDef {
 }
 
 export const CARD_DEFS: Record<CardId, CardDef> = {
-  // ===== Humans (7) =====
+  // ===== Humans (8) =====
   guard: {
     id: 'guard',
     faction: 'crownward',
@@ -1779,8 +2520,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     fallbackAttackKey: 'unit_guard_attack',
     accentColor: '#4aa8ff',
     spawnCount: 2,
-    baseHp: 175,
-    baseDamage: 18,
+    baseHp: 235,
+    baseDamage: 24,
     speed: 70,
     attackRange: 44,
     sightRange: 190,
@@ -1802,8 +2543,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
   squire_trio: {
     id: 'squire_trio',
     faction: 'crownward',
-    name: 'Squire Trio',
-    roleTag: 'Swarm ×3',
+    name: 'Squire Squad',
+    roleTag: 'Swarm ×4',
     manaCost: 2,
     kind: 'unit',
     unitKind: 'guard',
@@ -1813,9 +2554,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     fallbackAttackKey: 'unit_guard_attack',
     placeholderTint: 'brightness(1.12) saturate(0.9)',
     accentColor: '#4aa8ff',
-    spawnCount: 3,
-    baseHp: 112,
-    baseDamage: 17,
+    spawnCount: 4,
+    baseHp: 74,
+    baseDamage: 15,
     speed: 98,
     attackRange: 38,
     sightRange: 175,
@@ -1831,7 +2572,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 135, gems: 2 },
       { coins: 220, gems: 4 },
     ],
-    lv3Trait: 'Spawns 4 Squires',
+    lv3Trait: 'Spawns 5 Squires',
     lv5Trait: '+18% Move & Attack Speed',
     desc: 'Eager young footmen who soak early hits with Royal Shields.',
   },
@@ -1887,16 +2628,16 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     placeholderTint: 'saturate(1.35) brightness(1.08) contrast(1.06)',
     accentColor: '#4aa8ff',
     spawnCount: 3,
-    baseHp: 205,
-    baseDamage: 24,
+    baseHp: 265,
+    baseDamage: 40,
     speed: 86,
     attackRange: 48,
     sightRange: 205,
-    attackCooldown: 1.12,
+    attackCooldown: 0.85,
     mass: 1.8,
     radius: 17,
     drawSize: 54,
-    splashRadius: 42,
+    splashRadius: 54,
     knockbackForce: 95,
     isCharger: true,
     unlockCost: { coins: 160, gems: 3 },
@@ -2012,12 +2753,49 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv5Trait: '+25% Aura radius',
     desc: 'Pulses healing light and Royal Shields to nearby allies (26s).',
   },
-  // ===== Elves (7) =====
+  human_arbalest: {
+    id: 'human_arbalest',
+    faction: 'crownward',
+    name: 'Royal Arbalest',
+    roleTag: 'Piercing',
+    manaCost: 4,
+    kind: 'unit',
+    unitKind: 'archer',
+    walkSpriteKey: 'unit_arbalest_walk',
+    attackSpriteKey: 'unit_arbalest_attack',
+    fallbackWalkKey: 'unit_guard_walk',
+    fallbackAttackKey: 'unit_guard_attack',
+    accentColor: '#4aa8ff',
+    spawnCount: 1,
+    baseHp: 190,
+    baseDamage: 52,
+    speed: 68,
+    attackRange: 240,
+    sightRange: 270,
+    attackCooldown: 1.35,
+    mass: 1.3,
+    radius: 17,
+    drawSize: 56,
+    knockbackForce: 95,
+    isRanged: true,
+    isPiercing: true,
+    requiresHallLevel: 4,
+    upgradeCosts: [
+      { coins: 55, gems: 1 },
+      { coins: 110, gems: 2 },
+      { coins: 185, gems: 3 },
+      { coins: 290, gems: 5 },
+    ],
+    lv3Trait: '+25% Bolt damage',
+    lv5Trait: '+25% Knockback & +20% Range',
+    desc: 'Sallet-helmed sharpshooter whose piercing bolts knock foes backward.',
+  },
+  // ===== Elves (8) =====
   elf_sprites: {
     id: 'elf_sprites',
     faction: 'sylvan',
     name: 'Forest Sprites',
-    roleTag: 'Swarm ×3',
+    roleTag: 'Swarm ×4',
     manaCost: 2,
     kind: 'unit',
     unitKind: 'goblin',
@@ -2027,9 +2805,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     fallbackAttackKey: 'enemy_goblin_attack',
     placeholderTint: 'hue-rotate(38deg) saturate(1.45) brightness(1.12)',
     accentColor: '#34d399',
-    spawnCount: 3,
-    baseHp: 88,
-    baseDamage: 20,
+    spawnCount: 4,
+    baseHp: 60,
+    baseDamage: 17,
     speed: 118,
     attackRange: 38,
     sightRange: 185,
@@ -2044,7 +2822,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 135, gems: 2 },
       { coins: 220, gems: 4 },
     ],
-    lv3Trait: 'Spawns 4 Sprites',
+    lv3Trait: 'Spawns 5 Sprites',
     lv5Trait: '+20% Move speed',
     desc: 'Lightning-fast scouts that stack Hunter’s Marks rapidly.',
   },
@@ -2079,7 +2857,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 160, gems: 2 },
       { coins: 260, gems: 4 },
     ],
-    lv3Trait: '+25% Crit arrow damage',
+    lv3Trait: '+25% Arrow damage',
     lv5Trait: '+20% Attack range',
     desc: 'Long-range sharpshooter able to snipe across the central river.',
   },
@@ -2114,8 +2892,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 160, gems: 2 },
       { coins: 255, gems: 4 },
     ],
-    lv3Trait: '+25% Attack speed',
-    lv5Trait: '+25% Attack damage',
+    lv3Trait: '+18% Attack speed',
+    lv5Trait: '+18% Attack damage',
     desc: 'Swift duelist who shreds marked brutes and bosses.',
   },
   elf_stag: {
@@ -2261,7 +3039,43 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv5Trait: '+25% Fire speed',
     desc: 'Long-range sniper tower that marks foes across the river (26s).',
   },
-  // ===== Spartans (7) =====
+  elf_shadow_archer: {
+    id: 'elf_shadow_archer',
+    faction: 'sylvan',
+    name: 'Dark Elf Ranger',
+    roleTag: 'Ranged',
+    manaCost: 4,
+    kind: 'unit',
+    unitKind: 'archer',
+    walkSpriteKey: 'elf_shadow_archer_walk',
+    attackSpriteKey: 'elf_shadow_archer_attack',
+    fallbackWalkKey: 'elf_archer_walk',
+    fallbackAttackKey: 'elf_archer_attack',
+    accentColor: '#34d399',
+    spawnCount: 1,
+    baseHp: 165,
+    baseDamage: 42,
+    speed: 82,
+    attackRange: 250,
+    sightRange: 280,
+    attackCooldown: 1.05,
+    mass: 1.0,
+    radius: 16,
+    drawSize: 54,
+    isRanged: true,
+    isPiercing: true,
+    requiresHallLevel: 4,
+    upgradeCosts: [
+      { coins: 55, gems: 1 },
+      { coins: 110, gems: 2 },
+      { coins: 185, gems: 3 },
+      { coins: 290, gems: 5 },
+    ],
+    lv3Trait: "Piercing bolts apply +2 Hunter's Marks",
+    lv5Trait: '+22% Attack speed',
+    desc: 'Cloaked marksman whose piercing emerald arrows chill and mark lines.',
+  },
+  // ===== Spartans (8) =====
   spartan_hoplites: {
     id: 'spartan_hoplites',
     faction: 'solar',
@@ -2514,12 +3328,47 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv5Trait: '+25% Blast radius',
     desc: 'Blasts swarming foes with golden AoE bolts and knockback (26s).',
   },
-  // ===== Orcs (7) =====
+  spartan_oracle: {
+    id: 'spartan_oracle',
+    faction: 'solar',
+    name: 'Sun-Herald Oracle',
+    roleTag: 'Support',
+    manaCost: 4,
+    kind: 'unit',
+    unitKind: 'archer',
+    walkSpriteKey: 'spartan_oracle_walk',
+    attackSpriteKey: 'spartan_oracle_attack',
+    fallbackWalkKey: 'spartan_hoplite_walk',
+    fallbackAttackKey: 'spartan_hoplite_attack',
+    accentColor: '#f5b942',
+    spawnCount: 1,
+    baseHp: 310,
+    baseDamage: 34,
+    speed: 74,
+    attackRange: 145,
+    sightRange: 195,
+    attackCooldown: 1.05,
+    mass: 1.8,
+    radius: 18,
+    drawSize: 56,
+    isRanged: true,
+    requiresHallLevel: 4,
+    upgradeCosts: [
+      { coins: 55, gems: 1 },
+      { coins: 110, gems: 2 },
+      { coins: 185, gems: 3 },
+      { coins: 290, gems: 5 },
+    ],
+    lv3Trait: 'Attacks pulse +15% Haste (2s) to nearby allies',
+    lv5Trait: '+25% Armor reduction',
+    desc: 'Mid-range solar herald extending Shield Wall to 145px and shattering armor.',
+  },
+  // ===== Orcs (8) =====
   goblin_swarm: {
     id: 'goblin_swarm',
     faction: 'orcs',
-    name: 'Goblin Trio',
-    roleTag: 'Swarm ×3',
+    name: 'Goblin Mob',
+    roleTag: 'Swarm ×4',
     manaCost: 2,
     kind: 'unit',
     unitKind: 'goblin',
@@ -2528,9 +3377,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     fallbackWalkKey: 'enemy_goblin_walk',
     fallbackAttackKey: 'enemy_goblin_attack',
     accentColor: '#c8523b',
-    spawnCount: 3,
-    baseHp: 96,
-    baseDamage: 18,
+    spawnCount: 4,
+    baseHp: 66,
+    baseDamage: 16,
     speed: 108,
     attackRange: 38,
     sightRange: 180,
@@ -2545,7 +3394,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 135, gems: 2 },
       { coins: 220, gems: 4 },
     ],
-    lv3Trait: 'Spawns 4 Goblins',
+    lv3Trait: 'Spawns 5 Goblins',
     lv5Trait: '+18% Move & Attack Speed',
     desc: 'Cheap fast skirmishers that overwhelm lone targets.',
   },
@@ -2760,12 +3609,49 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv5Trait: 'Pops 2 Goblins when destroyed',
     desc: 'Deploys 2 Goblin Raiders every 6.5s down its lane (28s).',
   },
-  // ===== Wizards (7) =====
+  orc_bombardier: {
+    id: 'orc_bombardier',
+    faction: 'orcs',
+    name: 'Keg Bombardier',
+    roleTag: 'Ranged AoE',
+    manaCost: 4,
+    kind: 'unit',
+    unitKind: 'archer',
+    walkSpriteKey: 'orc_bombardier_walk',
+    attackSpriteKey: 'orc_bombardier_attack',
+    fallbackWalkKey: 'enemy_archer_walk',
+    fallbackAttackKey: 'enemy_archer_attack',
+    accentColor: '#c8523b',
+    spawnCount: 1,
+    baseHp: 215,
+    baseDamage: 48,
+    speed: 68,
+    attackRange: 225,
+    sightRange: 255,
+    attackCooldown: 1.45,
+    mass: 1.4,
+    radius: 18,
+    drawSize: 56,
+    splashRadius: 76,
+    knockbackForce: 110,
+    isRanged: true,
+    requiresHallLevel: 4,
+    upgradeCosts: [
+      { coins: 55, gems: 1 },
+      { coins: 110, gems: 2 },
+      { coins: 185, gems: 3 },
+      { coins: 290, gems: 5 },
+    ],
+    lv3Trait: '+25% Blast radius',
+    lv5Trait: '+25% Mortar & Gate damage',
+    desc: 'Lobs heavy powder-keg mortar shells that blast and scatter enemy packs.',
+  },
+  // ===== Wizards (8) =====
   wiz_sparks: {
     id: 'wiz_sparks',
     faction: 'pyre',
     name: 'Fire Imps',
-    roleTag: 'Swarm ×3',
+    roleTag: 'Swarm ×4',
     manaCost: 2,
     kind: 'unit',
     unitKind: 'goblin',
@@ -2775,9 +3661,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     fallbackAttackKey: 'enemy_goblin_attack',
     placeholderTint: 'hue-rotate(-72deg) saturate(1.9) brightness(1.08)',
     accentColor: '#b388ff',
-    spawnCount: 3,
-    baseHp: 90,
-    baseDamage: 20,
+    spawnCount: 4,
+    baseHp: 62,
+    baseDamage: 17,
     speed: 112,
     attackRange: 40,
     sightRange: 185,
@@ -2792,8 +3678,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 135, gems: 2 },
       { coins: 220, gems: 4 },
     ],
-    lv3Trait: 'Spawns 4 Fire Imps',
-    lv5Trait: '+20% Blast damage',
+    lv3Trait: 'Spawns 5 Fire Imps',
+    lv5Trait: '+15% Attack damage',
     desc: 'Cheap spell-charging imps that trigger Spellfire combos.',
   },
   wiz_pyro: {
@@ -2811,16 +3697,16 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     placeholderTint: 'hue-rotate(-135deg) saturate(1.75) brightness(1.1)',
     accentColor: '#b388ff',
     spawnCount: 1,
-    baseHp: 138,
-    baseDamage: 35,
+    baseHp: 170,
+    baseDamage: 44,
     speed: 72,
     attackRange: 215,
     sightRange: 255,
-    attackCooldown: 1.15,
+    attackCooldown: 1.0,
     mass: 0.95,
     radius: 16,
     drawSize: 54,
-    splashRadius: 52,
+    splashRadius: 58,
     isRanged: true,
     upgradeCosts: [
       { coins: 45, gems: 0 },
@@ -2883,12 +3769,12 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     placeholderTint: 'hue-rotate(-68deg) saturate(1.9) brightness(0.98)',
     accentColor: '#b388ff',
     spawnCount: 1,
-    baseHp: 650,
-    baseDamage: 56,
-    speed: 50,
+    baseHp: 780,
+    baseDamage: 88,
+    speed: 70,
     attackRange: 50,
     sightRange: 195,
-    attackCooldown: 1.32,
+    attackCooldown: 1.05,
     mass: 4.8,
     radius: 26,
     drawSize: 70,
@@ -3010,6 +3896,41 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv5Trait: 'Refunds +1 Mana when destroyed',
     desc: 'Generates +1 Mana every 5.5s & charges nearby Wizards (28s).',
   },
+  wiz_arcanist: {
+    id: 'wiz_arcanist',
+    faction: 'pyre',
+    name: 'Void Arcanist',
+    roleTag: 'Ranged',
+    manaCost: 4,
+    kind: 'unit',
+    unitKind: 'archer',
+    walkSpriteKey: 'wiz_arcanist_walk',
+    attackSpriteKey: 'wiz_arcanist_attack',
+    fallbackWalkKey: 'wiz_mage_walk',
+    fallbackAttackKey: 'wiz_mage_attack',
+    accentColor: '#b388ff',
+    spawnCount: 1,
+    baseHp: 180,
+    baseDamage: 44,
+    speed: 70,
+    attackRange: 230,
+    sightRange: 260,
+    attackCooldown: 1.15,
+    mass: 1.1,
+    radius: 16,
+    drawSize: 56,
+    isRanged: true,
+    requiresHallLevel: 4,
+    upgradeCosts: [
+      { coins: 55, gems: 1 },
+      { coins: 110, gems: 2 },
+      { coins: 185, gems: 3 },
+      { coins: 290, gems: 5 },
+    ],
+    lv3Trait: 'Chains to +1 extra enemy',
+    lv5Trait: '+22% Chain damage & +15% Range',
+    desc: 'Astral mage whose bolts chain between foes and scorch burning targets.',
+  },
 };
 
 export interface ComputedCardStats {
@@ -3027,6 +3948,26 @@ export interface ComputedCardStats {
   armorPct: number;
   gateDmgMult: number;
   stunOnHit: number;
+  chargeStunDur: number;
+}
+
+export function getCardUpgradeCostWithDiscount(
+  cardId: CardId,
+  level: number,
+  save: SaveDataV1
+): { coins: number; gems: number } | null {
+  const def = CARD_DEFS[cardId];
+  const lv = Math.floor(level);
+  if (!def || lv < 1 || lv >= 5) return null;
+  const base = def.upgradeCosts[lv - 1];
+  if (!base) return null;
+  if ((save.factionMasteryLevels?.[def.faction] ?? 1) >= 2) {
+    return {
+      coins: Math.round(base.coins * 0.85),
+      gems: base.gems,
+    };
+  }
+  return { ...base };
 }
 
 export function getCardStatsAtLevel(cardId: CardId, level: number): ComputedCardStats {
@@ -3050,22 +3991,23 @@ export function getCardStatsAtLevel(cardId: CardId, level: number): ComputedCard
   let armorPct = 0;
   let gateDmgMult = 1;
   let stunOnHit = 0;
+  let chargeStunDur = 0;
 
   if (cardId === 'guard') {
     if (lv3) firstHitShield = true;
     if (lv5) armorPct = 0.25;
   } else if (cardId === 'goblin_swarm' || cardId === 'squire_trio') {
-    if (lv3) spawnCount = 4;
+    if (lv3) spawnCount = 5;
     if (lv5) {
       speed = Math.round(speed * 1.18);
       attackCooldown = attackCooldown / 1.18;
     }
   } else if (cardId === 'elf_sprites') {
-    if (lv3) spawnCount = 4;
+    if (lv3) spawnCount = 5;
     if (lv5) speed = Math.round(speed * 1.2);
   } else if (cardId === 'wiz_sparks') {
-    if (lv3) spawnCount = 4;
-    if (lv5) damage = Math.round(damage * 1.2);
+    if (lv3) spawnCount = 5;
+    if (lv5) damage = Math.round(damage * 1.15);
   } else if (cardId === 'crossbow' || cardId === 'elf_archer' || cardId === 'spartan_javelin') {
     if (lv3) damage = Math.round(damage * 1.25);
     if (lv5) attackRange = Math.round(attackRange * 1.2);
@@ -3085,28 +4027,28 @@ export function getCardStatsAtLevel(cardId: CardId, level: number): ComputedCard
     if (lv3) stunOnHit = 0.7;
     if (lv5) gateDmgMult = 1.3;
   } else if (cardId === 'sun_knight') {
-    if (lv3) stunOnHit = 0.8;
+    if (lv3) chargeStunDur = 0.8;
     if (lv5) armorPct = 0.25;
   } else if (cardId === 'wiz_golem' || cardId === 'elf_treant') {
     if (lv3) stunOnHit = 0.6;
     if (lv5) armorPct = 0.25;
   } else if (cardId === 'elf_stag') {
-    if (lv3) stunOnHit = 0.7;
+    if (lv3) chargeStunDur = 0.7;
     if (lv5) speed = Math.round(speed * 1.2);
   } else if (cardId === 'spartan_hoplites') {
     if (lv3) firstHitShield = true;
     if (lv5) armorPct = 0.25;
   } else if (cardId === 'spartan_chariot') {
     if (lv3) gateDmgMult = 1.35;
-    if (lv5) stunOnHit = 0.9;
+    if (lv5) chargeStunDur = 0.9;
   } else if (cardId === 'spartan_ballista') {
     if (lv3) damage = Math.round(damage * 1.25);
     if (lv5) gateDmgMult = 1.25;
   } else if (cardId === 'royal_cleric') {
     if (lv5) damage = Math.round(damage * 1.25);
   } else if (cardId === 'elf_dancer') {
-    if (lv3) attackCooldown = attackCooldown / 1.25;
-    if (lv5) damage = Math.round(damage * 1.25);
+    if (lv3) attackCooldown = attackCooldown / 1.18;
+    if (lv5) damage = Math.round(damage * 1.18);
   } else if (cardId === 'wiz_prism') {
     if (lv3) damage = Math.round(damage * 1.25);
     if (lv5) attackCooldown = attackCooldown / 1.2;
@@ -3126,6 +4068,24 @@ export function getCardStatsAtLevel(cardId: CardId, level: number): ComputedCard
     if (lv5) attackCooldown = attackCooldown / 1.25;
   } else if (cardId === 'spartan_turret') {
     if (lv5) splashRadius = Math.round(splashRadius * 1.25);
+  } else if (cardId === 'human_arbalest') {
+    if (lv3) damage = Math.round(damage * 1.25);
+    if (lv5) {
+      knockbackForce = Math.round(knockbackForce * 1.25);
+      attackRange = Math.round(attackRange * 1.2);
+    }
+  } else if (cardId === 'elf_shadow_archer') {
+    if (lv5) attackCooldown = attackCooldown / 1.22;
+  } else if (cardId === 'spartan_oracle') {
+    if (lv5) armorPct = 0.25;
+  } else if (cardId === 'orc_bombardier') {
+    if (lv3) splashRadius = Math.round(splashRadius * 1.25);
+    if (lv5) {
+      damage = Math.round(damage * 1.25);
+      gateDmgMult = 1.25;
+    }
+  } else if (cardId === 'wiz_arcanist') {
+    if (lv5) attackRange = Math.round(attackRange * 1.15);
   }
 
   return {
@@ -3143,6 +4103,7 @@ export function getCardStatsAtLevel(cardId: CardId, level: number): ComputedCard
     armorPct,
     gateDmgMult,
     stunOnHit,
+    chargeStunDur,
   };
 }
 
@@ -3163,9 +4124,9 @@ export function formatCompactNumber(value: number): string {
   const trunc = Math.trunc(value);
   const abs = Math.abs(trunc);
   const sign = trunc < 0 && abs > 0 ? '-' : '';
-  if (abs < 10_000) return `${sign}${abs}`;
-  if (abs < 100_000) return `${sign}${(Math.floor(abs / 100) / 10).toFixed(1)}K`;
-  if (abs < 1_000_000) return `${sign}${Math.floor(abs / 1000)}K`;
+  if (abs < 1_000) return `${sign}${abs}`;
+  if (abs < 10_000) return `${sign}${(Math.floor(abs / 100) / 10).toFixed(1)}k`;
+  if (abs < 1_000_000) return `${sign}${Math.floor(abs / 1000)}k`;
   return `${sign}${(Math.floor(abs / 100_000) / 10).toFixed(1)}M`;
 }
 

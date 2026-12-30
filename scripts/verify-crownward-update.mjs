@@ -214,15 +214,32 @@ async function main() {
       softAssert(Boolean(oakheartMatch), 'Elder Oakheart passive in expeditionEngine.ts must keep spawnCount: 1 for Sapling Tank');
 
       // R7 Unit/Spell/Building Buffs (strictly > pre-update baselines)
+      // Note: Pass 5 R2 converted the 4 2-Mana swarms to 4-unit (5 at Lv.3) glass-cannon squads (total squad HP > pre-update 3-unit baseline) and buffed guard to 235/24.
+      softAssert(guard.baseHp === 235 && guard.baseDamage === 24, `guard Pass 5 R2 stats expected 235/24, got ${guard.baseHp}/${guard.baseDamage}`);
+      for (const swarmId of ['squire_trio', 'goblin_swarm', 'elf_sprites', 'wiz_sparks']) {
+        const sc = CARD_DEFS[swarmId];
+        softAssert(
+          sc.spawnCount === 4 && getCardStatsAtLevel(swarmId, 3).spawnCount === 5,
+          `${swarmId} expected 4 base / 5 Lv.3 spawnCount, got ${sc.spawnCount} / ${getCardStatsAtLevel(swarmId, 3).spawnCount}`
+        );
+      }
+      softAssert(
+        CARD_DEFS.elf_dancer.lv3Trait === '+18% Attack speed' &&
+          CARD_DEFS.elf_dancer.lv5Trait === '+18% Attack damage' &&
+          CARD_DEFS.wiz_sparks.lv5Trait === '+15% Attack damage' &&
+          CARD_DEFS.elf_archer.lv3Trait === '+25% Arrow damage',
+        'R2 trait copy updates for elf_dancer (+18%), wiz_sparks (+15%), and elf_archer (+25% Arrow damage) mismatch'
+      );
+
       const preBaseline = {
-        goblin_swarm: { baseHp: 82, baseDamage: 15 },
+        goblin_swarm: { squadHp: 82 * 3, baseDamage: 15 },
         crossbow: { baseHp: 120, baseDamage: 24 },
         orc_brute: { baseHp: 450, baseDamage: 48 },
         sapper_duo: { baseHp: 100, baseDamage: 145 },
         warlord: { baseHp: 940, baseDamage: 82 },
-        squire_trio: { baseHp: 96, baseDamage: 14 },
+        squire_trio: { squadHp: 96 * 3, baseDamage: 14 },
         royal_cleric: { baseHp: 140, baseDamage: 26 },
-        elf_sprites: { baseHp: 74, baseDamage: 16 },
+        elf_sprites: { squadHp: 74 * 3, baseDamage: 16 },
         elf_archer: { baseHp: 110, baseDamage: 27 },
         elf_dancer: { baseHp: 155, baseDamage: 34 },
         elf_stag: { baseHp: 300, baseDamage: 38 },
@@ -232,7 +249,7 @@ async function main() {
         spartan_captain: { baseHp: 350, baseDamage: 38 },
         spartan_chariot: { baseHp: 520, baseDamage: 62 },
         spartan_ballista: { baseHp: 210, baseDamage: 56 },
-        wiz_sparks: { baseHp: 76, baseDamage: 16 },
+        wiz_sparks: { squadHp: 76 * 3, baseDamage: 16 },
         wiz_pyro: { baseHp: 118, baseDamage: 28 },
         wiz_prism: { baseHp: 195, baseDamage: 24 },
         wiz_golem: { baseHp: 560, baseDamage: 46 },
@@ -253,6 +270,10 @@ async function main() {
       for (const [cardId, base] of Object.entries(preBaseline)) {
         const card = CARD_DEFS[cardId];
         if (!softAssert(Boolean(card), `Missing card ${cardId}`)) continue;
+        if (base.squadHp !== undefined) {
+          const squadHp = card.baseHp * card.spawnCount;
+          softAssert(squadHp > base.squadHp, `R7/R2 swarm squad HP: ${cardId} (${squadHp}) must exceed pre-update baseline (${base.squadHp})`);
+        }
         if (base.baseHp !== undefined) {
           softAssert(card.baseHp > base.baseHp, `R7 buff: ${cardId}.baseHp (${card.baseHp}) must exceed pre-update baseline (${base.baseHp})`);
         }
@@ -1187,7 +1208,7 @@ async function main() {
       );
 
       // Sprite count, world banner thumbs, deleted TD sprites absence, retained turret/bldg sprites, enemy towers, critters, and Battle Keep checks
-      softAssert(SPRITE_KEYS.length === 220, `Expected exact SPRITE_KEYS.length === 220, got ${SPRITE_KEYS.length}`);
+      softAssert(SPRITE_KEYS.length === 230, `Expected exact SPRITE_KEYS.length === 230, got ${SPRITE_KEYS.length}`);
       const { WORLD_THUMB_KEYS, getPrimaryBattlefrontId } = spritesMod;
       softAssert(
         typeof getPrimaryBattlefrontId === 'function' && Boolean(WORLD_THUMB_KEYS),
@@ -1557,7 +1578,11 @@ async function main() {
         roleCounts[role]++;
       }
       const coveredTotal = Object.values(roleCounts).reduce((a, b) => a + b, 0);
-      softAssert(coveredTotal === 35, `Expected 35 cards classified across 5 roles, got ${coveredTotal}`);
+      softAssert(coveredTotal === 40, `Expected 40 cards classified across 5 roles, got ${coveredTotal}`);
+      for (const prestigeId of ['human_arbalest', 'elf_shadow_archer', 'spartan_oracle', 'orc_bombardier', 'wiz_arcanist']) {
+        const d = CARD_DEFS[prestigeId];
+        softAssert(Boolean(d && d.kind === 'unit' && d.isRanged), `Prestige card ${prestigeId} must classify under 'ranged'`);
+      }
       for (const [role, cnt] of Object.entries(roleCounts)) {
         softAssert(cnt >= 1, `Role '${role}' must cover >= 1 card (got ${cnt})`);
       }
@@ -1708,10 +1733,10 @@ async function main() {
         'src/styles.css must define .modal-scroll-body with flex: 1; min-height: 0; overflow-y: auto'
       );
       softAssert(
-        (castleHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 4 &&
+        (castleHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 5 &&
           (expHudSrc.match(/className="modal-scroll-body"/g) ?? []).length === 2 &&
           (appSrc.match(/className="modal-scroll-body"/g) ?? []).length === 3,
-        'All modals (4 in CastleHUD, 2 in ExpeditionHUD, 3 in App.tsx [Unlock + Pause + Reset Confirm]) must wrap scrollable content in .modal-scroll-body'
+        'All modals (5 in CastleHUD, 2 in ExpeditionHUD, 3 in App.tsx [Unlock + Pause + Reset Confirm]) must wrap scrollable content in .modal-scroll-body'
       );
       softAssert(
         /\.building-tiers-list::-webkit-scrollbar-track,\s*\.decrees-list::-webkit-scrollbar-track,\s*\.modal-scroll-body::-webkit-scrollbar-track,\s*\.armory-info-popup::-webkit-scrollbar-track\s*\{[^}]*margin-block:\s*12px\s*;/.test(cssSrc),
@@ -2273,9 +2298,9 @@ async function main() {
     });
 
     // -------------------------------------------------------------------------
-    // 15. 5-Track Update Contracts (R1–R4: CloudCurtain, Factions, Heroes & 2-Col Sheet)
+    // 15. 5-Track Update Contracts (R1–R4: Scene Fade, Factions, Heroes & 2-Col Sheet)
     // -------------------------------------------------------------------------
-    await runSuite('15. 5-Track R1–R4 Contracts (Loading, Factions, Heroes Split & 2-Col Upgrade Sheet)', async () => {
+    await runSuite('15. 5-Track R1–R4 Contracts (Loading, Scene Fade, Factions, Heroes Split & 2-Col Upgrade Sheet)', async () => {
       const spritesMod = await vite.ssrLoadModule('/src/game/sprites.ts');
       const animMod = await vite.ssrLoadModule('/src/game/animator.ts');
       const castleSceneMod = await vite.ssrLoadModule('/src/game/castleScene.ts');
@@ -2308,8 +2333,6 @@ async function main() {
       const { DECREE_KEYWORD_COLORS } = kwMod;
 
       const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
-      const cloudTsxSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CloudCurtain.tsx'), 'utf8');
-      const cloudCssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CloudCurtain.css'), 'utf8');
       const audioSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/audio.ts'), 'utf8');
       const animSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/animator.ts'), 'utf8');
       const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
@@ -2317,8 +2340,8 @@ async function main() {
       const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
       const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
 
-      // Track 1: Sprites, IdleAssetUnpacker, async prewarming, audio boot prefetch, CloudCurtain
-      softAssert(SPRITE_KEYS.length === 220, `SPRITE_KEYS.length expected 220, got ${SPRITE_KEYS.length}`);
+      // Track 1: Sprites, IdleAssetUnpacker, async prewarming, fast 4-SFX audio boot prefetch, .scene-fade-overlay
+      softAssert(SPRITE_KEYS.length === 230, `SPRITE_KEYS.length expected 230, got ${SPRITE_KEYS.length}`);
       softAssert(
         typeof spriteRegistry.enqueueIdlePreload === 'function' &&
           typeof spriteRegistry.setIdlePreloadPaused === 'function',
@@ -2345,30 +2368,33 @@ async function main() {
         'clearTintedSheetCache() must clear tintSheetCache ONLY while preserving outlinedSheetCache'
       );
       softAssert(
-        audioSrc.includes('preloadAudioForBoot') &&
+        audioSrc.includes('BOOT_CORE_SFX_KEYS') &&
+          audioSrc.includes('preloadAudioForBoot') &&
+          audioSrc.includes('startPostBootIdlePreload') &&
           audioSrc.includes('OfflineAudioContext') &&
           audioSrc.includes('rawAudioBuffers'),
-        'audio.ts must implement preloadAudioForBoot with OfflineAudioContext & rawAudioBuffers'
+        'audio.ts must implement fast 4-SFX preloadAudioForBoot & startPostBootIdlePreload with OfflineAudioContext & rawAudioBuffers'
       );
       softAssert(
-        cloudTsxSrc.includes('export const CloudCurtain') &&
-          cloudTsxSrc.includes('cloud-reveal-overlay') &&
-          cloudTsxSrc.includes("BANK_PUFF_CLASSES = ['cloud-puff-1', 'cloud-puff-2', 'cloud-puff-3', 'cloud-puff-4']") &&
-          cloudCssSrc.includes('.cloud-reveal-overlay.is-parting') &&
-          cloudCssSrc.includes('pointer-events: none') &&
-          cloudCssSrc.includes('prefers-reduced-motion: reduce'),
-        'CloudCurtain.tsx & CloudCurtain.css must define CloudCurtain, 8 cloud puffs, parting pointer-events: none, and reduced-motion'
+        cssSrc.includes('.scene-fade-overlay') &&
+          cssSrc.includes('.scene-fade-overlay.is-visible') &&
+          cssSrc.includes('pointer-events: none') &&
+          /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]{0,160}\.scene-fade-overlay\s*\{[^}]*transition:\s*none/.test(
+            cssSrc
+          ),
+        'styles.css must define .scene-fade-overlay, .is-visible, pointer-events: none, and prefers-reduced-motion: reduce'
       );
       softAssert(
-        appSrc.includes('CloudCurtain') &&
+        appSrc.includes('scene-fade-overlay') &&
+          appSrc.includes('sceneFadeVisible') &&
+          appSrc.includes('startPostBootIdlePreload') &&
           appSrc.includes('Loading Citadel & Troops...') &&
           appSrc.includes('Tuning Royal Audio...') &&
           appSrc.includes('Forging Shields & Shadows...') &&
           appSrc.includes('Opening Citadel Gates...') &&
-          appSrc.includes('Preparing Battlefield...') &&
           appSrc.includes('enqueueIdlePreload') &&
           appSrc.includes('setIdlePreloadPaused'),
-        'App.tsx must wire CloudCurtain, multi-stage boot labels, conditional world warm curtain, and idle unpacker pause/enqueue'
+        'App.tsx must wire .scene-fade-overlay, startPostBootIdlePreload, multi-stage boot labels, and idle unpacker pause/enqueue'
       );
       softAssert(
         castleHudSrc.includes('WORLD_THUMB_KEYS[expId]') &&
@@ -2454,8 +2480,8 @@ async function main() {
       softAssert(
         castleHudSrc.includes('function getCardRoleIcon') &&
           castleHudSrc.includes("return 'heal_gold'") &&
-          castleHudSrc.includes("dmgLabel: isHealer ? 'Heal' : 'DMG'") &&
-          castleHudSrc.includes("dpsLabel: isHealer ? 'HPS' : 'DPS'") &&
+          castleHudSrc.includes("dmgLabel: isSapper ? 'Blast DMG' : isHealer ? 'Heal' : 'DMG'") &&
+          castleHudSrc.includes("dpsLabel: isSapper ? 'Blast' : isHealer ? 'HPS' : 'DPS'") &&
           castleHudSrc.includes('totalHp') &&
           castleHudSrc.includes('totalDmg') &&
           castleHudSrc.includes('card-star-pips') &&
@@ -2479,6 +2505,577 @@ async function main() {
           turretLv5.splashRadius === Math.round((CARD_DEFS.spartan_turret.splashRadius ?? 0) * 1.25),
         'getCardStatsAtLevel Lv.5 must include human_shrine range, elf_watchtower cooldown, and spartan_turret splashRadius bonuses'
       );
+    });
+
+    // -------------------------------------------------------------------------
+    // 16. Pass 3 Contracts (Sliders, FactionManaBadge, Role Labels, Ascended & Merging)
+    // -------------------------------------------------------------------------
+    await runSuite('16. Pass 3 Contracts (Sliders, FactionManaBadge, Role Labels, 18 Ascended & Unit Merging)', async () => {
+      const saveMod = await vite.ssrLoadModule('/src/game/saveSchema.ts');
+      const dataMod = await vite.ssrLoadModule('/src/game/data.ts');
+      const animMod = await vite.ssrLoadModule('/src/game/animator.ts');
+      const fmbMod = await vite.ssrLoadModule('/src/ui/FactionManaBadge.tsx');
+      const castleHudMod = await vite.ssrLoadModule('/src/ui/CastleHUD.tsx');
+      const audioMod = await vite.ssrLoadModule('/src/game/audio.ts');
+
+      const { ALL_FACTION_IDS, ALL_ASCENDED_PERK_IDS, createDefaultSave } = saveMod;
+      const { PERK_DEFS, ASCENDED_PERK_DEFS, ALL_PERK_DEFS, PERK_TREE_TAGS, getPerkDefById, computeTreePoints } = dataMod;
+      const { getGroundShadowStamp, getTeamRingStamp, getShieldBubbleStamp } = animMod;
+      const { FactionManaBadge } = fmbMod;
+      const { getShortRoleLabel } = castleHudMod;
+      const { soundEngine } = audioMod;
+
+      const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+      const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+      const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+      const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+      const animSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/animator.ts'), 'utf8');
+      const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+
+      // R1: Volume sliders, saveSchema fields & audio compatibility
+      const def = createDefaultSave();
+      softAssert(
+        def.musicVolume === 1 &&
+          def.sfxVolume === 1 &&
+          def.userMusicMuted === false &&
+          def.userSfxMuted === false &&
+          def.userAudioMuted === false &&
+          Array.isArray(def.discoveredAscendedIds) &&
+          def.discoveredAscendedIds.length === 0,
+        'createDefaultSave() must define musicVolume=1, sfxVolume=1, discoveredAscendedIds=[] and mute compatibility booleans'
+      );
+      softAssert(
+        typeof soundEngine.setUserMusicVolume === 'function' &&
+          typeof soundEngine.setUserSfxVolume === 'function' &&
+          typeof soundEngine.setUserMusicMuted === 'function' &&
+          typeof soundEngine.setUserSfxMuted === 'function' &&
+          typeof soundEngine.playAscendedDiscovery === 'function',
+        'soundEngine must expose volume, mute, and playAscendedDiscovery APIs'
+      );
+      softAssert(
+        (castleHudSrc.match(/className="audio-slider-row"/g) ?? []).length >= 2 &&
+          (appSrc.match(/className="audio-slider-row"/g) ?? []).length >= 2 &&
+          cssSrc.includes('.audio-slider-row'),
+        'CastleHUD.tsx, App.tsx, and styles.css must render .audio-slider-row Music/SFX sliders'
+      );
+
+      // R2: FactionManaBadge, zero .faction-crest-micro portrait overlays, getShortRoleLabel
+      softAssert(typeof FactionManaBadge === 'function', 'FactionManaBadge.tsx must export FactionManaBadge');
+      const paths = new Set();
+      for (const fid of ALL_FACTION_IDS) {
+        const html = renderToStaticMarkup(React.createElement(FactionManaBadge, { faction: fid, cost: 4, size: 23 }));
+        const m = html.match(/<path[^>]*\bd="([^"]+)"/);
+        softAssert(html.includes('<svg') && html.includes(`data-faction="${fid}"`) && Boolean(m), `FactionManaBadge missing SVG for ${fid}`);
+        if (m) paths.add(m[1]);
+      }
+      softAssert(paths.size === 5, `FactionManaBadge must render 5 distinct silhouettes, got ${paths.size}`);
+      const battlePortraitMatch = expHudSrc.match(/<div className="battle-card-portrait-wrap">[\s\S]*?<\/div>/);
+      const shopPortraitMatches = [...castleHudSrc.matchAll(/<div className="shop-card-portrait-wrap">[\s\S]*?<\/div>/g)].map((m) => m[0]);
+      const statsMobileMatch = castleHudSrc.match(/className=\{`stats-mobile-card[\s\S]*?<\/div>\s*\)\s*;\s*\}\)\}/);
+      softAssert(
+        Boolean(battlePortraitMatch) &&
+          !battlePortraitMatch[0].includes('faction-crest-micro') &&
+          !battlePortraitMatch[0].includes('showFactionCrest') &&
+          shopPortraitMatches.length >= 2 &&
+          shopPortraitMatches.every((b) => !b.includes('faction-crest-micro') && !b.includes('showFactionCrest')) &&
+          Boolean(statsMobileMatch) &&
+          !statsMobileMatch[0].includes('faction-crest-micro') &&
+          !statsMobileMatch[0].includes('showFactionCrest') &&
+          expHudSrc.includes('FactionManaBadge') &&
+          castleHudSrc.includes('FactionManaBadge'),
+        'ExpeditionHUD.tsx & CastleHUD.tsx must use <FactionManaBadge> and remove .faction-crest-micro portrait overlays from .battle-card-portrait-wrap, .shop-card-portrait-wrap, and .stats-mobile-card'
+      );
+      softAssert(
+        typeof getShortRoleLabel === 'function' && castleHudSrc.includes('{getShortRoleLabel(def)}'),
+        'CastleHUD.tsx must export and render getShortRoleLabel(def)'
+      );
+
+      // R3/R4: PERK_DEFS === 40, ASCENDED_PERK_DEFS === 18, ALL_PERK_DEFS === 58, UI & Discovery FX
+      softAssert(PERK_DEFS.length === 40, `PERK_DEFS.length must remain 40, got ${PERK_DEFS.length}`);
+      softAssert(ALL_ASCENDED_PERK_IDS.length === 18, `ALL_ASCENDED_PERK_IDS.length must be 18, got ${ALL_ASCENDED_PERK_IDS.length}`);
+      softAssert(ASCENDED_PERK_DEFS.length === 18, `ASCENDED_PERK_DEFS.length must be 18, got ${ASCENDED_PERK_DEFS.length}`);
+      softAssert(ALL_PERK_DEFS.length === 58, `ALL_PERK_DEFS.length must be 58, got ${ALL_PERK_DEFS.length}`);
+      softAssert(
+        typeof getPerkDefById === 'function' &&
+          typeof computeTreePoints === 'function' &&
+          PERK_DEFS.every((p) => Array.isArray(PERK_TREE_TAGS[p.id])),
+        'data.ts must export getPerkDefById, computeTreePoints, and PERK_TREE_TAGS for all 40 base decrees'
+      );
+      softAssert(
+        expHudSrc.includes('ALL_PERK_DEFS') &&
+          expHudSrc.includes('is-ascended') &&
+          expHudSrc.includes('is-new-discovery') &&
+          expHudSrc.includes('discoveredAscendedCount') &&
+          cssSrc.includes('ascendedBorderPulse') &&
+          cssSrc.includes('ascendedSheenSweep'),
+        'ExpeditionHUD.tsx & styles.css must support ALL_PERK_DEFS lookup, Ascended discovery FX, and Discovered X/18 badge'
+      );
+      softAssert(
+        engineSrc.includes('frenzyMult += surgeBonus') &&
+          engineSrc.includes('+ Royal Frenzy') &&
+          engineSrc.includes('applyMitigatedProcDamage'),
+        'expeditionEngine.ts must use additive Royal Frenzy and applyMitigatedProcDamage for Ascended hooks'
+      );
+
+      // R5: Unit merging & stamp helpers
+      softAssert(
+        engineSrc.includes('tryMergePlayerUnits') &&
+          typeof getGroundShadowStamp === 'function' &&
+          typeof getTeamRingStamp === 'function' &&
+          typeof getShieldBubbleStamp === 'function' &&
+          animSrc.includes('scratchHighlightCanvas'),
+        'expeditionEngine.ts & animator.ts must implement tryMergePlayerUnits, cached stamps, and baked rim highlight'
+      );
+
+      // Hygiene: zero forbidden "Waa..." term & zero ctx.filter across src/
+      const bannedWordRe = new RegExp('waa' + 'agh', 'i');
+      const srcFiles = await walkFiles(path.join(ROOT_DIR, 'src'));
+      const bannedHits = [];
+      const ctxFilterHits = [];
+      for (const f of srcFiles) {
+        if (!/\.(ts|tsx|js|jsx|css)$/.test(f)) continue;
+        const text = await fs.readFile(f, 'utf8');
+        if (bannedWordRe.test(text)) bannedHits.push(path.relative(ROOT_DIR, f));
+        if (/ctx\.filter\b/.test(text)) ctxFilterHits.push(path.relative(ROOT_DIR, f));
+      }
+      softAssert(bannedHits.length === 0, `src/ must contain 0 occurrences of forbidden term, found in: ${bannedHits.join(', ')}`);
+      softAssert(ctxFilterHits.length === 0, `src/ must contain 0 ctx.filter usages, found in: ${ctxFilterHits.join(', ')}`);
+    });
+
+    // -------------------------------------------------------------------------
+    // 17. Pass 4 Contracts (Fast Audio Boot, Fade Overlay, Monarch Outline,
+    //     Pure-Fill FactionManaBadge, Auto-Banking, Costs/Trader, Mastery & Museum)
+    // -------------------------------------------------------------------------
+    await runSuite('17. Pass 4 Contracts (Fast Boot, Fade, Monarch Outline, Pure-Fill Badges, Auto-Banking, Trader, Mastery & Museum)', async () => {
+      const saveMod = await vite.ssrLoadModule('/src/game/saveSchema.ts');
+      const dataMod = await vite.ssrLoadModule('/src/game/data.ts');
+      const audioMod = await vite.ssrLoadModule('/src/game/audio.ts');
+      const animMod = await vite.ssrLoadModule('/src/game/animator.ts');
+      const fmbMod = await vite.ssrLoadModule('/src/ui/FactionManaBadge.tsx');
+
+      const {
+        ALL_FACTION_IDS,
+        ALL_RELIC_IDS,
+        VALID_RELIC_IDS,
+        getMaxEquippedRelics,
+        createDefaultSave,
+      } = saveMod;
+      const {
+        CASTLE_BUILDINGS,
+        ROYAL_TRADER_OFFERS,
+        FACTION_MASTERY_DEFS,
+        RELIC_DEFS,
+        getRelicDefById,
+        getRelicDropChance,
+        getRelicsForWorld,
+        formatCompactNumber,
+        WORLD_ORDER,
+      } = dataMod;
+      const { BOOT_CORE_SFX_KEYS } = audioMod;
+      const { getOutlinedStaticSprite } = animMod;
+      const { FactionManaBadge } = fmbMod;
+
+      const saveSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/saveSchema.ts'), 'utf8');
+      const dataSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/data.ts'), 'utf8');
+      const audioSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/audio.ts'), 'utf8');
+      const animSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/animator.ts'), 'utf8');
+      const monarchSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/monarchRenderer.ts'), 'utf8');
+      const fmbSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/FactionManaBadge.tsx'), 'utf8');
+      const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+      const castleSceneSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/castleScene.ts'), 'utf8');
+      const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+      const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+      const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+      const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+
+      // 1. Track A: CloudCurtain deleted, .scene-fade-overlay present, fast 4-SFX boot, Monarch static outline, Wave N/100 & 1_000 formatCompactNumber
+      const cloudTsxExists = await fs.stat(path.join(ROOT_DIR, 'src/ui/CloudCurtain.tsx')).then(() => true).catch(() => false);
+      const cloudCssExists = await fs.stat(path.join(ROOT_DIR, 'src/ui/CloudCurtain.css')).then(() => true).catch(() => false);
+      softAssert(!cloudTsxExists && !cloudCssExists, 'src/ui/CloudCurtain.tsx and src/ui/CloudCurtain.css must be deleted');
+      softAssert(
+        !/CloudCurtain|cloud-reveal|cloudBank/.test(appSrc) &&
+          !/CloudCurtain|cloud-reveal|cloudBank/.test(cssSrc),
+        'App.tsx and styles.css must remove all CloudCurtain references and .cloud-* rules'
+      );
+      softAssert(
+        cssSrc.includes('.scene-fade-overlay') &&
+          cssSrc.includes('.scene-fade-overlay.is-visible') &&
+          /transition:\s*opacity\s+220ms\s+ease-out/.test(cssSrc) &&
+          /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]{0,160}\.scene-fade-overlay\s*\{[^}]*transition:\s*none/.test(
+            cssSrc
+          ) &&
+          appSrc.includes('className={`scene-fade-overlay ${sceneFadeVisible ? \'is-visible\' : \'\'}`}') &&
+          appSrc.includes('prefersReducedMotionEnabled'),
+        'App.tsx and styles.css must mount .scene-fade-overlay inside .game-shell with 220ms opacity transition and reduced-motion skip'
+      );
+
+      softAssert(
+        JSON.stringify(BOOT_CORE_SFX_KEYS) ===
+          JSON.stringify(['ui_click', 'ui_deny', 'scroll_open', 'jingle_upgrade']) &&
+          audioSrc.includes('bootSettled') &&
+          audioSrc.includes('1200') &&
+          audioSrc.includes('startPostBootIdlePreload') &&
+          appSrc.includes('soundEngine.startPostBootIdlePreload()'),
+        'audio.ts & App.tsx must implement 4-SFX BOOT_CORE_SFX_KEYS preloadAudioForBoot (1200ms timeout) + startPostBootIdlePreload()'
+      );
+
+      softAssert(
+        typeof getOutlinedStaticSprite === 'function' &&
+          animSrc.includes('export function getOutlinedStaticSprite') &&
+          animSrc.includes('static:${cacheKey}:${rimColor}') &&
+          /getOutlinedStaticSprite\(\s*readySprite\b/.test(monarchSrc),
+        'animator.ts & monarchRenderer.ts must export and use getOutlinedStaticSprite with #ffd54f outline in drawReadyMonarchSprite'
+      );
+
+      softAssert(
+        expHudSrc.includes('Wave {hud.waveNumber}/100') &&
+          expHudSrc.includes('Wave {hud.bossChest.waveNumber} War Chest') &&
+          expHudSrc.includes('`Wave ${hud.bossChest.waveNumber} checkpoint unlocked · Wave loot auto-banked to Royal Treasury.`') &&
+          expHudSrc.includes("finalResult.checkpointsUnlocked.map((w) => `Wave ${w}`).join(', ')") &&
+          !/["'`]W(?:\{hud\.|\$\{)/.test(expHudSrc) &&
+          !/<span>W\{/.test(expHudSrc),
+        'ExpeditionHUD.tsx must replace all 4 legacy "W{n}" UI strings with "Wave N..." copy'
+      );
+      softAssert(
+        cssSrc.includes('.battle-top-bar .wave-intel-btn') &&
+          cssSrc.includes('.battle-top-bar .wave-progress-pill') &&
+          /\.wave-intel-btn[\s\S]{0,160}white-space:\s*nowrap/.test(cssSrc) &&
+          dataSrc.includes('if (abs < 1_000)'),
+        'styles.css must tighten wave pills for single-row Wave 100/100 and data.ts must use 1_000 compact threshold'
+      );
+      softAssert(
+        formatCompactNumber(999) === '999' &&
+          formatCompactNumber(1000) === '1.0k' &&
+          formatCompactNumber(1163) === '1.1k' &&
+          formatCompactNumber(12400) === '12k' &&
+          formatCompactNumber(1250000) === '1.2M',
+        'formatCompactNumber must truncate down starting at 1_000'
+      );
+
+      // 2. Track B: FactionManaBadge Pure Faction Fill (no blue inner circle)
+      softAssert(
+        !fmbSrc.includes('CORE_CENTER_Y') &&
+          !fmbSrc.includes('CORE_RADIUS') &&
+          !fmbSrc.includes('#3898ff') &&
+          !fmbSrc.includes('#1b5ec7') &&
+          fmbSrc.includes('FACTION_GRADIENTS') &&
+          fmbSrc.includes('CROWN_PEARLS') &&
+          fmbSrc.includes('ORC_HANDLE_STUBS') &&
+          fmbSrc.includes('PYRE_INNER_FLAME_PATH') &&
+          fmbSrc.includes('dy="0.35em"'),
+        'FactionManaBadge.tsx must use Pure Faction Fill gradients, optical dy="0.35em" centering, and zero inner blue circle'
+      );
+      for (const fid of ALL_FACTION_IDS) {
+        const html = renderToStaticMarkup(React.createElement(FactionManaBadge, { faction: fid, cost: 4, size: 28 }));
+        const hasGrad = /<linearGradient[^>]*>[\s\S]*?<stop[^>]*stop-color=/.test(html);
+        const hasUrlPath = /<path[^>]*\bd="[^"]+"[^>]*\bfill="url\(#fmb-grad-/.test(html);
+        softAssert(
+          hasGrad && hasUrlPath && !html.includes('#3898ff') && !html.includes('#1b5ec7'),
+          `FactionManaBadge SSR output for ${fid} must use <linearGradient> + fill="url(#...)" with zero inner blue circle`
+        );
+      }
+
+      // 3. Tracks C & D: Auto-banking, Steepened Lv.4-5 Costs & Royal Trader
+      softAssert(
+        saveSrc.includes('bankedHarvested?: Resources') &&
+          saveSrc.includes('phoenixFeatherUsed?: boolean') &&
+          engineSrc.includes('private bankedHarvested') &&
+          engineSrc.includes('consumeUnbankedDelta') &&
+          engineSrc.includes('unbankedDelta') &&
+          appSrc.includes('result.unbankedDelta !== undefined ? result.unbankedDelta : result.harvested') &&
+          appSrc.includes('Wave loot auto-banked to Royal Treasury'),
+        'saveSchema.ts, expeditionEngine.ts, and App.tsx must implement immediate wave-clear auto-banking with zero double-crediting'
+      );
+
+      softAssert(
+        Array.isArray(ROYAL_TRADER_OFFERS) &&
+          ROYAL_TRADER_OFFERS.length === 5 &&
+          JSON.stringify(ROYAL_TRADER_OFFERS.map((o) => o.id)) ===
+            JSON.stringify(['wood_to_stone', 'stone_to_wood', 'wood_to_coins', 'stone_to_coins', 'coins_to_gem']),
+        'data.ts must export all 5 ROYAL_TRADER_OFFERS'
+      );
+      softAssert(
+        CASTLE_BUILDINGS.keep.upgradeCosts[2].coins === 190 &&
+          CASTLE_BUILDINGS.keep.upgradeCosts[3].coins === 500 &&
+          CASTLE_BUILDINGS.spire.upgradeCosts[3].gems === 18 &&
+          CASTLE_BUILDINGS.keep.upgradeCosts[0].coins === 35 &&
+          CASTLE_BUILDINGS.keep.upgradeCosts[1].coins === 70,
+        'CASTLE_BUILDINGS must preserve Lv.1-3 costs while steepening Lv.3->4 and Lv.4->5 costs'
+      );
+      softAssert(
+        castleHudSrc.includes("treasuryTab === 'trader'") &&
+          castleHudSrc.includes('ROYAL_TRADER_OFFERS') &&
+          castleHudSrc.includes('onTradeResource') &&
+          appSrc.includes('handleTradeResource'),
+        'CastleHUD.tsx & App.tsx must wire Royal Trader tab & 1x/5x trade handler inside Royal Treasury'
+      );
+
+      // 4. Track E: Faction Mastery Halls (Lv.1-5)
+      softAssert(
+        Object.keys(FACTION_MASTERY_DEFS).length === 5 &&
+          ALL_FACTION_IDS.every((fid) => FACTION_MASTERY_DEFS[fid]?.maxLevel === 5 && FACTION_MASTERY_DEFS[fid]?.upgradeCosts.length === 4),
+        'FACTION_MASTERY_DEFS must define Lv.1-5 halls & 4 upgradeCosts for all 5 factions'
+      );
+      softAssert(
+        engineSrc.includes('getFactionMasteryLevel') &&
+          !engineSrc.includes('getFactionMasteryStatMult') &&
+          engineSrc.includes('isFactionMasteryLv3Active') &&
+          engineSrc.includes('elfFirstMarkUsed') &&
+          (engineSrc.includes('13225') || engineSrc.includes("isFactionMasteryLv3Active('solar') ? 115 : 95")) &&
+          castleSceneSrc.includes('Lv.${masteryLv}') &&
+          castleSceneSrc.includes('ctx.measureText(label)') &&
+          castleHudSrc.includes('faction-hall-drawer') &&
+          castleHudSrc.includes('onUpgradeFactionMastery') &&
+          appSrc.includes('selectedFactionHall') &&
+          appSrc.includes('handleUpgradeFactionMastery'),
+        'Engine, CastleScene, CastleHUD, and App must implement Faction Mastery Halls Lv.1-5 and dynamic monument hitboxes'
+      );
+
+      // 5. Track F: Royal Museum, 12 Boss Relics & Single-Row Mobile Dock
+      softAssert(
+        ALL_RELIC_IDS.length === 12 &&
+          RELIC_DEFS.length === 12 &&
+          VALID_RELIC_IDS.size === 12 &&
+          getMaxEquippedRelics(3) === 2 &&
+          getMaxEquippedRelics(4) === 3 &&
+          WORLD_ORDER.every((w) => getRelicsForWorld(w).length === 3) &&
+          typeof getRelicDefById === 'function' &&
+          getRelicDropChance(10) === 0.19 &&
+          getRelicDropChance(100) === 0.64,
+        'saveSchema.ts & data.ts must define 12 Boss Relics (3 per world), Keep Lv.4 2->3 equip slots, and drop chance scaling'
+      );
+      for (const relicId of ALL_RELIC_IDS) {
+        softAssert(
+          engineSrc.includes(relicId),
+          `expeditionEngine.ts must implement runtime effect for ${relicId}`
+        );
+      }
+      softAssert(
+        engineSrc.includes('this.relicPityCounter >= 4') &&
+          engineSrc.includes('PHOENIX REVIVE!') &&
+          engineSrc.includes('onRelicFound') &&
+          expHudSrc.includes('RELIC DISCOVERED!') &&
+          castleHudSrc.includes("modal === 'museum'") &&
+          castleHudSrc.includes('Open Royal Museum') &&
+          /<GameIcon id="trophy" size=\{18\} \/>\s*Museum/.test(castleHudSrc) &&
+          appSrc.includes('handleEquipRelic') &&
+          appSrc.includes('handleUpgradeRelic'),
+        'Royal Museum UI, pity counter, Boss Relic drop wiring, and Museum dock button must be implemented'
+      );
+      softAssert(
+        /@media\s*\(\s*max-width:\s*520px\s*\)\s*\{[\s\S]*?\.castle-actions-dock\s*\{[^}]*flex-wrap:\s*nowrap/.test(cssSrc) &&
+          /@media\s*\(\s*max-width:\s*520px\s*\)\s*\{[\s\S]*?\.castle-actions-dock \.btn\s*\{[^}]*min-height:\s*(?:4[0-9]|3[89])px/.test(
+            cssSrc
+          ),
+        'styles.css must define @media (max-width: 520px) single-row .castle-actions-dock rules with >= 38px touch height'
+      );
+
+      const defaultSaveP4 = createDefaultSave();
+      softAssert(
+        ALL_FACTION_IDS.every((fid) => defaultSaveP4.factionMasteryLevels[fid] === 1) &&
+          Object.keys(defaultSaveP4.ownedRelics).length === 0 &&
+          defaultSaveP4.equippedRelics.length === 0 &&
+          defaultSaveP4.relicPityCounter === 0,
+        'createDefaultSave() must initialize Pass 4 mastery levels (1), relics ({}, []), and relicPityCounter (0)'
+      );
+
+      // 6. Hygiene: zero forbidden "Waa..." term across src/, scripts/, docs/, GEMINI.md
+      const bannedWordRe = new RegExp('waa' + 'agh', 'i');
+      const hygieneDirs = ['src', 'scripts', 'docs'];
+      const hygieneHits = [];
+      for (const dirName of hygieneDirs) {
+        const files = await walkFiles(path.join(ROOT_DIR, dirName));
+        for (const f of files) {
+          if (!/\.(ts|tsx|js|mjs|jsx|css|md)$/.test(f)) continue;
+          const text = await fs.readFile(f, 'utf8');
+          if (bannedWordRe.test(text)) hygieneHits.push(path.relative(ROOT_DIR, f));
+        }
+      }
+      const geminiText = await fs.readFile(path.join(ROOT_DIR, 'GEMINI.md'), 'utf8').catch(() => '');
+      if (bannedWordRe.test(geminiText)) hygieneHits.push('GEMINI.md');
+      softAssert(hygieneHits.length === 0, `src/, scripts/, docs/, GEMINI.md must contain 0 occurrences of forbidden Orc term, found in: ${hygieneHits.join(', ')}`);
+    });
+
+    // -------------------------------------------------------------------------
+    // 18. Pass 5 Verification (40 Cards, 230 Sprites, 10 Prestige Sheets,
+    //     Hall Lv.2 Discount, Hall Lv.4 Auto-Unlock, Telemetry & Zero Stat Buffs)
+    // -------------------------------------------------------------------------
+    await runSuite('18. Pass 5 Verification (40 Cards, 10 Prestige Sheets, Hall Lv.2/4 & Effective HP Telemetry)', async () => {
+      const saveMod = await vite.ssrLoadModule('/src/game/saveSchema.ts');
+      const dataMod = await vite.ssrLoadModule('/src/game/data.ts');
+      const spritesMod = await vite.ssrLoadModule('/src/game/sprites.ts');
+
+      const {
+        ALL_CARD_IDS,
+        ALL_FACTION_IDS,
+        PRESTIGE_CARD_BY_FACTION,
+        createDefaultSave,
+        parseAndMigrateSave,
+      } = saveMod;
+      const {
+        CARD_DEFS,
+        PRESTIGE_HALL_CARDS,
+        FACTION_MASTERY_DEFS,
+        getCardUpgradeCostWithDiscount,
+      } = dataMod;
+      const { SPRITE_KEYS, getBootCriticalKeys } = spritesMod;
+
+      const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+      const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+      const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+
+      // 1. 40 cards & 230 sprites
+      softAssert(ALL_CARD_IDS.length === 40, `ALL_CARD_IDS.length expected 40, got ${ALL_CARD_IDS.length}`);
+      softAssert(Object.keys(CARD_DEFS).length === 40, `CARD_DEFS expected 40 entries, got ${Object.keys(CARD_DEFS).length}`);
+      softAssert(SPRITE_KEYS.length === 230, `SPRITE_KEYS.length expected 230, got ${SPRITE_KEYS.length}`);
+      softAssert(!engineSrc.includes('getFactionMasteryStatMult'), 'expeditionEngine.ts must completely remove getFactionMasteryStatMult');
+
+      // 2. 10 Prestige .webp sprites: dimensions, frame alpha, 0 magenta, 0 VP8L, 0 in getBootCriticalKeys
+      const prestigePrefixes = [
+        'unit_arbalest',
+        'elf_shadow_archer',
+        'spartan_oracle',
+        'orc_bombardier',
+        'wiz_arcanist',
+      ];
+      const prestigeKeys = new Set();
+      for (const prefix of prestigePrefixes) {
+        const specs = [
+          { key: `${prefix}_walk`, width: 768, height: 128, frames: 6 },
+          { key: `${prefix}_attack`, width: 768, height: 192, frames: 4 },
+        ];
+        for (const spec of specs) {
+          prestigeKeys.add(spec.key);
+          softAssert(SPRITE_KEYS.includes(spec.key), `SPRITE_KEYS missing Prestige sprite ${spec.key}`);
+          const filePath = path.join(ROOT_DIR, 'public/sprites', `${spec.key}.webp`);
+          const buf = await fs.readFile(filePath).catch(() => null);
+          if (!softAssert(Boolean(buf && buf.length > 0), `Missing or empty Prestige sprite ${spec.key}.webp`)) continue;
+          softAssert(!buf.includes(Buffer.from('VP8L')), `${spec.key}.webp must not contain lossless VP8L chunk`);
+
+          const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+          softAssert(
+            info.width === spec.width && info.height === spec.height,
+            `${spec.key}.webp expected ${spec.width}x${spec.height}, got ${info.width}x${info.height}`
+          );
+          const frameW = Math.floor(info.width / spec.frames);
+          const frameCounts = new Array(spec.frames).fill(0);
+          let magentaCount = 0;
+          for (let y = 0; y < info.height; y++) {
+            for (let x = 0; x < info.width; x++) {
+              const p = (y * info.width + x) * 4;
+              const r = data[p];
+              const g = data[p + 1];
+              const b = data[p + 2];
+              const a = data[p + 3];
+              if (a > 20) frameCounts[Math.min(spec.frames - 1, Math.floor(x / frameW))]++;
+              if (a > 10 && r > 100 && b > 100 && g < Math.min(r, b) - 35) magentaCount++;
+            }
+          }
+          for (let f = 0; f < spec.frames; f++) {
+            softAssert(frameCounts[f] >= 50, `${spec.key}.webp frame ${f} has too few opaque pixels (${frameCounts[f]})`);
+          }
+          softAssert(magentaCount === 0, `${spec.key}.webp contains ${magentaCount} magenta pixels`);
+        }
+      }
+
+      const defaultBootKeys = getBootCriticalKeys(createDefaultSave());
+      const leakedBootKeys = defaultBootKeys.filter((k) => prestigeKeys.has(k));
+      softAssert(
+        leakedBootKeys.length === 0,
+        `getBootCriticalKeys(createDefaultSave()) must include 0 Prestige keys, found: ${leakedBootKeys.join(', ')}`
+      );
+
+      // 3. Hall Lv.2 -15% Coin discount helper
+      const svLv1 = createDefaultSave();
+      const svLv2 = createDefaultSave();
+      svLv2.factionMasteryLevels.crownward = 2;
+      svLv2.factionMasteryLevels.sylvan = 2;
+      for (const [cid, lv] of [
+        ['guard', 1],
+        ['guard', 3],
+        ['sun_knight', 2],
+        ['elf_archer', 4],
+      ]) {
+        const base = CARD_DEFS[cid].upgradeCosts[lv - 1];
+        const disc1 = getCardUpgradeCostWithDiscount(cid, lv, svLv1);
+        const disc2 = getCardUpgradeCostWithDiscount(cid, lv, svLv2);
+        softAssert(
+          disc1 && disc1.coins === base.coins && disc1.gems === base.gems,
+          `Hall Lv.1 cost for ${cid} lv${lv} must equal base (${base.coins}/${base.gems}), got ${JSON.stringify(disc1)}`
+        );
+        softAssert(
+          disc2 && disc2.coins === Math.round(base.coins * 0.85) && disc2.gems === base.gems,
+          `Hall Lv.2 cost for ${cid} lv${lv} expected -15% coins (${Math.round(base.coins * 0.85)}) & ${base.gems} gems, got ${JSON.stringify(disc2)}`
+        );
+      }
+
+      // 4. PRESTIGE_HALL_CARDS Lv.4 auto-unlock + UI lock badge + App New Unlock modal
+      for (const fid of ALL_FACTION_IDS) {
+        const pCard = PRESTIGE_HALL_CARDS[fid];
+        softAssert(
+          Boolean(pCard && pCard === PRESTIGE_CARD_BY_FACTION[fid] && CARD_DEFS[pCard]?.requiresHallLevel === 4),
+          `PRESTIGE_HALL_CARDS.${fid} must map to a requiresHallLevel: 4 card`
+        );
+        const mig = parseAndMigrateSave(
+          JSON.stringify({
+            unlockedFactions: ALL_FACTION_IDS,
+            factionMasteryLevels: { [fid]: 4 },
+          })
+        );
+        softAssert(
+          mig.unlockedCards.includes(pCard),
+          `parseAndMigrateSave must auto-unlock ${pCard} when ${fid} mastery >= 4`
+        );
+        softAssert(
+          FACTION_MASTERY_DEFS[fid].levelDescriptions[3].includes(CARD_DEFS[pCard].name),
+          `FACTION_MASTERY_DEFS.${fid}.levelDescriptions[3] must mention ${CARD_DEFS[pCard].name}`
+        );
+      }
+      softAssert(
+        castleHudSrc.includes('def.requiresHallLevel === 4') &&
+          castleHudSrc.includes('Unlocks at {FACTION_MASTERY_DEFS[def.faction].hallName} Lv.4') &&
+          appSrc.includes('setUnlockModalData') &&
+          appSrc.includes('PRESTIGE_HALL_CARDS[factionId]') &&
+          appSrc.includes("card.requiresHallLevel === 4 ? 'Prestige Card Unlocked'"),
+        'CastleHUD.tsx & App.tsx must render Hall Lv.4 lock badge and trigger Prestige Card Unlocked celebration modal'
+      );
+
+      // 5. Armor % & Effective HP telemetry + sapper_duo Blast DMG
+      softAssert(
+        castleHudSrc.includes('armorPct') &&
+          castleHudSrc.includes('effectiveHp') &&
+          castleHudSrc.includes('effHpPerMana') &&
+          castleHudSrc.includes('shop-armor-chip') &&
+          castleHudSrc.includes("label: 'Armor'") &&
+          castleHudSrc.includes("label: 'Eff. HP'") &&
+          castleHudSrc.includes("isSapper ? 'Blast DMG'") &&
+          castleHudSrc.includes("isSapper ? 'Blast'"),
+        'CastleHUD.tsx must expose Armor %, Effective HP, effHpPerMana, .shop-armor-chip, and sapper_duo Blast DMG telemetry'
+      );
+
+      // 6. Hygiene: 0 forbidden Orc word & 0 ctx.filter
+      const bannedWordRe = new RegExp('waa' + 'agh', 'i');
+      const hygieneHits = [];
+      for (const dirName of ['src', 'scripts', 'docs']) {
+        const files = await walkFiles(path.join(ROOT_DIR, dirName));
+        for (const f of files) {
+          if (!/\.(ts|tsx|js|mjs|jsx|css|md)$/.test(f)) continue;
+          const text = await fs.readFile(f, 'utf8');
+          if (bannedWordRe.test(text)) hygieneHits.push(path.relative(ROOT_DIR, f));
+        }
+      }
+      const gem = await fs.readFile(path.join(ROOT_DIR, 'GEMINI.md'), 'utf8').catch(() => '');
+      if (bannedWordRe.test(gem)) hygieneHits.push('GEMINI.md');
+      softAssert(hygieneHits.length === 0, `Pass 5 hygiene failed for forbidden Orc term: ${hygieneHits.join(', ')}`);
+
+      const srcFiles = await walkFiles(path.join(ROOT_DIR, 'src'));
+      const ctxFilterHits = [];
+      for (const f of srcFiles) {
+        if (!/\.(ts|tsx|js|jsx)$/.test(f)) continue;
+        const text = await fs.readFile(f, 'utf8');
+        if (/ctx\.filter\b/.test(text)) ctxFilterHits.push(path.relative(ROOT_DIR, f));
+      }
+      softAssert(ctxFilterHits.length === 0, `src/ must contain 0 ctx.filter usages, found: ${ctxFilterHits.join(', ')}`);
     });
   } finally {
     await vite.close();
