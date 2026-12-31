@@ -30,6 +30,12 @@ export type SfxSampleKey =
   | 'fireball'
   | 'heal'
   | 'crit'
+  | 'spell_comet_incoming'
+  | 'spell_arrow_rain'
+  | 'spell_volley_whoosh'
+  | 'spell_starfall'
+  | 'spell_solar_flare'
+  | 'spell_barrel_roll'
   | 'death_enemy'
   | 'death_boss'
   | 'ko_goblin'
@@ -51,10 +57,21 @@ export type SfxSampleKey =
   | 'scroll_open'
   | 'jingle_boon'
   | 'jingle_upgrade'
-  | 'coin_plunder'
   | 'sheep_baa'
   | 'chicken_cluck'
-  | 'villager_poke';
+  | 'villager_poke'
+  | 'villager_poke_f'
+  | 'fanfare_victory'
+  | 'fanfare_defeat'
+  | 'horn_wave'
+  | 'horn_boss'
+  | 'overtime_horn'
+  | 'jingle_boon_rare'
+  | 'jingle_boon_heroic'
+  | 'chest_relic'
+  | 'trade_coins'
+  | 'mana_ready'
+  | 'tower_collapse';
 
 export type SummonArchetype =
   | 'tank'
@@ -96,7 +113,7 @@ export type TargetMaterial =
   | 'shield'
   | 'immune';
 
-export type BoonRaritySfx = 'common' | 'rare' | 'heroic';
+export type BoonRaritySfx = 'common' | 'uncommon' | 'rare' | 'epic' | 'heroic';
 
 export type UiTapKind =
   | 'click'
@@ -202,6 +219,12 @@ export const BUNDLED_SFX_FILES: Partial<Record<SfxSampleKey, string>> = {
   fireball: './audio/sfx_fireball.wav',
   heal: './audio/sfx_heal.wav',
   crit: './audio/sfx_crit.wav',
+  spell_comet_incoming: './audio/sfx_spell_comet_incoming.wav',
+  spell_arrow_rain: './audio/sfx_spell_arrow_rain.wav',
+  spell_volley_whoosh: './audio/sfx_spell_volley_whoosh.wav',
+  spell_starfall: './audio/sfx_spell_starfall.wav',
+  spell_solar_flare: './audio/sfx_spell_solar_flare.wav',
+  spell_barrel_roll: './audio/sfx_spell_barrel_roll.wav',
   death_enemy: './audio/sfx_death_enemy.wav',
   death_boss: './audio/sfx_death_boss.wav',
   ko_goblin: './audio/sfx_ko_goblin.wav',
@@ -223,10 +246,21 @@ export const BUNDLED_SFX_FILES: Partial<Record<SfxSampleKey, string>> = {
   scroll_open: './audio/sfx_scroll_open.wav',
   jingle_boon: './audio/sfx_jingle_boon.wav',
   jingle_upgrade: './audio/sfx_jingle_upgrade.wav',
-  coin_plunder: './audio/sfx_coin_plunder.wav',
   sheep_baa: './audio/sfx_sheep_baa.wav',
   chicken_cluck: './audio/sfx_chicken_cluck.wav',
   villager_poke: './audio/sfx_villager_poke.wav',
+  villager_poke_f: './audio/sfx_villager_poke_f.wav',
+  fanfare_victory: './audio/sfx_fanfare_victory.wav',
+  fanfare_defeat: './audio/sfx_fanfare_defeat.wav',
+  horn_wave: './audio/sfx_horn_wave.wav',
+  horn_boss: './audio/sfx_horn_boss.wav',
+  overtime_horn: './audio/sfx_overtime_horn.wav',
+  jingle_boon_rare: './audio/sfx_jingle_boon_rare.wav',
+  jingle_boon_heroic: './audio/sfx_jingle_boon_heroic.wav',
+  chest_relic: './audio/sfx_chest_relic.wav',
+  trade_coins: './audio/sfx_trade_coins.wav',
+  mana_ready: './audio/sfx_mana_ready.wav',
+  tower_collapse: './audio/sfx_tower_collapse.wav',
 };
 
 const SFX_CATALOG: ReadonlyArray<readonly [SfxSampleKey, string]> = [
@@ -256,6 +290,12 @@ const SFX_CATALOG: ReadonlyArray<readonly [SfxSampleKey, string]> = [
   ['fireball', 'Spell: Fireball / Comet Boom'],
   ['heal', 'Spell: Heal Chime Chord'],
   ['crit', 'Spell: Hunter’s Mark Crit Ding'],
+  ['spell_comet_incoming', 'Spell: Comet Strike Incoming'],
+  ['spell_arrow_rain', 'Spell: Arrow Rain Impacts'],
+  ['spell_volley_whoosh', 'Spell: Volley Release Whoosh'],
+  ['spell_starfall', 'Spell: Starfall Celestial Bursts'],
+  ['spell_solar_flare', 'Spell: Solar Flare Sunburst'],
+  ['spell_barrel_roll', 'Spell: Barrel Roll Tumbling Cask'],
   ['death_enemy', 'Death: Enemy Slapstick KO'],
   ['death_boss', 'Death: Boss Giant KO'],
   ['ko_goblin', 'Death: Goblin / Swarm KO'],
@@ -275,12 +315,23 @@ const SFX_CATALOG: ReadonlyArray<readonly [SfxSampleKey, string]> = [
   ['ui_click', 'UI: Tactile Button Tap'],
   ['ui_deny', 'UI: Deny / Invalid Action'],
   ['scroll_open', 'UI: Boon Draft Parchment Flip'],
-  ['jingle_boon', 'Jingle: Boon / Card Upgrade'],
-  ['jingle_upgrade', 'Jingle: Building / Unlock Fanfare'],
-  ['coin_plunder', 'Loot: Siege Plunder Coins'],
+  ['jingle_boon', 'Jingle: Common/Uncommon Boon & Card Upgrade'],
+  ['jingle_upgrade', 'Jingle: Building Upgrade Base'],
   ['sheep_baa', 'Critter: Sheep Baa'],
   ['chicken_cluck', 'Critter: Chicken Cluck'],
-  ['villager_poke', 'Critter: Villager Poke'],
+  ['villager_poke', 'Critter: Villager Poke (Male)'],
+  ['villager_poke_f', 'Critter: Villager Poke (Female)'],
+  ['fanfare_victory', 'Wave: Victory Brass Fanfare'],
+  ['fanfare_defeat', 'Wave: Defeat 3-Note Slapstick Brass'],
+  ['horn_wave', 'Wave: Battle Horn Call'],
+  ['horn_boss', 'Wave: Boss Unison War-Horn & Timpani'],
+  ['overtime_horn', 'Wave: Overtime Frenzy Horn'],
+  ['jingle_boon_rare', 'Jingle: Rare Boon / Unlock / Relic Base'],
+  ['jingle_boon_heroic', 'Jingle: Unified Heroic Reward Fanfare'],
+  ['chest_relic', 'Loot: Relic Chest Reveal'],
+  ['trade_coins', 'Loot: Royal Trader & Plunder Coins'],
+  ['mana_ready', 'HUD: Mana Full & Blessing Chime'],
+  ['tower_collapse', 'Combat: Heavy Stone Tower Collapse'],
 ];
 
 /**
@@ -313,6 +364,16 @@ class SoundEngine {
   private musicStep = 0;
   private disposed = false;
   private pendingTimers = new Set<number>();
+  private audioRngState = 0x6d2b79f5;
+
+  private audioRand(): number {
+    let x = this.audioRngState | 0;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    this.audioRngState = x;
+    return (x >>> 0) / 4294967296;
+  }
 
   private readonly onVisibilityChangeBound = () => {
     if (typeof document !== 'undefined') {
@@ -532,7 +593,7 @@ class SoundEngine {
       const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.5), ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < data.length; i++) {
-        data[i] = Math.random() * 2 - 1;
+        data[i] = this.audioRand() * 2 - 1;
       }
 
       this.ctx = ctx;
@@ -1583,7 +1644,7 @@ class SoundEngine {
       if (!ctx || !this.sfxBus || ctx.state !== 'running') return;
       const src = ctx.createBufferSource();
       src.buffer = cached;
-      src.playbackRate.value = Math.max(0.25, baseRate * (1 + (Math.random() * 2 - 1) * jitterPct));
+      src.playbackRate.value = Math.max(0.25, baseRate * (1 + (this.audioRand() * 2 - 1) * jitterPct));
       const gain = ctx.createGain();
       gain.gain.value = volume;
       src.connect(gain);
@@ -1779,12 +1840,13 @@ class SoundEngine {
     this.playUiTap('click');
   }
 
-  public playCritterPoke(kind: 'sheep' | 'chicken' | 'villager'): void {
+  public playCritterPoke(kind: 'sheep' | 'chicken' | 'villager' | 'villager_female'): void {
     if (!this.canPlaySfx || !this.allowFamily(`critter_${kind}`, 90)) return;
-    const keyMap: Record<'sheep' | 'chicken' | 'villager', SfxSampleKey> = {
+    const keyMap: Record<'sheep' | 'chicken' | 'villager' | 'villager_female', SfxSampleKey> = {
       sheep: 'sheep_baa',
       chicken: 'chicken_cluck',
       villager: 'villager_poke',
+      villager_female: 'villager_poke_f',
     };
     this.playSampleOrFallback(
       keyMap[kind],
@@ -1796,6 +1858,8 @@ class SoundEngine {
         } else if (kind === 'chicken') {
           this.busTone(this.sfxBus, 780, 'triangle', 0.055, 0.13, 0.002, 1080);
           this.schedule(65, () => this.busTone(this.sfxBus, 840, 'triangle', 0.065, 0.12, 0.002, 620));
+        } else if (kind === 'villager_female') {
+          this.busTone(this.sfxBus, 680, 'sine', 0.075, 0.13, 0.003, 960);
         } else {
           this.busTone(this.sfxBus, 520, 'sine', 0.075, 0.13, 0.003, 740);
         }
@@ -1839,14 +1903,28 @@ class SoundEngine {
 
   public playManaFull(): void {
     if (!this.canPlaySfx || !this.allowFamily('mana_full', 4000)) return;
-    this.busTone(this.sfxBus, 880, 'sine', 0.18, 0.11, 0.005);
-    this.schedule(45, () => this.busTone(this.sfxBus, 1318.51, 'sine', 0.22, 0.1, 0.006));
+    this.playSampleOrFallback(
+      'mana_ready',
+      0.56,
+      () => {
+        this.busTone(this.sfxBus, 880, 'sine', 0.18, 0.11, 0.005);
+        this.schedule(45, () => this.busTone(this.sfxBus, 1318.51, 'sine', 0.22, 0.1, 0.006));
+      },
+      { rate: 1.0, jitterPct: 0.015, priority: 'ui' }
+    );
   }
 
   public playBuild(): void {
     if (!this.canPlaySfx) return;
-    this.busTone(this.sfxBus, 240, 'triangle', 0.09, 0.22, 0.003, 350);
-    this.schedule(55, () => this.busTone(this.sfxBus, 440, 'triangle', 0.12, 0.2, 0.003, 560));
+    this.playSampleOrFallback(
+      'jingle_boon',
+      0.64,
+      () => {
+        this.busTone(this.sfxBus, 240, 'triangle', 0.09, 0.22, 0.003, 350);
+        this.schedule(55, () => this.busTone(this.sfxBus, 440, 'triangle', 0.12, 0.2, 0.003, 560));
+      },
+      { rate: 1.06, jitterPct: 0.02, priority: 'ui' }
+    );
   }
 
   // --- Progression, Boon & Armory Jingles ---
@@ -1854,207 +1932,342 @@ class SoundEngine {
   public playBoonDraftOpen(isMiniboss = false, isBoss = false): void {
     if (!this.allowFamily('boon_open', 250)) return;
     this.playSampleOrFallback(
-      'scroll_open',
+      'deploy_building',
       0.34,
-      () => {},
-      { rate: 1.0, jitterPct: 0.03, priority: 'ui' }
+      () => {
+        this.busTone(this.sfxBus, 150, 'triangle', 0.11, 0.18, 0.003, 66);
+      },
+      { rate: 1.24, jitterPct: 0.02, priority: 'ui' }
     );
-    if (isMiniboss || isBoss) {
-      this.busTone(this.sfxBus, 110, 'sine', 0.22, 0.22, 0.004, 52);
-    }
-    const notes = isBoss
-      ? [392.0, 493.88, 587.33, 783.99]
-      : isMiniboss
-      ? [392.0, 493.88, 587.33, 659.25]
-      : [440.0, 554.37, 659.25];
-    notes.forEach((n, idx) => {
-      this.schedule(idx * 55, () => {
-        this.busTone(this.sfxBus, n, 'triangle', 0.22, 0.12, 0.008);
-      });
-    });
+    this.playSampleOrFallback(
+      'scroll_open',
+      0.28,
+      () => {},
+      { rate: 1.02, jitterPct: 0.03, priority: 'ui', delayMs: 25 }
+    );
+    this.playSampleOrFallback(
+      isBoss ? 'jingle_boon_rare' : 'jingle_boon',
+      isBoss ? 0.62 : 0.54,
+      () => {
+        const notes = isBoss
+          ? [392.0, 493.88, 587.33, 783.99]
+          : isMiniboss
+          ? [392.0, 493.88, 587.33, 659.25]
+          : [440.0, 554.37, 659.25];
+        notes.forEach((n, idx) => {
+          this.schedule(idx * 55, () => {
+            this.busTone(this.sfxBus, n, 'triangle', 0.22, 0.12, 0.008);
+          });
+        });
+      },
+      { rate: isMiniboss ? 1.06 : 0.98, jitterPct: 0.015, priority: 'jingle', delayMs: 55 }
+    );
   }
 
   public playBoonPick(
     rarity: BoonRaritySfx,
     opts?: { unlockedAmbush?: boolean; isOverflowGrant?: boolean }
   ): void {
-    if (opts?.unlockedAmbush) {
-      this.playSampleOrFallback(
-        'jingle_upgrade',
-        0.78,
-        () => {},
-        { rate: 1.06, jitterPct: 0.01, priority: 'jingle' }
-      );
-      [523.25, 659.25, 783.99, 1046.5].forEach((n, idx) => {
-        this.schedule(idx * 60, () => {
-          this.busTone(this.sfxBus, n, 'triangle', 0.34, 0.1, 0.006);
-          if (idx === 3) this.busTone(this.sfxBus, n * 1.5, 'sine', 0.38, 0.08, 0.008);
-        });
-      });
-      return;
-    }
-
     if (opts?.isOverflowGrant) {
       this.playSampleOrFallback(
-        'coin_plunder',
-        0.66,
+        'trade_coins',
+        0.68,
         () => this.playCoinCollect(),
         { rate: 1.04, jitterPct: 0.02, priority: 'jingle' }
       );
-      this.schedule(70, () => this.busTone(this.sfxBus, 659.25, 'triangle', 0.18, 0.09, 0.005));
-      this.schedule(135, () => this.busTone(this.sfxBus, 880.0, 'sine', 0.24, 0.09, 0.005));
       return;
     }
 
-    if (rarity === 'heroic') {
+    if (opts?.unlockedAmbush || rarity === 'heroic') {
       this.playSampleOrFallback(
-        'jingle_upgrade',
-        0.72,
-        () => {},
-        { rate: 1.02, jitterPct: 0.01, priority: 'jingle' }
+        'jingle_boon_heroic',
+        opts?.unlockedAmbush ? 0.84 : 0.8,
+        () => {
+          [523.25, 659.25, 783.99, 1046.5].forEach((n, idx) => {
+            this.schedule(idx * 55, () => this.busTone(this.sfxBus, n, 'triangle', 0.28, 0.1, 0.006));
+          });
+        },
+        { rate: 1.0, jitterPct: 0.01, priority: 'jingle' }
       );
-      [523.25, 659.25, 783.99, 1046.5].forEach((n, idx) => {
-        this.schedule(idx * 55, () => this.busTone(this.sfxBus, n, 'triangle', 0.28, 0.1, 0.006));
-      });
+      return;
+    }
+
+    if (rarity === 'epic') {
+      this.playSampleOrFallback(
+        'jingle_boon_rare',
+        0.8,
+        () => {
+          [523.25, 659.25, 783.99, 1046.5].forEach((n, idx) => {
+            this.schedule(idx * 55, () => this.busTone(this.sfxBus, n, 'triangle', 0.26, 0.1, 0.006));
+          });
+        },
+        { rate: 1.06, jitterPct: 0.015, priority: 'jingle' }
+      );
+      this.playSampleOrFallback(
+        'mana_ready',
+        0.44,
+        () => {},
+        { rate: 1.12, jitterPct: 0.015, priority: 'jingle', delayMs: 110 }
+      );
       return;
     }
 
     if (rarity === 'rare') {
       this.playSampleOrFallback(
+        'jingle_boon_rare',
+        0.76,
+        () => {
+          [523.25, 659.25, 783.99].forEach((n, idx) => {
+            this.schedule(idx * 55, () => this.busTone(this.sfxBus, n, 'triangle', 0.24, 0.09, 0.006));
+          });
+        },
+        { rate: 1.0, jitterPct: 0.015, priority: 'jingle' }
+      );
+      return;
+    }
+
+    if (rarity === 'uncommon') {
+      this.playSampleOrFallback(
         'jingle_boon',
-        0.66,
-        () => {},
+        0.72,
+        () => {
+          this.schedule(0, () => this.busTone(this.sfxBus, 587.33, 'triangle', 0.18, 0.08, 0.005));
+          this.schedule(65, () => this.busTone(this.sfxBus, 880.0, 'sine', 0.22, 0.08, 0.005));
+        },
         { rate: 1.08, jitterPct: 0.015, priority: 'jingle' }
       );
-      [523.25, 659.25, 783.99].forEach((n, idx) => {
-        this.schedule(idx * 55, () => this.busTone(this.sfxBus, n, 'triangle', 0.24, 0.09, 0.006));
-      });
       return;
     }
 
     this.playSampleOrFallback(
       'jingle_boon',
-      0.56,
-      () => {},
-      { rate: 0.98, jitterPct: 0.015, priority: 'jingle' }
+      0.68,
+      () => {
+        this.schedule(0, () => this.busTone(this.sfxBus, 523.25, 'triangle', 0.18, 0.08, 0.005));
+        this.schedule(65, () => this.busTone(this.sfxBus, 783.99, 'sine', 0.22, 0.08, 0.005));
+      },
+      { rate: 0.96, jitterPct: 0.015, priority: 'jingle' }
     );
-    this.schedule(0, () => this.busTone(this.sfxBus, 523.25, 'triangle', 0.18, 0.08, 0.005));
-    this.schedule(65, () => this.busTone(this.sfxBus, 783.99, 'sine', 0.22, 0.08, 0.005));
   }
 
   public playAscendedDiscovery(isNew: boolean): void {
     this.playSampleOrFallback(
-      'jingle_upgrade',
-      isNew ? 0.8 : 0.68,
-      () => {},
-      { rate: isNew ? 1.08 : 1.02, jitterPct: 0.01, priority: 'jingle' }
+      'jingle_boon_heroic',
+      isNew ? 0.86 : 0.74,
+      () => {
+        const notes = isNew
+          ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+          : [523.25, 783.99, 1046.5];
+        notes.forEach((n, idx) => {
+          this.schedule(idx * 55, () => {
+            this.busTone(this.sfxBus, n, 'triangle', 0.34, 0.11, 0.006);
+            if (idx === notes.length - 1) {
+              this.busTone(this.sfxBus, n * 1.5, 'sine', 0.4, 0.08, 0.008);
+            }
+          });
+        });
+      },
+      { rate: isNew ? 1.02 : 0.98, jitterPct: 0.01, priority: 'jingle' }
     );
-    const notes = isNew
-      ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
-      : [523.25, 783.99, 1046.5];
-    notes.forEach((n, idx) => {
-      this.schedule(idx * 55, () => {
-        this.busTone(this.sfxBus, n, 'triangle', 0.34, 0.11, 0.006);
-        if (idx === notes.length - 1) {
-          this.busTone(this.sfxBus, n * 1.5, 'sine', 0.4, 0.08, 0.008);
-        }
-      });
-    });
   }
 
   public playBuildingUpgrade(newLevel: number, maxLevel = 5): void {
+    // All tiers share the same 3x weightier hammer hits (~50% slower spacing)
+    this.playSampleOrFallback(
+      'hit_wood',
+      0.78,
+      () => this.playNoiseBurst(this.sfxBus, 0.08, 0.16, 820, 'bandpass'),
+      { rate: 0.94, jitterPct: 0.025, priority: 'jingle' }
+    );
     this.playSampleOrFallback(
       'hit_stone',
-      0.5,
+      0.74,
       () => this.playNoiseBurst(this.sfxBus, 0.1, 0.16, 480, 'lowpass'),
-      { rate: 0.92, jitterPct: 0.02, priority: 'jingle' }
+      { rate: 0.96, jitterPct: 0.025, priority: 'jingle', delayMs: 165 }
     );
-    const triad = [392.0, 493.88, 587.33];
-    triad.forEach((n, idx) => {
-      this.schedule(80 + idx * 60, () => {
-        this.busTone(this.sfxBus, n, 'triangle', 0.24, 0.1, 0.006);
-      });
-    });
+    this.playSampleOrFallback(
+      'hit_wood',
+      0.76,
+      () => this.playNoiseBurst(this.sfxBus, 0.08, 0.16, 860, 'bandpass'),
+      { rate: 1.06, jitterPct: 0.025, priority: 'jingle', delayMs: 330 }
+    );
+    if (newLevel < maxLevel - 1) {
+      // Lv.2–3: stop after the 3 hammer hits
+      return;
+    }
+
     if (newLevel >= maxLevel) {
+      // Lv.5 MAX: single higher-pitched jingle after the 3 hits (no double-jingle mash)
+      this.playSampleOrFallback(
+        'jingle_boon_rare',
+        0.8,
+        () => this.playBuild(),
+        { rate: 1.02, jitterPct: 0.01, priority: 'jingle', delayMs: 490 }
+      );
+    } else {
+      // Lv.4: clean building upgrade jingle after the 3 hits
       this.playSampleOrFallback(
         'jingle_upgrade',
-        0.74,
-        () => {},
-        { rate: 1.04, jitterPct: 0.01, priority: 'jingle', delayMs: 110 }
+        0.78,
+        () => {
+          const triad = [392.0, 493.88, 587.33];
+          triad.forEach((n, idx) => {
+            this.schedule(idx * 60, () => {
+              this.busTone(this.sfxBus, n, 'triangle', 0.24, 0.1, 0.006);
+            });
+          });
+        },
+        { rate: 1.0, jitterPct: 0.015, priority: 'jingle', delayMs: 490 }
       );
-      this.schedule(260, () => this.busTone(this.sfxBus, 783.99, 'sine', 0.36, 0.09, 0.008));
     }
   }
 
   public playCardUnlock(): void {
     this.playSampleOrFallback(
-      'jingle_upgrade',
-      0.74,
+      'jingle_boon_rare',
+      0.76,
       () => this.playBuild(),
-      { rate: 1.05, jitterPct: 0.015, priority: 'jingle' }
+      { rate: 1.0, jitterPct: 0.015, priority: 'jingle' }
     );
-    [523.25, 659.25, 783.99].forEach((n, idx) => {
-      this.schedule(idx * 55, () => this.busTone(this.sfxBus, n, 'sine', 0.22, 0.08, 0.005));
-    });
   }
 
-  public playCardUpgrade(newLevel: number): void {
-    this.playSampleOrFallback(
-      'hit_armor',
-      0.42,
-      () => this.busTone(this.sfxBus, 680, 'triangle', 0.07, 0.14, 0.002, 540),
-      { rate: 1.15, jitterPct: 0.02, priority: 'jingle' }
-    );
-    this.playSampleOrFallback(
-      'jingle_boon',
-      0.62,
-      () => this.playBuild(),
-      { rate: newLevel >= 5 ? 1.16 : 1.04, jitterPct: 0.015, priority: 'jingle', delayMs: 45 }
-    );
-    if (newLevel === 3 || newLevel === 5) {
-      this.schedule(95, () => this.busTone(this.sfxBus, 1046.5, 'sine', 0.24, 0.09, 0.005));
-      this.schedule(160, () => this.busTone(this.sfxBus, 1318.51, 'sine', 0.3, 0.08, 0.006));
+  public playCardUpgrade(newLevel: number, faction?: FactionId): void {
+    const isOrc = faction === 'orcs';
+    if (faction === 'orcs') {
+      this.playSampleOrFallback(
+        'heavy_slam',
+        0.62,
+        () => this.playNoiseBurst(this.sfxBus, 0.1, 0.18, 420, 'lowpass'),
+        { rate: 0.62, jitterPct: 0.025, priority: 'jingle' }
+      );
+      this.playSampleOrFallback(
+        'attack_blunt',
+        0.54,
+        () => {},
+        { rate: 0.64, jitterPct: 0.025, priority: 'jingle', delayMs: 26 }
+      );
+    } else if (faction === 'pyre') {
+      this.playSampleOrFallback(
+        'attack_arcane',
+        0.56,
+        () => this.busTone(this.sfxBus, 520, 'sine', 0.18, 0.12, 0.008, 780),
+        { rate: 0.98, jitterPct: 0.02, priority: 'jingle' }
+      );
+      this.playSampleOrFallback(
+        'deploy_pyre',
+        0.42,
+        () => {},
+        { rate: 1.02, jitterPct: 0.02, priority: 'jingle', delayMs: 30 }
+      );
+    } else {
+      this.playSampleOrFallback(
+        'hit_armor',
+        0.42,
+        () => this.busTone(this.sfxBus, 680, 'triangle', 0.07, 0.14, 0.002, 540),
+        { rate: 1.14, jitterPct: 0.02, priority: 'jingle' }
+      );
+      if (faction) {
+        const factionAccentMap: Record<'crownward' | 'sylvan' | 'solar', SfxSampleKey> = {
+          crownward: 'deploy_crownward',
+          sylvan: 'deploy_sylvan',
+          solar: 'deploy_solar',
+        };
+        this.playSampleOrFallback(
+          factionAccentMap[faction],
+          0.36,
+          () => {},
+          { rate: 1.04, jitterPct: 0.02, priority: 'jingle', delayMs: 25 }
+        );
+      }
+    }
+    if (newLevel >= 5) {
+      // Lv.5 MAX: solo heroic jingle (clean 3-tier escalation with no overlap)
+      this.playSampleOrFallback(
+        'jingle_boon_heroic',
+        0.78,
+        () => this.playBuild(),
+        { rate: isOrc ? 0.92 : 1.02, jitterPct: 0.01, priority: 'jingle', delayMs: 55 }
+      );
+    } else if (newLevel === 3) {
+      this.playSampleOrFallback(
+        'jingle_boon_rare',
+        0.74,
+        () => this.playBuild(),
+        { rate: isOrc ? 0.91 : 1.0, jitterPct: 0.015, priority: 'jingle', delayMs: 55 }
+      );
+    } else {
+      this.playSampleOrFallback(
+        'jingle_boon',
+        0.7,
+        () => this.playBuild(),
+        { rate: isOrc ? 0.93 : 1.04, jitterPct: 0.015, priority: 'jingle', delayMs: 55 }
+      );
     }
   }
 
   public playArmoryEquip(kind: ArmoryEquipKind, faction: FactionId = 'crownward'): void {
     if (kind === 'weapon') {
       this.playSampleOrFallback(
-        'deploy_crownward',
-        0.52,
+        'attack_sword',
+        0.56,
         () => this.busTone(this.sfxBus, 587.33, 'triangle', 0.12, 0.14, 0.003, 880),
-        { rate: 1.02, jitterPct: 0.02, priority: 'ui' }
+        { rate: 1.06, jitterPct: 0.02, priority: 'ui' }
       );
       this.playSampleOrFallback(
         'hit_armor',
-        0.36,
+        0.48,
         () => {},
-        { rate: 1.12, jitterPct: 0.03, priority: 'ui', delayMs: 35 }
+        { rate: 1.24, jitterPct: 0.02, priority: 'ui', delayMs: 45 }
       );
       return;
     }
     if (kind === 'blessing') {
       this.playSampleOrFallback(
-        'jingle_boon',
-        0.5,
+        'mana_ready',
+        0.68,
         () => this.busTone(this.sfxBus, 880, 'sine', 0.16, 0.13, 0.004, 1174.66),
-        { rate: 1.18, jitterPct: 0.02, priority: 'ui' }
+        { rate: 1.08, jitterPct: 0.02, priority: 'ui' }
       );
       return;
     }
     if (kind === 'commander') {
+      this.playSampleOrFallback(
+        'summon_armor',
+        0.68,
+        () => this.playCardDeploy(faction, 'unit'),
+        { rate: 0.98, jitterPct: 0.02, priority: 'ui' }
+      );
+      this.playSampleOrFallback(
+        'hit_armor',
+        0.52,
+        () => {},
+        { rate: 1.14, jitterPct: 0.02, priority: 'ui', delayMs: 40 }
+      );
       const key = `deploy_${faction}` as SfxSampleKey;
       this.playSampleOrFallback(
         key,
-        0.6,
-        () => this.playCardDeploy(faction, 'unit'),
-        { rate: 1.0, jitterPct: 0.02, priority: 'ui' }
+        0.36,
+        () => {},
+        { rate: 1.0, jitterPct: 0.02, priority: 'ui', delayMs: 75 }
       );
       return;
     }
-    // monarch swap
-    this.busTone(this.sfxBus, 587.33, 'triangle', 0.12, 0.14, 0.004);
-    this.schedule(55, () => this.busTone(this.sfxBus, 880.0, 'sine', 0.18, 0.13, 0.005));
+    // King / Queen appearance toggle
+    this.playSampleOrFallback(
+      'summon_cloth',
+      0.52,
+      () => {
+        this.busTone(this.sfxBus, 587.33, 'triangle', 0.12, 0.14, 0.004);
+        this.schedule(55, () => this.busTone(this.sfxBus, 880.0, 'sine', 0.18, 0.13, 0.005));
+      },
+      { rate: 0.94, jitterPct: 0.02, priority: 'ui' }
+    );
+    this.playSampleOrFallback(
+      'mana_ready',
+      0.52,
+      () => {},
+      { rate: 1.02, jitterPct: 0.015, priority: 'ui', delayMs: 55 }
+    );
   }
 
   public playPlunderDrop(hasGem = false): void {
@@ -2067,15 +2280,85 @@ class SoundEngine {
     this.lastCoinAt = now;
     const rate = Math.pow(1.045, this.coinCombo);
     this.playSampleOrFallback(
-      'coin_plunder',
-      0.62,
+      'trade_coins',
+      0.64,
       () => this.playCoinCollect(),
       { rate, jitterPct: 0.02, priority: 'jingle' }
     );
     if (hasGem) {
-      this.schedule(75, () => this.busTone(this.sfxBus, 1567.98, 'sine', 0.16, 0.14, 0.003));
-      this.schedule(135, () => this.busTone(this.sfxBus, 2093.0, 'sine', 0.24, 0.13, 0.004));
+      this.playSampleOrFallback(
+        'mana_ready',
+        0.54,
+        () => {
+          this.schedule(10, () => this.busTone(this.sfxBus, 1567.98, 'sine', 0.16, 0.14, 0.003));
+          this.schedule(70, () => this.busTone(this.sfxBus, 2093.0, 'sine', 0.24, 0.13, 0.004));
+        },
+        { rate: 1.18, jitterPct: 0.02, priority: 'jingle', delayMs: 65 }
+      );
     }
+  }
+
+  public playRelicDrop(): void {
+    this.playSampleOrFallback(
+      'chest_relic',
+      0.84,
+      () => {
+        this.busTone(this.sfxBus, 587.33, 'triangle', 0.22, 0.14, 0.006);
+        this.schedule(70, () => this.busTone(this.sfxBus, 783.99, 'sine', 0.26, 0.13, 0.006));
+        this.schedule(140, () => this.busTone(this.sfxBus, 1174.66, 'sine', 0.34, 0.14, 0.006));
+      },
+      { rate: 1.0, jitterPct: 0.015, priority: 'jingle' }
+    );
+  }
+
+  public playRelicUpgrade(level: number): void {
+    this.playSampleOrFallback(
+      'hit_armor',
+      0.42,
+      () => this.busTone(this.sfxBus, 680, 'triangle', 0.08, 0.14, 0.002, 520),
+      { rate: 1.12, jitterPct: 0.02, priority: 'jingle' }
+    );
+    this.playSampleOrFallback(
+      'jingle_boon_rare',
+      0.74,
+      () => this.playBuild(),
+      { rate: 1.0, jitterPct: 0.015, priority: 'jingle', delayMs: 45 }
+    );
+    if (level >= 3) {
+      this.playSampleOrFallback(
+        'jingle_boon_heroic',
+        0.64,
+        () => {},
+        { rate: 1.04, jitterPct: 0.01, priority: 'jingle', delayMs: 260 }
+      );
+    }
+  }
+
+  public playTradeSuccess(): void {
+    this.playSampleOrFallback(
+      'trade_coins',
+      0.68,
+      () => this.playCoinCollect(),
+      { rate: 1.02, jitterPct: 0.03, priority: 'ui' }
+    );
+  }
+
+  public playMilestoneUnlock(): void {
+    this.playSampleOrFallback(
+      'jingle_boon_heroic',
+      0.84,
+      () => this.playVictory(),
+      { rate: 1.0, jitterPct: 0.01, priority: 'jingle' }
+    );
+  }
+
+  public playAscendedAwaken(): void {
+    this.playSampleOrFallback(
+      'jingle_boon_heroic',
+      0.86,
+      () => this.playAscendedDiscovery(true),
+      { rate: 1.02, jitterPct: 0.01, priority: 'jingle' }
+    );
   }
 
   // --- Archetype-Layered Summons & Spells ---
@@ -2127,20 +2410,38 @@ class SoundEngine {
         );
         break;
       case 'cavalry':
-        this.schedule(24, () => this.busTone(this.sfxBus, 120, 'sine', 0.09, 0.24, 0.002, 52));
-        this.schedule(86, () => {
-          this.busTone(this.sfxBus, 126, 'sine', 0.09, 0.22, 0.002, 50);
-          this.busTone(this.sfxBus, 392, 'triangle', 0.14, 0.1, 0.005);
-        });
+        this.playSampleOrFallback(
+          'hit_wood',
+          0.38,
+          () => this.busTone(this.sfxBus, 120, 'sine', 0.09, 0.24, 0.002, 52),
+          { rate: 0.78, jitterPct: 0.04, priority: 'ui', delayMs: 24 }
+        );
+        this.playSampleOrFallback(
+          'deploy_solar',
+          0.34,
+          () => {
+            this.busTone(this.sfxBus, 126, 'sine', 0.09, 0.22, 0.002, 50);
+            this.busTone(this.sfxBus, 392, 'triangle', 0.14, 0.1, 0.005);
+          },
+          { rate: 1.06, jitterPct: 0.04, priority: 'ui', delayMs: 86 }
+        );
         break;
       case 'siege':
         this.playSampleOrFallback(
           'deploy_building',
           0.36,
-          () => this.busTone(this.sfxBus, 145, 'triangle', 0.12, 0.18, 0.002, 62),
+          () => {
+            this.busTone(this.sfxBus, 145, 'triangle', 0.12, 0.18, 0.002, 62);
+            this.schedule(7, () => this.playNoiseBurst(this.sfxBus, 0.07, 0.1, 3200, 'bandpass'));
+          },
           { rate: 0.82, jitterPct: 0.04, priority: 'ui', delayMs: 28 }
         );
-        this.schedule(35, () => this.playNoiseBurst(this.sfxBus, 0.07, 0.1, 3200, 'bandpass'));
+        this.playSampleOrFallback(
+          'hit_wood',
+          0.34,
+          () => {},
+          { rate: 0.86, jitterPct: 0.05, priority: 'ui', delayMs: 35 }
+        );
         break;
       case 'arcane':
         this.playSampleOrFallback(
@@ -2149,7 +2450,12 @@ class SoundEngine {
           () => this.busTone(this.sfxBus, 540, 'sine', 0.12, 0.1, 0.004, 880),
           { rate: 1.12, jitterPct: 0.05, priority: 'ui', delayMs: 28 }
         );
-        this.schedule(45, () => this.busTone(this.sfxBus, 987.77, 'sine', 0.14, 0.08, 0.004));
+        this.playSampleOrFallback(
+          'attack_arcane',
+          0.3,
+          () => this.busTone(this.sfxBus, 987.77, 'sine', 0.14, 0.08, 0.004),
+          { rate: 1.14, jitterPct: 0.05, priority: 'ui', delayMs: 45 }
+        );
         break;
       case 'healer':
         this.playSampleOrFallback(
@@ -2208,64 +2514,92 @@ class SoundEngine {
     );
   }
 
-  public playSpellCast(cardId: string): void {
+  public playSpellWindup(cardId: string, speedScale = 1): void {
+    const rateScale = Math.max(0.25, speedScale);
     switch (cardId) {
-      case 'frost_nova':
-        this.playSampleOrFallback('frost', 0.74, () => this.playFrost(), { priority: 'ui' });
-        this.playSampleOrFallback('hit_arcane', 0.34, () => {}, {
-          rate: 1.25,
-          jitterPct: 0.04,
-          priority: 'ui',
-          delayMs: 45,
-        });
-        break;
       case 'wiz_fireball':
-        this.busTone(this.sfxBus, 520, 'sine', 0.14, 0.1, 0.003, 180);
-        this.playSampleOrFallback('fireball', 0.8, () => this.playFireball(), {
-          priority: 'ui',
-          delayMs: 30,
-        });
+        this.playSampleOrFallback(
+          'spell_comet_incoming',
+          0.74,
+          () => this.busTone(this.sfxBus, 520, 'sine', 0.14, 0.1, 0.003, 180),
+          { rate: rateScale, jitterPct: 0, priority: 'ui' }
+        );
         break;
-      case 'spartan_flare':
-        this.busTone(this.sfxBus, 880, 'triangle', 0.18, 0.14, 0.004);
-        this.busTone(this.sfxBus, 1318.51, 'sine', 0.2, 0.11, 0.004);
-        this.playSampleOrFallback('heavy_slam', 0.68, () => this.playHeavySlam(), {
-          rate: 1.1,
-          priority: 'ui',
-          delayMs: 25,
-        });
+      case 'arrow_rain':
+        this.playSampleOrFallback(
+          'spell_volley_whoosh',
+          0.66,
+          () => this.playArrow(),
+          { rate: rateScale, jitterPct: 0, priority: 'ui' }
+        );
+        break;
+      case 'elf_volley':
+        this.playSampleOrFallback(
+          'spell_volley_whoosh',
+          0.68,
+          () => this.playArrow(),
+          { rate: 1.12 * rateScale, jitterPct: 0, priority: 'ui' }
+        );
         break;
       case 'barrel_roll':
-        this.busTone(this.sfxBus, 150, 'triangle', 0.1, 0.18, 0.002, 72);
-        this.playSampleOrFallback('hit_wood', 0.55, () => {}, {
+        this.playSampleOrFallback(
+          'spell_barrel_roll',
+          0.72,
+          () => this.busTone(this.sfxBus, 150, 'triangle', 0.1, 0.18, 0.002, 72),
+          { rate: rateScale, jitterPct: 0, priority: 'ui' }
+        );
+        break;
+      case 'frost_nova':
+      case 'spartan_flare':
+      default:
+        break;
+    }
+  }
+
+  public playSpellImpact(cardId: string): void {
+    switch (cardId) {
+      case 'wiz_fireball':
+        this.playSampleOrFallback('fireball', 0.82, () => this.playFireball(), {
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('heavy_slam', 0.42, () => {}, {
           priority: 'ui',
           delayMs: 20,
         });
-        this.playSampleOrFallback('heavy_slam', 0.7, () => this.playHeavySlam(), {
-          priority: 'ui',
-          delayMs: 60,
-        });
         break;
       case 'arrow_rain':
-      case 'elf_volley':
-        [0, 55, 110].forEach((delayMs, i) => {
-          const rates = [0.94, 1.06, 1.16];
-          this.playSampleOrFallback(
-            'attack_arrow',
-            0.54,
-            () => {
-              if (i === 0) this.playArrow();
-            },
-            { rate: rates[i], jitterPct: 0.04, priority: 'ui', delayMs }
-          );
+        this.playSampleOrFallback('spell_arrow_rain', 0.8, () => this.playArrow(), {
+          priority: 'ui',
         });
-        if (cardId === 'elf_volley') {
-          this.playSampleOrFallback('deploy_sylvan', 0.36, () => {}, {
-            rate: 1.12,
-            priority: 'ui',
-            delayMs: 15,
-          });
-        }
+        break;
+      case 'elf_volley':
+        this.playSampleOrFallback('spell_starfall', 0.82, () => this.playArrow(), {
+          priority: 'ui',
+        });
+        break;
+      case 'barrel_roll':
+        this.playSampleOrFallback('heavy_slam', 0.76, () => this.playHeavySlam(), {
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('hit_wood', 0.46, () => {}, {
+          priority: 'ui',
+          delayMs: 18,
+        });
+        break;
+      case 'frost_nova':
+        this.playSampleOrFallback('frost', 0.78, () => this.playFrost(), {
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('hit_arcane', 0.36, () => {}, {
+          rate: 1.22,
+          priority: 'ui',
+          delayMs: 35,
+        });
+        break;
+      case 'spartan_flare':
+        this.playSampleOrFallback('spell_solar_flare', 0.84, () => this.playHeavySlam(), {
+          priority: 'ui',
+        });
         break;
       default:
         this.playSampleOrFallback(
@@ -2278,6 +2612,24 @@ class SoundEngine {
           { priority: 'ui' }
         );
         break;
+    }
+  }
+
+  public playSpellCast(cardId: string): void {
+    const STUDIO_SPELL_DELAY_MS: Record<string, number> = {
+      arrow_rain: 300,
+      elf_volley: 350,
+      barrel_roll: 550,
+      wiz_fireball: 1200,
+      frost_nova: 0,
+      spartan_flare: 0,
+    };
+    this.playSpellWindup(cardId, 1);
+    const delayMs = STUDIO_SPELL_DELAY_MS[cardId] ?? 0;
+    if (delayMs > 0) {
+      this.schedule(delayMs, () => this.playSpellImpact(cardId));
+    } else {
+      this.playSpellImpact(cardId);
     }
   }
 
@@ -2402,7 +2754,7 @@ class SoundEngine {
       sampleKey,
       Math.min(0.88, (heavy ? baseVol + 0.12 : baseVol) * allyVol),
       () => {
-        const pitch = (heavy ? 185 : 270) * allyRate * (0.9 + Math.random() * 0.2);
+        const pitch = (heavy ? 185 : 270) * allyRate * (0.9 + this.audioRand() * 0.2);
         this.busTone(this.sfxBus, pitch, 'triangle', 0.065, heavy ? 0.16 : 0.11, 0.002, 85);
       },
       { rate: (heavy ? baseRate * 0.92 : baseRate) * allyRate, jitterPct: 0.08, priority: 'combat' }
@@ -2426,7 +2778,6 @@ class SoundEngine {
       () => this.playNoiseBurst(this.sfxBus, 0.16, 0.18, 920, 'bandpass'),
       { rate: 1.12, jitterPct: 0.06, priority: 'combat' }
     );
-    this.busTone(this.sfxBus, 740, 'sawtooth', 0.1, 0.07, 0.004, 1180);
   }
 
   public playShatter(): void {
@@ -2439,38 +2790,52 @@ class SoundEngine {
     );
   }
 
-  public playTowerDestroy(hasGem = false): void {
+  public playTowerDestroy(_hasGem = false): void {
+    this.playSampleOrFallback(
+      'tower_collapse',
+      0.88,
+      () => {
+        this.playNoiseBurst(this.sfxBus, 0.36, 0.28, 360, 'lowpass');
+        this.playHeavySlam();
+      },
+      { rate: 0.98, jitterPct: 0.03, priority: 'jingle' }
+    );
     this.playSampleOrFallback(
       'hit_stone',
-      0.76,
-      () => this.playNoiseBurst(this.sfxBus, 0.24, 0.24, 380, 'lowpass'),
-      { rate: 0.78, jitterPct: 0.03, priority: 'jingle' }
+      0.48,
+      () => {},
+      { rate: 0.72, jitterPct: 0.03, priority: 'jingle', delayMs: 25 }
     );
-    this.playSampleOrFallback(
-      'heavy_slam',
-      0.72,
-      () => this.playHeavySlam(),
-      { rate: 0.85, jitterPct: 0.03, priority: 'jingle', delayMs: 35 }
-    );
-    this.schedule(130, () => this.playPlunderDrop(hasGem));
   }
 
   public playOvertimeTick(secondsLeft: number): void {
     if (secondsLeft <= 0) {
-      this.busTone(this.sfxBus, 261.63, 'sawtooth', 0.22, 0.14, 0.01);
-      this.schedule(75, () => this.busTone(this.sfxBus, 392.0, 'sawtooth', 0.3, 0.16, 0.01));
-      this.schedule(150, () => this.busTone(this.sfxBus, 523.25, 'triangle', 0.38, 0.18, 0.01));
+      this.playSampleOrFallback(
+        'overtime_horn',
+        0.8,
+        () => {
+          this.busTone(this.sfxBus, 261.63, 'sawtooth', 0.22, 0.14, 0.01);
+          this.schedule(75, () => this.busTone(this.sfxBus, 392.0, 'sawtooth', 0.3, 0.16, 0.01));
+          this.schedule(150, () => this.busTone(this.sfxBus, 523.25, 'triangle', 0.38, 0.18, 0.01));
+        },
+        { rate: 1.0, jitterPct: 0.015, priority: 'jingle' }
+      );
       return;
     }
-    const freqMap: Record<number, number> = { 3: 523.25, 2: 659.25, 1: 783.99 };
-    const freq = freqMap[secondsLeft] ?? 587.33;
+    const tickRate = secondsLeft >= 3 ? 0.92 : secondsLeft === 2 ? 1.05 : 1.2;
+    const drumRate = secondsLeft >= 3 ? 0.94 : secondsLeft === 2 ? 1.04 : 1.16;
     this.playSampleOrFallback(
-      'ui_click',
-      0.42,
-      () => {},
-      { rate: 0.95 + (3 - Math.min(3, secondsLeft)) * 0.12, jitterPct: 0.01, priority: 'jingle' }
+      'hit_wood',
+      0.56,
+      () => this.playNoiseBurst(this.sfxBus, 0.06, 0.16, 720 * tickRate, 'bandpass'),
+      { rate: tickRate, jitterPct: 0.015, priority: 'jingle' }
     );
-    this.busTone(this.sfxBus, freq, 'triangle', 0.14, 0.14, 0.004);
+    this.playSampleOrFallback(
+      'deploy_orcs',
+      0.3,
+      () => this.busTone(this.sfxBus, 130 * drumRate, 'sine', 0.11, 0.14, 0.003, 62),
+      { rate: drumRate, jitterPct: 0.015, priority: 'jingle' }
+    );
   }
 
   public playCardDeploy(faction: FactionId, kind: 'unit' | 'spell' | 'building'): void {
@@ -2589,7 +2954,7 @@ class SoundEngine {
     if (isSoldier && now - this.lastSwordAt < 110) return;
     this.lastSwordAt = now;
     this.playSampleOrFallback('attack_sword', isSoldier ? 0.34 : 0.55, () => {
-      const jitter = 0.92 + Math.random() * 0.16;
+      const jitter = 0.92 + this.audioRand() * 0.16;
       this.busTone(this.sfxBus, 320 * jitter, 'sawtooth', 0.085, isSoldier ? 0.08 : 0.14, 0.002, 115);
       this.playNoiseBurst(this.sfxBus, 0.055, isSoldier ? 0.04 : 0.09, 2400, 'bandpass');
     });
@@ -2600,7 +2965,7 @@ class SoundEngine {
     if (now - this.lastArrowAt < 45) return;
     this.lastArrowAt = now;
     this.playSampleOrFallback('attack_arrow', 0.48, () => {
-      const jitter = 0.94 + Math.random() * 0.12;
+      const jitter = 0.94 + this.audioRand() * 0.12;
       this.busTone(this.sfxBus, 740 * jitter, 'triangle', 0.075, 0.12, 0.002, 290);
       this.playNoiseBurst(this.sfxBus, 0.045, 0.06, 3200, 'highpass');
     });
@@ -2641,7 +3006,7 @@ class SoundEngine {
     if (now - this.lastHitAt < 48) return;
     this.lastHitAt = now;
     this.playSampleOrFallback(heavy ? 'hit_heavy' : 'hit', heavy ? 0.65 : 0.45, () => {
-      const pitch = (heavy ? 185 : 270) * (0.9 + Math.random() * 0.22);
+      const pitch = (heavy ? 185 : 270) * (0.9 + this.audioRand() * 0.22);
       this.busTone(this.sfxBus, pitch, 'triangle', 0.065, heavy ? 0.18 : 0.12, 0.002, 85);
     });
   }
@@ -2686,7 +3051,7 @@ class SoundEngine {
       );
     } else if (
       (unitKind === 'goblin' || unitKind === 'sapper' || unitKind === 'archer') &&
-      Math.random() < 0.45 &&
+      this.audioRand() < 0.45 &&
       this.allowFamily('ko_goblin', 260)
     ) {
       this.playSampleOrFallback(
@@ -2709,89 +3074,143 @@ class SoundEngine {
     }
     this.lastCoinAt = now;
     const mult = Math.pow(1.06, this.coinCombo);
-    this.busTone(this.sfxBus, 1174.66 * mult, 'sine', 0.075, 0.13, 0.002);
-    this.schedule(42, () => this.busTone(this.sfxBus, 1567.98 * mult, 'sine', 0.12, 0.13, 0.002));
+    this.playSampleOrFallback(
+      'trade_coins',
+      0.56,
+      () => {
+        this.busTone(this.sfxBus, 1174.66 * mult, 'sine', 0.075, 0.13, 0.002);
+        this.schedule(42, () => this.busTone(this.sfxBus, 1567.98 * mult, 'sine', 0.12, 0.13, 0.002));
+      },
+      { rate: mult, jitterPct: 0.02, priority: 'jingle' }
+    );
   }
 
   // --- Wave & Objective Events ---
 
   public playRally(): void {
     if (!this.canPlaySfx) return;
-    this.busTone(this.sfxBus, 330, 'sawtooth', 0.18, 0.16, 0.01, 340);
-    this.schedule(90, () => this.busTone(this.sfxBus, 440, 'sawtooth', 0.24, 0.17, 0.01, 450));
-    this.schedule(180, () => this.busTone(this.sfxBus, 660, 'triangle', 0.32, 0.2, 0.01));
+    this.playSampleOrFallback(
+      'horn_wave',
+      0.72,
+      () => {
+        this.busTone(this.sfxBus, 330, 'sawtooth', 0.18, 0.16, 0.01, 340);
+        this.schedule(90, () => this.busTone(this.sfxBus, 440, 'sawtooth', 0.24, 0.17, 0.01, 450));
+        this.schedule(180, () => this.busTone(this.sfxBus, 660, 'triangle', 0.32, 0.2, 0.01));
+      },
+      { rate: 1.12, jitterPct: 0.02, priority: 'jingle' }
+    );
   }
 
   public playWaveStart(): void {
     if (!this.canPlaySfx) return;
-    this.busTone(this.sfxBus, 220, 'sawtooth', 0.26, 0.18, 0.015, 230);
-    this.schedule(140, () => this.busTone(this.sfxBus, 330, 'sawtooth', 0.34, 0.18, 0.015));
+    this.playSampleOrFallback(
+      'horn_wave',
+      0.76,
+      () => {
+        this.busTone(this.sfxBus, 220, 'sawtooth', 0.26, 0.18, 0.015, 230);
+        this.schedule(140, () => this.busTone(this.sfxBus, 330, 'sawtooth', 0.34, 0.18, 0.015));
+      },
+      { rate: 1.0, jitterPct: 0.02, priority: 'jingle' }
+    );
   }
 
   public playBossWaveStart(isBoss: boolean): void {
     if (!this.canPlaySfx) return;
-    // Low war-drum timpani hit
-    this.busTone(this.sfxBus, 96, 'sine', 0.28, 0.34, 0.003, 38);
-    this.playNoiseBurst(this.sfxBus, 0.14, 0.2, 480, 'lowpass');
-
-    if (!isBoss) {
-      // Miniboss: shorter two-note brass horn warning
-      this.schedule(90, () => {
-        if (!this.canPlaySfx) return;
-        this.busTone(this.sfxBus, 196.0, 'sawtooth', 0.22, 0.15, 0.012, 202);
-        this.busTone(this.sfxBus, 293.66, 'triangle', 0.2, 0.12, 0.012);
-      });
-      this.schedule(240, () => {
-        if (!this.canPlaySfx) return;
-        this.busTone(this.sfxBus, 261.63, 'sawtooth', 0.3, 0.17, 0.012, 268);
-        this.busTone(this.sfxBus, 392.0, 'triangle', 0.28, 0.13, 0.012);
-      });
-      return;
+    if (isBoss) {
+      this.playSampleOrFallback(
+        'heavy_slam',
+        0.38,
+        () => this.busTone(this.sfxBus, 92, 'sine', 0.3, 0.24, 0.004, 38),
+        { rate: 0.68, jitterPct: 0.015, priority: 'jingle' }
+      );
     }
+    this.playSampleOrFallback(
+      'horn_boss',
+      isBoss ? 0.88 : 0.74,
+      () => {
+        // Low war-drum timpani hit
+        this.busTone(this.sfxBus, 96, 'sine', 0.28, 0.34, 0.003, 38);
+        this.playNoiseBurst(this.sfxBus, 0.14, 0.2, 480, 'lowpass');
 
-    // Boss: double war-drum pulse + fuller triumphant fifth/octave brass horn stab
-    this.schedule(120, () => {
-      if (!this.canPlaySfx) return;
-      this.busTone(this.sfxBus, 88, 'sine', 0.32, 0.36, 0.003, 36);
-      this.playNoiseBurst(this.sfxBus, 0.16, 0.22, 520, 'lowpass');
-      this.busTone(this.sfxBus, 146.83, 'sawtooth', 0.22, 0.16, 0.01);
-    });
-    this.schedule(240, () => {
-      if (!this.canPlaySfx) return;
-      this.busTone(this.sfxBus, 220.0, 'sawtooth', 0.24, 0.16, 0.01);
-      this.busTone(this.sfxBus, 293.66, 'triangle', 0.24, 0.15, 0.01);
-    });
-    this.schedule(390, () => {
-      if (!this.canPlaySfx) return;
-      // Triumphant root + fifth + octave brass stab
-      this.busTone(this.sfxBus, 146.83, 'sawtooth', 0.5, 0.14, 0.014);
-      this.busTone(this.sfxBus, 293.66, 'sawtooth', 0.52, 0.16, 0.014);
-      this.busTone(this.sfxBus, 440.0, 'triangle', 0.52, 0.16, 0.014);
-      this.busTone(this.sfxBus, 587.33, 'sawtooth', 0.54, 0.14, 0.014);
-    });
+        if (!isBoss) {
+          this.schedule(90, () => {
+            if (!this.canPlaySfx) return;
+            this.busTone(this.sfxBus, 196.0, 'sawtooth', 0.22, 0.15, 0.012, 202);
+            this.busTone(this.sfxBus, 293.66, 'triangle', 0.2, 0.12, 0.012);
+          });
+          this.schedule(240, () => {
+            if (!this.canPlaySfx) return;
+            this.busTone(this.sfxBus, 261.63, 'sawtooth', 0.3, 0.17, 0.012, 268);
+            this.busTone(this.sfxBus, 392.0, 'triangle', 0.28, 0.13, 0.012);
+          });
+          return;
+        }
+
+        this.schedule(120, () => {
+          if (!this.canPlaySfx) return;
+          this.busTone(this.sfxBus, 88, 'sine', 0.32, 0.36, 0.003, 36);
+          this.playNoiseBurst(this.sfxBus, 0.16, 0.22, 520, 'lowpass');
+          this.busTone(this.sfxBus, 146.83, 'sawtooth', 0.22, 0.16, 0.01);
+        });
+        this.schedule(240, () => {
+          if (!this.canPlaySfx) return;
+          this.busTone(this.sfxBus, 220.0, 'sawtooth', 0.24, 0.16, 0.01);
+          this.busTone(this.sfxBus, 293.66, 'triangle', 0.24, 0.15, 0.01);
+        });
+        this.schedule(390, () => {
+          if (!this.canPlaySfx) return;
+          this.busTone(this.sfxBus, 146.83, 'sawtooth', 0.5, 0.14, 0.014);
+          this.busTone(this.sfxBus, 293.66, 'sawtooth', 0.52, 0.16, 0.014);
+          this.busTone(this.sfxBus, 440.0, 'triangle', 0.52, 0.16, 0.014);
+          this.busTone(this.sfxBus, 587.33, 'sawtooth', 0.54, 0.14, 0.014);
+        });
+      },
+      { rate: isBoss ? 0.96 : 1.12, jitterPct: 0.015, priority: 'jingle' }
+    );
   }
 
   public playHarvest(): void {
     if (!this.canPlaySfx) return;
-    this.busTone(this.sfxBus, 523.25, 'triangle', 0.12, 0.16, 0.004);
-    this.schedule(70, () => this.busTone(this.sfxBus, 659.25, 'triangle', 0.14, 0.16, 0.004));
-    this.schedule(140, () => this.busTone(this.sfxBus, 783.99, 'triangle', 0.22, 0.18, 0.004));
+    this.playSampleOrFallback(
+      'trade_coins',
+      0.62,
+      () => {
+        this.busTone(this.sfxBus, 523.25, 'triangle', 0.12, 0.16, 0.004);
+        this.schedule(70, () => this.busTone(this.sfxBus, 659.25, 'triangle', 0.14, 0.16, 0.004));
+        this.schedule(140, () => this.busTone(this.sfxBus, 783.99, 'triangle', 0.22, 0.18, 0.004));
+      },
+      { rate: 1.06, jitterPct: 0.02, priority: 'jingle' }
+    );
   }
 
   public playVictory(): void {
     if (!this.canPlaySfx) return;
-    const notes = [392, 493.88, 587.33, 783.99];
-    notes.forEach((n, idx) => {
-      this.schedule(idx * 100, () => this.busTone(this.sfxBus, n, 'triangle', 0.28, 0.2, 0.01));
-    });
+    this.playSampleOrFallback(
+      'fanfare_victory',
+      0.86,
+      () => {
+        const notes = [392, 493.88, 587.33, 783.99];
+        notes.forEach((n, idx) => {
+          this.schedule(idx * 100, () => this.busTone(this.sfxBus, n, 'triangle', 0.28, 0.2, 0.01));
+        });
+      },
+      { rate: 1.0, jitterPct: 0.01, priority: 'jingle' }
+    );
   }
 
   public playDefeat(): void {
     if (!this.canPlaySfx) return;
-    const notes = [349.23, 311.13, 277.18, 220];
-    notes.forEach((n, idx) => {
-      this.schedule(idx * 130, () => this.busTone(this.sfxBus, n, 'sawtooth', 0.3, 0.16, 0.01));
-    });
+    this.playSampleOrFallback(
+      'fanfare_defeat',
+      0.76,
+      () => {
+        const notes = [349.23, 311.13, 277.18, 220];
+        notes.forEach((n, idx) => {
+          this.schedule(idx * 130, () => this.busTone(this.sfxBus, n, 'sawtooth', 0.3, 0.16, 0.01));
+        });
+      },
+      { rate: 1.0, jitterPct: 0.01, priority: 'jingle' }
+    );
   }
 }
 

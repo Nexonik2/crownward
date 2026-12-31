@@ -246,7 +246,7 @@ const PHRASE_SPECS: PhraseSpec[] = [
   { phrase: 'Nearby Enemies', category: 'entity' },
   { phrase: 'nearby enemies', category: 'entity' },
   { phrase: 'Sniper Towers', category: 'entity' },
-  { phrase: 'Royal Monarch', category: 'entity' },
+  { phrase: 'King / Queen', category: 'entity' },
   { phrase: 'Nearby Allies', category: 'entity' },
   { phrase: 'nearby allies', category: 'entity' },
   { phrase: 'Living Canopy', category: 'entity' },

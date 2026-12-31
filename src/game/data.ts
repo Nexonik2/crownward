@@ -1,13 +1,16 @@
 import type { GameIconId } from '../ui/GameIcon';
+import type { SpriteKey } from './sprites';
 import {
   ALL_FACTION_IDS,
   AscendedPerkId,
+  AWAKENABLE_CARD_IDS as SAVE_AWAKENABLE_CARD_IDS,
   CardId,
   CastleBuildingId,
   CommanderId,
   ExpeditionId,
   FactionId,
   PRESTIGE_CARD_BY_FACTION,
+  RelicId,
   ResourceKey,
   Resources,
   RoyalKitId,
@@ -336,7 +339,22 @@ export const BATTLE_KEEP_PLATFORM_ANCHORS: Record<
   5: { normX: 0.4961, normFootY: 0.5234 },
 };
 
-export function getBattleKeepSpriteKey(level: number): string {
+export const FACTION_BATTLE_KEEP_ANCHORS: Partial<
+  Record<FactionId, { normX: number; normFootY: number }>
+> = {
+  sylvan: { normX: 0.4961, normFootY: 0.5352 },
+  solar: { normX: 0.5, normFootY: 0.5352 },
+  orcs: { normX: 0.4961, normFootY: 0.5313 },
+  pyre: { normX: 0.5, normFootY: 0.5352 },
+};
+
+export function getBattleKeepSpriteKey(
+  level: number,
+  commanderFaction?: FactionId
+): string {
+  if (commanderFaction && commanderFaction !== 'crownward') {
+    return `battle_keep_${commanderFaction}`;
+  }
   const clamped = Math.max(1, Math.min(5, Math.floor(level)));
   return `battle_keep_lv${clamped}`;
 }
@@ -1978,7 +1996,7 @@ export const FACTION_MASTERY_DEFS: Record<FactionId, FactionMasteryDef> = {
 export interface RelicDef {
   id: string;
   name: string;
-  worldId: ExpeditionId;
+  worldId: ExpeditionId | 'any';
   rarity: PerkRarity; // 'uncommon' | 'rare' | 'epic' | 'heroic'
   icon: GameIconId;
   maxLevel: 3;
@@ -2005,7 +2023,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Allies regenerate 2.0% Max HP/s.',
       'Allies regenerate 3.0% Max HP/s.',
     ],
-    unlockHint: 'Boss War Chest drop in Elven Greatwood (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Elven Greatwood (Wave 30+; higher odds at Wave 50+)',
   },
   {
     id: 'relic_oak_heartwood',
@@ -2023,7 +2041,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Royal Keep gains +20% Max HP and regenerates 0.9% Max HP/s.',
       'Royal Keep gains +30% Max HP and regenerates 1.4% Max HP/s.',
     ],
-    unlockHint: 'Boss War Chest drop in Elven Greatwood (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Elven Greatwood (Wave 30+; higher odds at Wave 50+)',
   },
   {
     id: 'relic_starleaf_quiver',
@@ -2041,7 +2059,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Ranged allies gain +18% Attack Speed & +14% Attack Range.',
       'Ranged allies gain +28% Attack Speed & +22% Attack Range.',
     ],
-    unlockHint: 'Boss War Chest drop in Elven Greatwood (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Elven Greatwood (Wave 30+; higher odds at Wave 50+)',
   },
   // Spartan Sun-Gorge (3)
   {
@@ -2060,7 +2078,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Gain +1.4 Bonus Starting Mana each wave and +20% Move Speed for the first 5s.',
       'Gain +2.0 Bonus Starting Mana each wave and +30% Move Speed for the first 5s.',
     ],
-    unlockHint: 'Boss War Chest drop in Spartan Sun-Gorge (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Spartan Sun-Gorge (Wave 30+; higher odds at Wave 50+)',
   },
   {
     id: 'relic_bronze_aegis',
@@ -2078,7 +2096,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Melee allies gain +14% Armor (0.65 cap) and +16% Max HP.',
       'Melee allies gain +20% Armor (0.65 cap) and +24% Max HP.',
     ],
-    unlockHint: 'Boss War Chest drop in Spartan Sun-Gorge (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Spartan Sun-Gorge (Wave 30+; higher odds at Wave 50+)',
   },
   {
     id: 'relic_solar_lens',
@@ -2096,7 +2114,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Spells & Hero Skills deal +24% Damage and Shatter Armor (2.5s).',
       'Spells & Hero Skills deal +36% Damage and Shatter Armor (2.5s).',
     ],
-    unlockHint: 'Boss War Chest drop in Spartan Sun-Gorge (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Spartan Sun-Gorge (Wave 30+; higher odds at Wave 50+)',
   },
   // Orc War-Marsh (3)
   {
@@ -2115,7 +2133,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Enemy Gates & Guard Towers take +25% Siege Damage.',
       'Enemy Gates & Guard Towers take +38% Siege Damage.',
     ],
-    unlockHint: 'Boss War Chest drop in Orc War-Marsh (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Orc War-Marsh (Wave 30+; higher odds at Wave 50+)',
   },
   {
     id: 'relic_iron_war_drum',
@@ -2133,7 +2151,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Every Boss/Miniboss or 8th enemy KO grants allies +28% Haste (3.5s).',
       'Every Boss/Miniboss or 8th enemy KO grants allies +40% Haste (3.5s).',
     ],
-    unlockHint: 'Boss War Chest drop in Orc War-Marsh (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Orc War-Marsh (Wave 30+; higher odds at Wave 50+)',
   },
   {
     id: 'relic_goblin_satchel',
@@ -2151,7 +2169,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Wave & Siege Plunder yields +22% bonus Coins, Wood & Stone.',
       'Wave & Siege Plunder yields +35% bonus Coins, Wood & Stone.',
     ],
-    unlockHint: 'Boss War Chest drop in Orc War-Marsh (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Orc War-Marsh (Wave 30+; higher odds at Wave 50+)',
   },
   // Wizard Ember-Spire (3)
   {
@@ -2170,7 +2188,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Hero Active Skill cooldown -20%; Spell casts trim 0.8s off cooldown.',
       'Hero Active Skill cooldown -28%; Spell casts trim 1.2s off cooldown.',
     ],
-    unlockHint: 'Boss War Chest drop in Wizard Ember-Spire (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Wizard Ember-Spire (Wave 30+; higher odds at Wave 50+)',
   },
   {
     id: 'relic_arcane_conduit',
@@ -2188,7 +2206,7 @@ export const RELIC_DEFS: RelicDef[] = [
       'Mana regenerates +18% faster.',
       'Mana regenerates +28% faster.',
     ],
-    unlockHint: 'Boss War Chest drop in Wizard Ember-Spire (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Wizard Ember-Spire (Wave 30+; higher odds at Wave 50+)',
   },
   {
     id: 'relic_phoenix_feather',
@@ -2206,7 +2224,26 @@ export const RELIC_DEFS: RelicDef[] = [
       'Once per run, prevents Royal Keep KO — revives Keep to 38% Max HP with an AoE stun shockwave (2.5s).',
       'Once per run, prevents Royal Keep KO — revives Keep to 50% Max HP with an AoE stun shockwave (2.5s).',
     ],
-    unlockHint: 'Boss War Chest drop in Wizard Ember-Spire (Wave 10+)',
+    unlockHint: 'Boss War Chest drop in Wizard Ember-Spire (Wave 30+; higher odds at Wave 50+)',
+  },
+  // Universal (1)
+  {
+    id: 'relic_crown_of_dawn',
+    name: 'Crown of Dawn',
+    worldId: 'any',
+    rarity: 'epic',
+    icon: 'dawn_cross',
+    maxLevel: 3,
+    upgradeCosts: [
+      { coins: 220, wood: 100, stone: 100, gems: 5 },
+      { coins: 460, wood: 210, stone: 210, gems: 10 },
+    ],
+    levelDescs: [
+      'Allies gain +8% Royal Shield strength and +8% Healing received.',
+      'Allies gain +14% Royal Shield strength and +14% Healing received.',
+      'Allies gain +22% Royal Shield strength and +22% Healing received.',
+    ],
+    unlockHint: 'Boss War Chest drop in any World (Wave 30+; higher odds at Wave 50+)',
   },
 ];
 
@@ -2217,11 +2254,20 @@ export function getRelicDefById(id: string): RelicDef | undefined {
 }
 
 export function getRelicDropChance(waveNumber: number): number {
-  return Math.min(0.65, 0.14 + Math.floor(Math.max(1, waveNumber) / 10) * 0.05);
+  const w = Math.floor(waveNumber);
+  if (w < 30) return 0;
+  if (w < 40) return 0.03;
+  if (w < 50) return 0.05;
+  if (w < 60) return 0.14;
+  if (w < 70) return 0.2;
+  if (w < 80) return 0.28;
+  if (w < 90) return 0.36;
+  if (w < 100) return 0.44;
+  return 0.52;
 }
 
 export function getRelicsForWorld(worldId: ExpeditionId): RelicDef[] {
-  return RELIC_DEFS.filter((r) => r.worldId === worldId);
+  return RELIC_DEFS.filter((r) => r.worldId === worldId || r.worldId === 'any');
 }
 
 export interface CommanderDef {
@@ -2246,7 +2292,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
   monarch: {
     id: 'monarch',
     factionId: 'crownward',
-    name: 'Royal Monarch',
+    name: 'King / Queen',
     subfactionName: 'Royal Vanguard',
     icon: 'crown',
     portraitSpriteKey: 'cmd_monarch',
@@ -2502,6 +2548,30 @@ export interface CardDef {
   lv3Trait: string;
   lv5Trait: string;
   desc: string;
+  ascended?: CardAscendedDef;
+}
+
+export const CARD_AWAKENING_COST: Resources = {
+  coins: 600,
+  wood: 220,
+  stone: 220,
+  gems: 12,
+};
+
+export interface CardAspectDef {
+  id: 'A' | 'B';
+  name: string;
+  shortTag: string;
+  desc: string;
+}
+
+export interface CardAscendedDef {
+  name: string;
+  pairedRelicId: RelicId;
+  walkSpriteKey: SpriteKey;
+  attackSpriteKey: SpriteKey;
+  aspectA: CardAspectDef;
+  aspectB: CardAspectDef;
 }
 
 export const CARD_DEFS: Record<CardId, CardDef> = {
@@ -2636,7 +2706,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     attackCooldown: 0.85,
     mass: 1.8,
     radius: 17,
-    drawSize: 54,
+    drawSize: 60,
     splashRadius: 54,
     knockbackForce: 95,
     isCharger: true,
@@ -2650,6 +2720,24 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv3Trait: 'Charge hit stuns 0.8s',
     lv5Trait: '+25% Armor reduction',
     desc: 'Trio of solar lancers whose opening charge sends packs flying.',
+    ascended: {
+      name: 'Dawnlight Paladin',
+      pairedRelicId: 'relic_crown_of_dawn',
+      walkSpriteKey: 'asc_paladin_walk',
+      attackSpriteKey: 'asc_paladin_attack',
+      aspectA: {
+        id: 'A',
+        name: 'Solar Cleave',
+        shortTag: 'Cleave + Burn',
+        desc: 'Solar Cleave: +24px cleave radius, +25% cleave damage, and ignites hit enemies (2.5s Burn, 25% DMG/s) on charge hit.',
+      },
+      aspectB: {
+        id: 'B',
+        name: 'Aegis Bastion',
+        shortTag: 'Team Shield',
+        desc: 'Aegis Bastion: Spawns with +30% Max HP Royal Shield and pulses 12% Max HP Royal Shield to nearby allies (110px) on charge impact.',
+      },
+    },
   },
   arrow_rain: {
     id: 'arrow_rain',
@@ -2860,6 +2948,24 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv3Trait: '+25% Arrow damage',
     lv5Trait: '+20% Attack range',
     desc: 'Long-range sharpshooter able to snipe across the central river.',
+    ascended: {
+      name: 'Starleaf Ranger',
+      pairedRelicId: 'relic_starleaf_quiver',
+      walkSpriteKey: 'asc_starleaf_walk',
+      attackSpriteKey: 'asc_starleaf_attack',
+      aspectA: {
+        id: 'A',
+        name: 'Twin-Shot Volley',
+        shortTag: 'Bonus Arrow',
+        desc: 'Twin-Shot Volley: Fires +1 bonus arrow at 55% damage toward a nearby enemy (or same target if alone) on every attack.',
+      },
+      aspectB: {
+        id: 'B',
+        name: 'Piercing Starlance',
+        shortTag: 'Pierce 2 + Mark',
+        desc: "Piercing Starlance: Arrows pierce up to 2 enemies (70% pierce damage) and apply +1 bonus Hunter's Mark on hit.",
+      },
+    },
   },
   elf_dancer: {
     id: 'elf_dancer',
@@ -2919,7 +3025,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     attackCooldown: 0.9,
     mass: 2.6,
     radius: 20,
-    drawSize: 62,
+    drawSize: 68,
     knockbackForce: 110,
     isCharger: true,
     ignoresRiver: true,
@@ -3182,6 +3288,24 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv3Trait: '+20% Attack speed',
     lv5Trait: '+30% Cleave radius',
     desc: 'Plumed officer anchoring linked Spartans with heavy slashes.',
+    ascended: {
+      name: 'Solar Strategos',
+      pairedRelicId: 'relic_bronze_aegis',
+      walkSpriteKey: 'asc_strategos_walk',
+      attackSpriteKey: 'asc_strategos_attack',
+      aspectA: {
+        id: 'A',
+        name: 'Sunburst Spear',
+        shortTag: '3rd-Hit Shockwave',
+        desc: 'Sunburst Spear: Every 3rd melee strike unleashes a 95px golden sunburst shockwave (85% DMG) + Armor Shatter (3s).',
+      },
+      aspectB: {
+        id: 'B',
+        name: 'Phalanx Bulwark',
+        shortTag: '+Armor Aura',
+        desc: 'Phalanx Bulwark: Extends Shield Wall link radius to 135px and grants linked allies +12% Armor (0.65 cap).',
+      },
+    },
   },
   spartan_chariot: {
     id: 'spartan_chariot',
@@ -3206,7 +3330,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     attackCooldown: 1.15,
     mass: 4.8,
     radius: 25,
-    drawSize: 70,
+    drawSize: 74,
     splashRadius: 72,
     knockbackForce: 165,
     isCharger: true,
@@ -3245,7 +3369,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     attackCooldown: 1.65,
     mass: 3.0,
     radius: 21,
-    drawSize: 60,
+    drawSize: 74,
     isRanged: true,
     isPiercing: true,
     unlockCost: { coins: 185, gems: 3 },
@@ -3505,6 +3629,24 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv3Trait: 'Mega Knockback shove',
     lv5Trait: '+25% Cleave radius',
     desc: 'Heavy axe-cleaver that shoves enemy swarms backward.',
+    ascended: {
+      name: 'Ironjaw Juggernaut',
+      pairedRelicId: 'relic_iron_war_drum',
+      walkSpriteKey: 'asc_juggernaut_walk',
+      attackSpriteKey: 'asc_juggernaut_attack',
+      aspectA: {
+        id: 'A',
+        name: 'Earthshaker Slam',
+        shortTag: '3rd-Hit Stun',
+        desc: 'Earthshaker Slam: Every 3rd melee hit triggers an 88px ground slam (75% DMG, 0.6s stun, +40% knockback).',
+      },
+      aspectB: {
+        id: 'B',
+        name: 'Bloodfury War-Chief',
+        shortTag: 'Rampage + Haste',
+        desc: 'Bloodfury War-Chief: Spawns with 1 Rampage stack and radiates a +12% Attack Speed aura (135px) to nearby Orc/Rampage allies.',
+      },
+    },
   },
   warlord: {
     id: 'warlord',
@@ -3717,6 +3859,24 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     lv3Trait: '+25% Fireball damage',
     lv5Trait: '+25% Blast radius',
     desc: 'Hurls cartoon fireballs that super-charge at 3 Ember Orbs.',
+    ascended: {
+      name: 'Archmage of the Pyre',
+      pairedRelicId: 'relic_phoenix_feather',
+      walkSpriteKey: 'asc_archmage_walk',
+      attackSpriteKey: 'asc_archmage_attack',
+      aspectA: {
+        id: 'A',
+        name: 'Chain Inferno',
+        shortTag: 'Chain + Ignite',
+        desc: 'Chain Inferno: Fireballs chain secondary ember bolts (50% DMG) to 2 additional enemies within 130px and Ignite them.',
+      },
+      aspectB: {
+        id: 'B',
+        name: 'Phoenix Nova',
+        shortTag: 'Heal + Burn Nova',
+        desc: 'Phoenix Nova: On 3-Ember-Orb empowered cast, erupts an 85px Phoenix Nova (+12% Max HP heal to nearby allies + 3.5s Burn on foes).',
+      },
+    },
   },
   wiz_prism: {
     id: 'wiz_prism',
@@ -3932,6 +4092,91 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     desc: 'Astral mage whose bolts chain between foes and scorch burning targets.',
   },
 };
+
+export const AWAKENABLE_CARD_IDS: CardId[] = [...SAVE_AWAKENABLE_CARD_IDS];
+
+export function isCardAwakened(
+  cardId: CardId,
+  save: Pick<SaveDataV1, 'awakenedCards' | 'cardLevels'>
+): boolean {
+  return (
+    Boolean(save.awakenedCards?.includes(cardId)) &&
+    (save.cardLevels?.[cardId] ?? 1) >= 5 &&
+    Boolean(CARD_DEFS[cardId]?.ascended)
+  );
+}
+
+export function canAwakenCard(
+  cardId: CardId,
+  save: SaveDataV1
+): { eligible: boolean; reason?: string } {
+  const def = CARD_DEFS[cardId];
+  const asc = def?.ascended;
+  if (!def || !asc) {
+    return { eligible: false, reason: 'This card cannot be Awakened.' };
+  }
+  if (!save.unlockedCards?.includes(cardId)) {
+    return { eligible: false, reason: 'Card not yet unlocked.' };
+  }
+  if (save.awakenedCards?.includes(cardId)) {
+    return { eligible: false, reason: 'Already Awakened.' };
+  }
+  if ((save.cardLevels?.[cardId] ?? 1) < 5) {
+    return { eligible: false, reason: 'Requires Card Lv.5.' };
+  }
+  if (!(asc.pairedRelicId in (save.ownedRelics ?? {}))) {
+    const relicName = getRelicDefById(asc.pairedRelicId)?.name ?? 'Paired Relic';
+    return { eligible: false, reason: `Requires ${relicName} Relic.` };
+  }
+  const res = save.resources;
+  if (
+    res.coins < CARD_AWAKENING_COST.coins ||
+    res.wood < CARD_AWAKENING_COST.wood ||
+    res.stone < CARD_AWAKENING_COST.stone ||
+    res.gems < CARD_AWAKENING_COST.gems
+  ) {
+    return { eligible: false, reason: 'Insufficient resources.' };
+  }
+  return { eligible: true };
+}
+
+export function getCardAspectChoice(
+  cardId: CardId,
+  save: Pick<SaveDataV1, 'cardAspectChoice'>
+): 'A' | 'B' {
+  return save.cardAspectChoice?.[cardId] === 'B' ? 'B' : 'A';
+}
+
+export function getEffectiveCardDisplay(
+  cardId: CardId,
+  save: Pick<SaveDataV1, 'awakenedCards' | 'cardAspectChoice' | 'cardLevels'>
+): {
+  name: string;
+  walkSpriteKey: string | undefined;
+  attackSpriteKey: string | undefined;
+  isAwakened: boolean;
+  aspect: 'A' | 'B';
+} {
+  const def = CARD_DEFS[cardId];
+  const awakened = isCardAwakened(cardId, save);
+  const aspect = getCardAspectChoice(cardId, save);
+  if (awakened && def?.ascended) {
+    return {
+      name: def.ascended.name,
+      walkSpriteKey: def.ascended.walkSpriteKey,
+      attackSpriteKey: def.ascended.attackSpriteKey,
+      isAwakened: true,
+      aspect,
+    };
+  }
+  return {
+    name: def?.name ?? cardId,
+    walkSpriteKey: def?.walkSpriteKey,
+    attackSpriteKey: def?.attackSpriteKey,
+    isAwakened: false,
+    aspect,
+  };
+}
 
 export interface ComputedCardStats {
   hp: number;
@@ -4354,7 +4599,11 @@ export function generateLaneWave(
   const h2 = mixHash(w, 2, seedSalt);
   const mainLane: 0 | 1 = h1 % 2 === 0 ? 0 : 1;
   const offLane: 0 | 1 = mainLane === 0 ? 1 : 0;
-  const towerLanes: Array<0 | 1> = w < 10 ? [] : w < 20 ? [mainLane] : [0, 1];
+  const lockedLane = getLockedLaneForWave(expId, w);
+  const singleTowerLane: 0 | 1 =
+    lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : offLane;
+  const towerLanes: Array<0 | 1> =
+    w < 10 ? [] : w < 20 ? [singleTowerLane] : [0, 1];
 
   const clusters: LaneSpawnCluster[] = [];
 
@@ -4448,7 +4697,6 @@ export function generateLaneWave(
     }
   }
 
-  const lockedLane = getLockedLaneForWave(expId, w);
   if (lockedLane !== null) {
     const openLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
     for (const c of clusters) {

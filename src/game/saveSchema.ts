@@ -209,7 +209,18 @@ export const ALL_RELIC_IDS = [
   'relic_ember_hourglass',
   'relic_arcane_conduit',
   'relic_phoenix_feather',
+  'relic_crown_of_dawn',
 ] as const;
+
+export const AWAKENABLE_CARD_IDS: CardId[] = [
+  'sun_knight',
+  'elf_archer',
+  'spartan_captain',
+  'orc_brute',
+  'wiz_pyro',
+];
+
+const VALID_AWAKENABLE_CARD_IDS = new Set<CardId>(AWAKENABLE_CARD_IDS);
 
 export type RelicId = (typeof ALL_RELIC_IDS)[number];
 
@@ -261,6 +272,8 @@ export interface SaveDataV1 {
   unlockedCards: CardId[];
   cardLevels: Record<CardId, number>;
   equippedDeck: CardId[];
+  awakenedCards: CardId[];
+  cardAspectChoice: Partial<Record<CardId, 'A' | 'B'>>;
   activeRun: SavedRunCheckpoint | null;
   stats: {
     runsCompleted: number;
@@ -345,6 +358,8 @@ export function createDefaultSave(): SaveDataV1 {
     unlockedCards: [...STARTER_CARDS],
     cardLevels: createDefaultCardLevels(),
     equippedDeck: [...STARTER_CARDS],
+    awakenedCards: [],
+    cardAspectChoice: {},
     activeRun: null,
     stats: {
       runsCompleted: 0,
@@ -643,6 +658,31 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
     }
     equippedDeck = equippedDeck.slice(0, MAX_DECK_SIZE);
 
+    const awakenedCards: CardId[] = [];
+    if (Array.isArray(parsed.awakenedCards)) {
+      const seenAwakened = new Set<CardId>();
+      for (const id of parsed.awakenedCards) {
+        if (
+          isValidCardId(id) &&
+          unlockedSet.has(id) &&
+          VALID_AWAKENABLE_CARD_IDS.has(id) &&
+          !seenAwakened.has(id)
+        ) {
+          seenAwakened.add(id);
+          awakenedCards.push(id);
+        }
+      }
+    }
+
+    const cardAspectChoice: Partial<Record<CardId, 'A' | 'B'>> = {};
+    if (parsed.cardAspectChoice && typeof parsed.cardAspectChoice === 'object') {
+      for (const [k, v] of Object.entries(parsed.cardAspectChoice)) {
+        if (isValidCardId(k) && (v === 'A' || v === 'B')) {
+          cardAspectChoice[k] = v;
+        }
+      }
+    }
+
     const expeditionBestWave: Record<ExpeditionId, number> = {
       elven_greatwood: Math.max(
         clampInt(bestWaves.elven_greatwood, 0, 100, 0),
@@ -739,6 +779,8 @@ export function parseAndMigrateSave(raw: string | null | undefined): SaveDataV1 
       unlockedCards,
       cardLevels,
       equippedDeck,
+      awakenedCards,
+      cardAspectChoice,
       activeRun: parseSavedRunCheckpoint(parsed.activeRun),
       stats: {
         runsCompleted: parsedRuns,

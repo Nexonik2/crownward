@@ -1368,7 +1368,11 @@ export class CastleDioramaEngine {
           this.heldNpc.npc.yOffset = 0;
         }
         this.canvas.style.cursor = 'grabbing';
-        soundEngine.playCritterPoke(this.heldNpc.kind);
+        soundEngine.playCritterPoke(
+          this.heldNpc.kind === 'villager' && this.heldNpc.npc.spriteKey === 'npc_villager_b_walk'
+            ? 'villager_female'
+            : this.heldNpc.kind
+        );
       }
       if (this.heldNpcDragging) {
         const world = this.screenToWorld(e.clientX, e.clientY);
@@ -1414,7 +1418,11 @@ export class CastleDioramaEngine {
     if (!wasDragged) {
       entity.hopTimer = 0.42;
       this.spawnComicBubble(entity.x, entity.y - 34, held.kind);
-      soundEngine.playCritterPoke(held.kind);
+      soundEngine.playCritterPoke(
+        held.kind === 'villager' && held.npc.spriteKey === 'npc_villager_b_walk'
+          ? 'villager_female'
+          : held.kind
+      );
       return;
     }
 

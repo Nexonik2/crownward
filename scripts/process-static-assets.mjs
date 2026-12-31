@@ -353,7 +353,7 @@ async function main() {
       await processGate(srcPath, outPath);
     } else if (key.startsWith('bg_')) {
       await processBackground(srcPath, outPath);
-    } else if (key.startsWith('bldg_') || key.startsWith('enemy_tower_')) {
+    } else if (key.startsWith('bldg_') || key.startsWith('enemy_tower_') || key.startsWith('tower_')) {
       await processBuilding(srcPath, outPath);
     } else if (key.startsWith('prop_')) {
       await processProp(srcPath, outPath);

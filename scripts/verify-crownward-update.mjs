@@ -717,7 +717,7 @@ async function main() {
       }
 
       assert(entries.length > 0, 'audio.ts must expose BUNDLED_SFX_FILES or soundEngine.getAudioDebugCatalog() SFX entries');
-      softAssert(entries.length === 51, `Expected exact 51 bundled SFX entries, got ${entries.length}`);
+      softAssert(entries.length === 68, `Expected exact 68 bundled SFX entries, got ${entries.length}`);
 
       const keys = new Set(entries.map(([k]) => k));
       softAssert(keys.has('hit') || keys.has('heavy_slam'), 'Bundled SFX should cover hit/impact SFX');
@@ -729,8 +729,18 @@ async function main() {
         keys.has('fireball') || keys.has('frost') || keys.has('deploy_spell') || keys.has('heal'),
         'Bundled SFX should cover spell SFX'
       );
+      for (const spellKey of [
+        'spell_comet_incoming',
+        'spell_arrow_rain',
+        'spell_volley_whoosh',
+        'spell_starfall',
+        'spell_solar_flare',
+        'spell_barrel_roll',
+      ]) {
+        softAssert(keys.has(spellKey), `BUNDLED_SFX_FILES missing synced spell SFX '${spellKey}'`);
+      }
       softAssert(keys.has('death_enemy') || keys.has('death_boss'), 'Bundled SFX should cover death SFX');
-      for (const critterKey of ['sheep_baa', 'chicken_cluck', 'villager_poke']) {
+      for (const critterKey of ['sheep_baa', 'chicken_cluck', 'villager_poke', 'villager_poke_f']) {
         softAssert(keys.has(critterKey), `BUNDLED_SFX_FILES missing critter/villager poke SFX '${critterKey}'`);
       }
 
@@ -1208,7 +1218,7 @@ async function main() {
       );
 
       // Sprite count, world banner thumbs, deleted TD sprites absence, retained turret/bldg sprites, enemy towers, critters, and Battle Keep checks
-      softAssert(SPRITE_KEYS.length === 230, `Expected exact SPRITE_KEYS.length === 230, got ${SPRITE_KEYS.length}`);
+      softAssert(SPRITE_KEYS.length === 244, `Expected exact SPRITE_KEYS.length === 244, got ${SPRITE_KEYS.length}`);
       const { WORLD_THUMB_KEYS, getPrimaryBattlefrontId } = spritesMod;
       softAssert(
         typeof getPrimaryBattlefrontId === 'function' && Boolean(WORLD_THUMB_KEYS),
@@ -1466,15 +1476,15 @@ async function main() {
 
       softAssert(cssSrc.includes('.skill-cd-sweep') && cssSrc.includes('.skill-tooltip-popover') && cssSrc.includes('.skill-hint-pill'), 'src/styles.css must define Hero Skill #7 styles');
 
-      // Armory delegation copy & dynamic Monarch skill name in CastleHUD.tsx Heroes/Armory modal
+      // Armory delegation copy & dynamic King / Queen skill name in CastleHUD.tsx Commanders/Armory modal
       softAssert(
-        castleHudSrc.includes('Royal Monarch') && castleHudSrc.includes('Forge weapon from the Keep'),
-        'CastleHUD.tsx Armory must clarify Royal Monarch kit skill delegation'
+        castleHudSrc.includes('King / Queen') && castleHudSrc.includes('Forge weapon from the Keep'),
+        'CastleHUD.tsx Armory must clarify King / Queen kit skill delegation'
       );
       softAssert(
         castleHudSrc.includes("activeCmd.id === 'monarch' ? equippedKit.skillName : activeCmd.activeName") &&
           castleHudSrc.includes("cmd.id === 'monarch' ? equippedKit.skillName : cmd.activeName"),
-        'CastleHUD.tsx Heroes spotlight & roster must display dynamic equippedKit.skillName for Royal Monarch'
+        'CastleHUD.tsx Commanders spotlight & roster must display dynamic equippedKit.skillName for King / Queen'
       );
     });
 
@@ -1515,7 +1525,7 @@ async function main() {
         'src/styles.css .mini-deck-name must use position: static below the portrait'
       );
       softAssert(
-        /<div className="mini-deck-portrait">\s*<CardPortrait cardId=\{cid\} size=\{42\} fluid \/>\s*<\/div>\s*<span className="mini-deck-name">/.test(castleHudSrc),
+        /<div className="mini-deck-portrait">\s*<CardPortrait cardId=\{cid\} size=\{42\} fluid(?:\s+awakened=\{[^}]+\})?\s*\/>\s*<\/div>\s*<span className="mini-deck-name">/.test(castleHudSrc),
         'CastleHUD.tsx .mini-deck-slot must render .mini-deck-portrait above .mini-deck-name'
       );
 
@@ -1595,7 +1605,7 @@ async function main() {
         'src/styles.css .shop-card-portrait-btn must be 76x76 mobile and 84x84 desktop'
       );
       softAssert(
-        /className="shop-card-portrait-btn"[\s\S]{0,250}setCardInfoId\(cardId\)[\s\S]{0,250}<CardPortrait cardId=\{cardId\} size=\{84\} fluid \/>/.test(castleHudSrc),
+        /className="shop-card-portrait-btn"[\s\S]{0,250}setCardInfoId\(cardId\)[\s\S]{0,250}<CardPortrait cardId=\{cardId\} size=\{84\} fluid(?:\s+awakened=\{[^}]+\})?\s*\/>/.test(castleHudSrc),
         'CastleHUD.tsx Simple mode must render 84px fluid CardPortrait inside clickable .shop-card-portrait-btn'
       );
       softAssert(
@@ -1643,14 +1653,14 @@ async function main() {
       softAssert(
         /\.stats-row-portrait-btn\s*\{[^}]*width:\s*50px\s*;[^}]*height:\s*50px\s*;/.test(cssSrc) &&
           castleHudSrc.includes('className="stats-row-portrait-btn"') &&
-          /<CardPortrait cardId=\{cardId\} size=\{50\} \/>/.test(castleHudSrc),
+          /<CardPortrait cardId=\{cardId\} size=\{50\}(?:\s+awakened=\{[^}]+\})?\s*\/>/.test(castleHudSrc),
         'Desktop Stats table must render 50x50 CardPortrait inside .stats-row-portrait-btn'
       );
       softAssert(
         /\.stats-mobile-portrait-btn\s*\{[^}]*width:\s*60px\s*;[^}]*height:\s*60px\s*;/.test(cssSrc) &&
           castleHudSrc.includes('stats-mobile-card') &&
           castleHudSrc.includes('className="stats-mobile-portrait-btn"') &&
-          /<CardPortrait cardId=\{cardId\} size=\{60\} \/>/.test(castleHudSrc),
+          /<CardPortrait cardId=\{cardId\} size=\{60\}(?:\s+awakened=\{[^}]+\})?\s*\/>/.test(castleHudSrc),
         'Mobile Stats view must render .stats-mobile-card with 60x60 CardPortrait inside .stats-mobile-portrait-btn'
       );
       softAssert(
@@ -2341,7 +2351,7 @@ async function main() {
       const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
 
       // Track 1: Sprites, IdleAssetUnpacker, async prewarming, fast 4-SFX audio boot prefetch, .scene-fade-overlay
-      softAssert(SPRITE_KEYS.length === 230, `SPRITE_KEYS.length expected 230, got ${SPRITE_KEYS.length}`);
+      softAssert(SPRITE_KEYS.length === 244, `SPRITE_KEYS.length expected 244, got ${SPRITE_KEYS.length}`);
       softAssert(
         typeof spriteRegistry.enqueueIdlePreload === 'function' &&
           typeof spriteRegistry.setIdlePreloadPaused === 'function',
@@ -2831,18 +2841,18 @@ async function main() {
         'Engine, CastleScene, CastleHUD, and App must implement Faction Mastery Halls Lv.1-5 and dynamic monument hitboxes'
       );
 
-      // 5. Track F: Royal Museum, 12 Boss Relics & Single-Row Mobile Dock
+      // 5. Track F: Royal Museum, 13 Boss Relics & Single-Row Mobile Dock
       softAssert(
-        ALL_RELIC_IDS.length === 12 &&
-          RELIC_DEFS.length === 12 &&
-          VALID_RELIC_IDS.size === 12 &&
+        ALL_RELIC_IDS.length === 13 &&
+          RELIC_DEFS.length === 13 &&
+          VALID_RELIC_IDS.size === 13 &&
           getMaxEquippedRelics(3) === 2 &&
           getMaxEquippedRelics(4) === 3 &&
-          WORLD_ORDER.every((w) => getRelicsForWorld(w).length === 3) &&
+          WORLD_ORDER.every((w) => getRelicsForWorld(w).length === 4) &&
           typeof getRelicDefById === 'function' &&
-          getRelicDropChance(10) === 0.19 &&
-          getRelicDropChance(100) === 0.64,
-        'saveSchema.ts & data.ts must define 12 Boss Relics (3 per world), Keep Lv.4 2->3 equip slots, and drop chance scaling'
+          getRelicDropChance(10) === 0 &&
+          getRelicDropChance(100) === 0.52,
+        'saveSchema.ts & data.ts must define 13 Boss Relics (4 per world incl. universal), Keep Lv.4 2->3 equip slots, and post-Wave-20 drop chance scaling'
       );
       for (const relicId of ALL_RELIC_IDS) {
         softAssert(
@@ -2897,7 +2907,7 @@ async function main() {
     });
 
     // -------------------------------------------------------------------------
-    // 18. Pass 5 Verification (40 Cards, 230 Sprites, 10 Prestige Sheets,
+    // 18. Pass 5 Verification (40 Cards, 244 Sprites, 10 Prestige Sheets,
     //     Hall Lv.2 Discount, Hall Lv.4 Auto-Unlock, Telemetry & Zero Stat Buffs)
     // -------------------------------------------------------------------------
     await runSuite('18. Pass 5 Verification (40 Cards, 10 Prestige Sheets, Hall Lv.2/4 & Effective HP Telemetry)', async () => {
@@ -2924,10 +2934,10 @@ async function main() {
       const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
       const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
 
-      // 1. 40 cards & 230 sprites
+      // 1. 40 cards & 244 sprites
       softAssert(ALL_CARD_IDS.length === 40, `ALL_CARD_IDS.length expected 40, got ${ALL_CARD_IDS.length}`);
       softAssert(Object.keys(CARD_DEFS).length === 40, `CARD_DEFS expected 40 entries, got ${Object.keys(CARD_DEFS).length}`);
-      softAssert(SPRITE_KEYS.length === 230, `SPRITE_KEYS.length expected 230, got ${SPRITE_KEYS.length}`);
+      softAssert(SPRITE_KEYS.length === 244, `SPRITE_KEYS.length expected 244, got ${SPRITE_KEYS.length}`);
       softAssert(!engineSrc.includes('getFactionMasteryStatMult'), 'expeditionEngine.ts must completely remove getFactionMasteryStatMult');
 
       // 2. 10 Prestige .webp sprites: dimensions, frame alpha, 0 magenta, 0 VP8L, 0 in getBootCriticalKeys
@@ -3076,6 +3086,500 @@ async function main() {
         if (/ctx\.filter\b/.test(text)) ctxFilterHits.push(path.relative(ROOT_DIR, f));
       }
       softAssert(ctxFilterHits.length === 0, `src/ must contain 0 ctx.filter usages, found: ${ctxFilterHits.join(', ')}`);
+    });
+
+    // -------------------------------------------------------------------------
+    // 19. Pass 6A Verification (12 Stingers, 3D UI, Fortification Scale & Faction Keeps)
+    // -------------------------------------------------------------------------
+    await runSuite('19. Pass 6A Verification (12 Stingers, 3D UI, Fortification Scale & Faction Keeps)', async () => {
+      const audioMod = await vite.ssrLoadModule('/src/game/audio.ts');
+      const dataMod = await vite.ssrLoadModule('/src/game/data.ts');
+      const engineMod = await vite.ssrLoadModule('/src/game/expeditionEngine.ts');
+      const animMod = await vite.ssrLoadModule('/src/game/animator.ts');
+      const spritesMod = await vite.ssrLoadModule('/src/game/sprites.ts');
+
+      const { BOOT_CORE_SFX_KEYS, BUNDLED_SFX_FILES, soundEngine } = audioMod;
+      const {
+        CARD_DEFS,
+        FACTION_BATTLE_KEEP_ANCHORS,
+        getBattleKeepSpriteKey,
+        generateLaneWave,
+        getLockedLaneForWave,
+      } = dataMod;
+      const { getBattleKeepDrawBox, getCommanderAnchorPos } = engineMod;
+      const { drawAnimatedAttackSprite } = animMod;
+      const { SPRITE_KEYS } = spritesMod;
+
+      const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+      const studioSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/AssetStudio.tsx'), 'utf8');
+      const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+      const animSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/animator.ts'), 'utf8');
+
+      // 1. 13 studio DSP stingers (Pass 6A+ consolidated, 3 retired files removed): existence, RIFF/WAVE 22050 Hz 16-bit mono PCM, peak ~0.84 (-1.5 dBFS)
+      const newStingerKeys = [
+        'fanfare_victory',
+        'fanfare_defeat',
+        'horn_wave',
+        'horn_boss',
+        'overtime_horn',
+        'jingle_boon',
+        'jingle_boon_rare',
+        'jingle_boon_heroic',
+        'jingle_upgrade',
+        'chest_relic',
+        'trade_coins',
+        'mana_ready',
+        'tower_collapse',
+      ];
+      for (const sk of newStingerKeys) {
+        softAssert(BUNDLED_SFX_FILES[sk] === `./audio/sfx_${sk}.wav`, `BUNDLED_SFX_FILES missing ${sk}`);
+        const wavPath = path.join(ROOT_DIR, 'public/audio', `sfx_${sk}.wav`);
+        const buf = await fs.readFile(wavPath).catch(() => null);
+        if (!softAssert(Boolean(buf && buf.length >= 44), `Missing or truncated WAV: sfx_${sk}.wav`)) continue;
+        const riff = buf.toString('ascii', 0, 4);
+        const wave = buf.toString('ascii', 8, 12);
+        const audioFmt = buf.readUInt16LE(20);
+        const channels = buf.readUInt16LE(22);
+        const sampleRate = buf.readUInt32LE(24);
+        const bitsPerSample = buf.readUInt16LE(34);
+        const dataOffset = buf.indexOf(Buffer.from('data')) + 8;
+        let peak = 0;
+        for (let i = dataOffset; i + 1 < buf.length; i += 2) {
+          const val = Math.abs(buf.readInt16LE(i)) / 32768;
+          if (val > peak) peak = val;
+        }
+        softAssert(
+          riff === 'RIFF' && wave === 'WAVE' && audioFmt === 1 && channels === 1 && sampleRate === 22050 && bitsPerSample === 16,
+          `sfx_${sk}.wav format expected RIFF/WAVE PCM mono 22050Hz 16-bit, got ${riff}/${wave} fmt=${audioFmt} ch=${channels} sr=${sampleRate} bits=${bitsPerSample}`
+        );
+        softAssert(
+          peak >= 0.78 && peak <= 0.9,
+          `sfx_${sk}.wav peak expected ~0.84 (-1.5 dBFS, [0.78..0.90]), got ${peak.toFixed(4)}`
+        );
+      }
+
+      // 2. BOOT_CORE_SFX_KEYS unchanged & 5 new SoundEngine methods
+      softAssert(
+        JSON.stringify(BOOT_CORE_SFX_KEYS) === JSON.stringify(['ui_click', 'ui_deny', 'scroll_open', 'jingle_upgrade']),
+        `BOOT_CORE_SFX_KEYS must remain unchanged, got ${JSON.stringify(BOOT_CORE_SFX_KEYS)}`
+      );
+      for (const methodName of [
+        'playRelicDrop',
+        'playRelicUpgrade',
+        'playTradeSuccess',
+        'playMilestoneUnlock',
+        'playAscendedAwaken',
+      ]) {
+        softAssert(typeof soundEngine[methodName] === 'function', `soundEngine.${methodName} must be a function`);
+      }
+
+      // 3. App.tsx & AssetStudio.tsx wiring
+      for (const wired of ['playRelicDrop', 'playRelicUpgrade', 'playTradeSuccess', 'playMilestoneUnlock']) {
+        softAssert(appSrc.includes(`soundEngine.${wired}(`), `App.tsx must call soundEngine.${wired}(...)`);
+      }
+      const audioCatalogKeys = new Set(soundEngine.getAudioDebugCatalog().map((e) => e.key));
+      for (const sk of newStingerKeys) {
+        softAssert(audioCatalogKeys.has(sk), `soundEngine.getAudioDebugCatalog() missing stinger '${sk}'`);
+        if (!sk.startsWith('jingle_')) {
+          softAssert(studioSrc.includes(`'${sk}'`), `AssetStudio.tsx must expose stinger key '${sk}'`);
+        }
+      }
+      softAssert(
+        studioSrc.includes("e.key.startsWith('jingle_')"),
+        "AssetStudio.tsx must dynamically include e.key.startsWith('jingle_') in UI, Loot & Jingles"
+      );
+      for (const m of ['playRelicDrop', 'playRelicUpgrade', 'playTradeSuccess']) {
+        softAssert(studioSrc.includes(`soundEngine.${m}(`), `AssetStudio.tsx must expose ${m}`);
+      }
+      softAssert(
+        studioSrc.includes("Switch King / Queen") && studioSrc.includes("'villager_female'"),
+        'AssetStudio.tsx must expose Switch King / Queen and female villager poke'
+      );
+      softAssert(
+        studioSrc.includes('const drawW = 224') &&
+          studioSrc.includes('battle_keep_sylvan') &&
+          studioSrc.includes('battle_keep_solar') &&
+          studioSrc.includes('battle_keep_orcs') &&
+          studioSrc.includes('battle_keep_pyre'),
+        'AssetStudio.tsx must preview 224px Battle Keeps including all 4 faction battle keeps'
+      );
+
+      // 4. styles.css: zero new backdrop-filter: blur(), 3D button lips + 2px landscape/compact overrides + reduced-motion sheen gates
+      const blurMatches = cssSrc.match(/backdrop-filter\s*:\s*blur\(/g) ?? [];
+      softAssert(
+        blurMatches.length <= 9,
+        `styles.css must add zero new backdrop-filter: blur() rules (expected <= 9, got ${blurMatches.length})`
+      );
+      const reducedMotionIdx = cssSrc.lastIndexOf('@media (prefers-reduced-motion: reduce)');
+      const reducedMotionTail = reducedMotionIdx >= 0 ? cssSrc.slice(reducedMotionIdx) : '';
+      softAssert(
+        /--btn-lip:\s*3px;/.test(cssSrc) &&
+          /\[data-layout='landscape-dock'\][\s\S]{0,120}--btn-lip:\s*2px;/.test(cssSrc) &&
+          /\[data-layout='compact-square'\][\s\S]{0,120}--btn-lip:\s*2px;/.test(cssSrc) &&
+          /@media\s*\(max-height:\s*540px\)[\s\S]{0,120}--btn-lip:\s*2px;/.test(cssSrc) &&
+          cssSrc.includes('ctaSheenSweep') &&
+          reducedMotionTail.includes('.hero-armory-cta:not(:disabled)::after') &&
+          reducedMotionTail.includes('animation: none;'),
+        'styles.css must define 3px --btn-lip, 2px landscape/compact/short overrides, and prefers-reduced-motion sheen gate'
+      );
+
+      // 5. Data / Animator / Engine Pass 6A contracts
+      softAssert(CARD_DEFS.spartan_ballista.drawSize === 74, `spartan_ballista.drawSize expected 74, got ${CARD_DEFS.spartan_ballista.drawSize}`);
+      softAssert(CARD_DEFS.sun_knight.drawSize === 60, `sun_knight.drawSize expected 60, got ${CARD_DEFS.sun_knight.drawSize}`);
+      softAssert(CARD_DEFS.elf_stag.drawSize === 68, `elf_stag.drawSize expected 68, got ${CARD_DEFS.elf_stag.drawSize}`);
+      softAssert(CARD_DEFS.spartan_chariot.drawSize === 74, `spartan_chariot.drawSize expected 74, got ${CARD_DEFS.spartan_chariot.drawSize}`);
+
+      for (const fid of ['sylvan', 'solar', 'orcs', 'pyre']) {
+        softAssert(
+          Boolean(FACTION_BATTLE_KEEP_ANCHORS[fid]) &&
+            getBattleKeepSpriteKey(3, fid) === `battle_keep_${fid}` &&
+            SPRITE_KEYS.includes(`battle_keep_${fid}`),
+          `Missing FACTION_BATTLE_KEEP_ANCHORS / getBattleKeepSpriteKey / SPRITE_KEYS entry for ${fid}`
+        );
+      }
+      softAssert(getBattleKeepSpriteKey(3, 'crownward') === 'battle_keep_lv3', 'crownward Battle Keep must stay battle_keep_lv3');
+      softAssert(typeof getBattleKeepDrawBox === 'function' && getBattleKeepDrawBox(1).drawW === 224, 'getBattleKeepDrawBox(1).drawW expected 224');
+      softAssert(typeof getCommanderAnchorPos === 'function', 'getCommanderAnchorPos must be exported');
+      softAssert(
+        animSrc.includes("export type AttackAnimStyle = 'melee' | 'ranged' | 'siege' | 'caster'") &&
+          typeof drawAnimatedAttackSprite === 'function',
+        'animator.ts must export AttackAnimStyle and drawAnimatedAttackSprite'
+      );
+
+      // Opposite-lane tower for w = 10..19
+      for (const w of [10, 12, 15, 19]) {
+        const wv = generateLaneWave('elven_greatwood', w);
+        const bossCluster = wv.clusters.find((c) => c.enemyType === 'boss');
+        const locked = getLockedLaneForWave('elven_greatwood', w);
+        const expectedTower = locked !== null ? (locked === 0 ? 1 : 0) : bossCluster ? (bossCluster.lane === 0 ? 1 : 0) : wv.towerLanes[0];
+        softAssert(
+          wv.towerLanes.length === 1 && wv.towerLanes[0] === expectedTower,
+          `generateLaneWave('elven_greatwood', ${w}) single tower expected [${expectedTower}], got ${JSON.stringify(wv.towerLanes)}`
+        );
+      }
+
+      // 6. All new/regenerated sprites + all 48 icon_*.webp have 0 VP8L chunks and 0 strict/soft-pink magenta leaks
+      const p6aSprites = [
+        'tower_archer_lv2',
+        'tower_archer_lv3',
+        'spartan_ballista_walk',
+        'spartan_ballista_attack',
+        'unit_knight_walk',
+        'unit_knight_attack',
+        'battle_keep_sylvan',
+        'battle_keep_solar',
+        'battle_keep_orcs',
+        'battle_keep_pyre',
+      ];
+      const iconKeys = SPRITE_KEYS.filter((k) => k.startsWith('icon_'));
+      softAssert(iconKeys.length === 48, `Expected 48 icon_* keys in SPRITE_KEYS, got ${iconKeys.length}`);
+      for (const sk of [...p6aSprites, ...iconKeys]) {
+        const filePath = path.join(ROOT_DIR, 'public/sprites', `${sk}.webp`);
+        const buf = await fs.readFile(filePath).catch(() => null);
+        if (!softAssert(Boolean(buf && buf.length > 0), `Missing or empty sprite ${sk}.webp`)) continue;
+        softAssert(!buf.includes(Buffer.from('VP8L')), `${sk}.webp must not contain VP8L lossless chunk`);
+        const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        let strictMag = 0;
+        let softPink = 0;
+        for (let i = 0; i < info.width * info.height; i++) {
+          const p = i * 4;
+          const r = data[p];
+          const g = data[p + 1];
+          const b = data[p + 2];
+          const a = data[p + 3];
+          if (a > 10 && r > 100 && b > 100 && g < Math.min(r, b) - 35) strictMag++;
+          if (a > 10 && r > 90 && b > 90 && g < Math.min(r, b) - 18) softPink++;
+        }
+        softAssert(
+          strictMag === 0 && softPink === 0,
+          `${sk}.webp leaked magenta/soft-pink pixels (strict=${strictMag}, softPink=${softPink})`
+        );
+      }
+    });
+
+    // -------------------------------------------------------------------------
+    // 20. Pass 6B Verification (Post-W20 Relics, 13th Relic, 5 Flagship Awakened Units & Aspects)
+    // -------------------------------------------------------------------------
+    await runSuite('20. Pass 6B Verification (Post-W20 Relics, Crown of Dawn, 5 Flagship Awakened Units & Aspects)', async () => {
+      const saveMod = await vite.ssrLoadModule('/src/game/saveSchema.ts');
+      const dataMod = await vite.ssrLoadModule('/src/game/data.ts');
+      const spritesMod = await vite.ssrLoadModule('/src/game/sprites.ts');
+
+      const {
+        ALL_RELIC_IDS,
+        VALID_RELIC_IDS,
+        AWAKENABLE_CARD_IDS: SAVE_AWAKENABLE_IDS,
+        createDefaultSave,
+        parseAndMigrateSave,
+      } = saveMod;
+      const {
+        RELIC_DEFS,
+        getRelicDefById,
+        getRelicDropChance,
+        getRelicsForWorld,
+        WORLD_ORDER,
+        CARD_DEFS,
+        CARD_AWAKENING_COST,
+        AWAKENABLE_CARD_IDS,
+        isCardAwakened,
+        canAwakenCard,
+        getCardAspectChoice,
+        getEffectiveCardDisplay,
+      } = dataMod;
+      const { SPRITE_KEYS, getBootCriticalKeys } = spritesMod;
+
+      const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+      const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+      const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+      const studioSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/AssetStudio.tsx'), 'utf8');
+      const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
+
+      // 1. 13 Relics, Crown of Dawn (worldId: 'any'), unlockHint & exact drop curve
+      softAssert(
+        ALL_RELIC_IDS.length === 13 &&
+          RELIC_DEFS.length === 13 &&
+          VALID_RELIC_IDS.size === 13 &&
+          ALL_RELIC_IDS.includes('relic_crown_of_dawn'),
+        `Expected 13 Relics including relic_crown_of_dawn, got ${ALL_RELIC_IDS.length}/${RELIC_DEFS.length}`
+      );
+      const crownRelic = getRelicDefById('relic_crown_of_dawn');
+      softAssert(
+        Boolean(crownRelic && crownRelic.worldId === 'any' && crownRelic.rarity === 'epic' && crownRelic.icon === 'dawn_cross'),
+        `relic_crown_of_dawn definition mismatch: ${JSON.stringify(crownRelic)}`
+      );
+      for (const w of WORLD_ORDER) {
+        const wRelics = getRelicsForWorld(w);
+        softAssert(
+          wRelics.length === 4 && wRelics.some((r) => r.id === 'relic_crown_of_dawn'),
+          `getRelicsForWorld('${w}') expected 4 relics including relic_crown_of_dawn, got ${wRelics.length}`
+        );
+      }
+      for (const r of RELIC_DEFS) {
+        softAssert(
+          r.unlockHint.includes('(Wave 30+; higher odds at Wave 50+)'),
+          `RELIC_DEFS.${r.id}.unlockHint missing "(Wave 30+; higher odds at Wave 50+)": "${r.unlockHint}"`
+        );
+      }
+      const expectedDropCurve = [
+        [10, 0],
+        [20, 0],
+        [30, 0.03],
+        [40, 0.05],
+        [50, 0.14],
+        [60, 0.2],
+        [70, 0.28],
+        [80, 0.36],
+        [90, 0.44],
+        [100, 0.52],
+      ];
+      for (const [wave, expectedChance] of expectedDropCurve) {
+        const actual = getRelicDropChance(wave);
+        softAssert(
+          Math.abs(actual - expectedChance) < 1e-9,
+          `getRelicDropChance(${wave}) expected ${expectedChance}, got ${actual}`
+        );
+      }
+
+      // 2. SaveDataV1 (awakenedCards, cardAspectChoice), CARD_AWAKENING_COST, 5 Flagships, helpers & boot gating
+      const defSave = createDefaultSave();
+      softAssert(
+        Array.isArray(defSave.awakenedCards) &&
+          defSave.awakenedCards.length === 0 &&
+          defSave.cardAspectChoice &&
+          typeof defSave.cardAspectChoice === 'object' &&
+          Object.keys(defSave.cardAspectChoice).length === 0,
+        'createDefaultSave() must initialize awakenedCards: [] and cardAspectChoice: {}'
+      );
+      softAssert(
+        CARD_AWAKENING_COST.coins === 600 &&
+          CARD_AWAKENING_COST.wood === 220 &&
+          CARD_AWAKENING_COST.stone === 220 &&
+          CARD_AWAKENING_COST.gems === 12,
+        `CARD_AWAKENING_COST expected 600/220/220/12, got ${JSON.stringify(CARD_AWAKENING_COST)}`
+      );
+
+      const expectedFlagships = [
+        { cardId: 'sun_knight', relic: 'relic_crown_of_dawn', prefix: 'asc_paladin', name: 'Dawnlight Paladin', a: 'Solar Cleave', b: 'Aegis Bastion' },
+        { cardId: 'elf_archer', relic: 'relic_starleaf_quiver', prefix: 'asc_starleaf', name: 'Starleaf Ranger', a: 'Twin-Shot Volley', b: 'Piercing Starlance' },
+        { cardId: 'spartan_captain', relic: 'relic_bronze_aegis', prefix: 'asc_strategos', name: 'Solar Strategos', a: 'Sunburst Spear', b: 'Phalanx Bulwark' },
+        { cardId: 'orc_brute', relic: 'relic_iron_war_drum', prefix: 'asc_juggernaut', name: 'Ironjaw Juggernaut', a: 'Earthshaker Slam', b: 'Bloodfury War-Chief' },
+        { cardId: 'wiz_pyro', relic: 'relic_phoenix_feather', prefix: 'asc_archmage', name: 'Archmage of the Pyre', a: 'Chain Inferno', b: 'Phoenix Nova' },
+      ];
+      softAssert(
+        JSON.stringify(AWAKENABLE_CARD_IDS) === JSON.stringify(expectedFlagships.map((f) => f.cardId)) &&
+          JSON.stringify(SAVE_AWAKENABLE_IDS) === JSON.stringify(expectedFlagships.map((f) => f.cardId)),
+        `AWAKENABLE_CARD_IDS mismatch: ${JSON.stringify(AWAKENABLE_CARD_IDS)}`
+      );
+      for (const f of expectedFlagships) {
+        const asc = CARD_DEFS[f.cardId]?.ascended;
+        softAssert(
+          Boolean(
+            asc &&
+              asc.name === f.name &&
+              asc.pairedRelicId === f.relic &&
+              asc.walkSpriteKey === `${f.prefix}_walk` &&
+              asc.attackSpriteKey === `${f.prefix}_attack` &&
+              asc.aspectA.id === 'A' &&
+              asc.aspectA.name === f.a &&
+              asc.aspectB.id === 'B' &&
+              asc.aspectB.name === f.b
+          ),
+          `CARD_DEFS.${f.cardId}.ascended mismatch: ${JSON.stringify(asc)}`
+        );
+      }
+
+      // Helper function contracts & getBootCriticalKeys gating of asc_*
+      const svAwkTest = createDefaultSave();
+      svAwkTest.unlockedCards.push('sun_knight', 'elf_archer');
+      svAwkTest.cardLevels.sun_knight = 5;
+      svAwkTest.cardLevels.elf_archer = 4;
+      svAwkTest.ownedRelics = { relic_crown_of_dawn: 1, relic_starleaf_quiver: 1 };
+      svAwkTest.resources = { coins: 600, wood: 220, stone: 220, gems: 12 };
+      softAssert(
+        canAwakenCard('sun_knight', svAwkTest).eligible === true &&
+          canAwakenCard('elf_archer', svAwkTest).eligible === false &&
+          canAwakenCard('guard', svAwkTest).eligible === false,
+        'canAwakenCard gating mismatch (Lv.5 + paired relic + resources required)'
+      );
+      svAwkTest.awakenedCards = ['sun_knight'];
+      svAwkTest.cardAspectChoice = { sun_knight: 'B' };
+      softAssert(
+        isCardAwakened('sun_knight', svAwkTest) === true &&
+          isCardAwakened('elf_archer', svAwkTest) === false &&
+          getCardAspectChoice('sun_knight', svAwkTest) === 'B' &&
+          getCardAspectChoice('elf_archer', svAwkTest) === 'A',
+        'isCardAwakened / getCardAspectChoice helper mismatch'
+      );
+      const effAwk = getEffectiveCardDisplay('sun_knight', svAwkTest);
+      const effBase = getEffectiveCardDisplay('elf_archer', svAwkTest);
+      softAssert(
+        effAwk.isAwakened === true &&
+          effAwk.name === 'Dawnlight Paladin' &&
+          effAwk.walkSpriteKey === 'asc_paladin_walk' &&
+          effAwk.attackSpriteKey === 'asc_paladin_attack' &&
+          effAwk.aspect === 'B' &&
+          effBase.isAwakened === false &&
+          effBase.name === CARD_DEFS.elf_archer.name,
+        'getEffectiveCardDisplay helper mismatch'
+      );
+
+      const defaultBootKeys = getBootCriticalKeys(createDefaultSave());
+      softAssert(
+        defaultBootKeys.every((k) => !k.startsWith('asc_')),
+        `getBootCriticalKeys(createDefaultSave()) must exclude all asc_* sprites, found: ${defaultBootKeys.filter((k) => k.startsWith('asc_')).join(', ')}`
+      );
+      const awakenedBootKeys = new Set(getBootCriticalKeys(svAwkTest));
+      softAssert(
+        awakenedBootKeys.has('asc_paladin_walk') &&
+          awakenedBootKeys.has('asc_paladin_attack') &&
+          !awakenedBootKeys.has('asc_starleaf_walk'),
+        'getBootCriticalKeys(save) must include asc_* sprites strictly for awakenedCards'
+      );
+
+      // 3. All 10 public/sprites/asc_*.webp: walk 768x128, attack 768x192, 0 VP8L, 0 strict/soft magenta leaks
+      for (const f of expectedFlagships) {
+        const specs = [
+          { key: `${f.prefix}_walk`, width: 768, height: 128, frames: 6 },
+          { key: `${f.prefix}_attack`, width: 768, height: 192, frames: 4 },
+        ];
+        for (const spec of specs) {
+          softAssert(SPRITE_KEYS.includes(spec.key), `SPRITE_KEYS missing ${spec.key}`);
+          const filePath = path.join(ROOT_DIR, 'public/sprites', `${spec.key}.webp`);
+          const buf = await fs.readFile(filePath).catch(() => null);
+          if (!softAssert(Boolean(buf && buf.length > 0), `Missing or empty sprite ${spec.key}.webp`)) continue;
+          softAssert(!buf.includes(Buffer.from('VP8L')), `${spec.key}.webp must not contain VP8L lossless chunk`);
+          const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+          softAssert(
+            info.width === spec.width && info.height === spec.height,
+            `${spec.key}.webp expected ${spec.width}x${spec.height}, got ${info.width}x${info.height}`
+          );
+          const frameW = Math.floor(info.width / spec.frames);
+          const frameCounts = new Array(spec.frames).fill(0);
+          let strictMag = 0;
+          let softPink = 0;
+          for (let y = 0; y < info.height; y++) {
+            for (let x = 0; x < info.width; x++) {
+              const p = (y * info.width + x) * 4;
+              const r = data[p];
+              const g = data[p + 1];
+              const b = data[p + 2];
+              const a = data[p + 3];
+              if (a > 20) frameCounts[Math.min(spec.frames - 1, Math.floor(x / frameW))]++;
+              if (a > 10 && r > 100 && b > 100 && g < Math.min(r, b) - 35) strictMag++;
+              if (a > 10 && r > 90 && b > 90 && g < Math.min(r, b) - 18) softPink++;
+            }
+          }
+          for (let fr = 0; fr < spec.frames; fr++) {
+            softAssert(frameCounts[fr] >= 50, `${spec.key}.webp frame ${fr} opaque pixels (${frameCounts[fr]}) < 50`);
+          }
+          softAssert(
+            strictMag === 0 && softPink === 0,
+            `${spec.key}.webp leaked magenta/soft-pink pixels (strict=${strictMag}, softPink=${softPink})`
+          );
+        }
+      }
+
+      // 4. UI / App / AssetStudio / CSS wiring & zero new backdrop-filter: blur()
+      softAssert(
+        appSrc.includes('handleAwakenCard') &&
+          appSrc.includes('handleSwitchCardAspect') &&
+          appSrc.includes('onAwakenCard={handleAwakenCard}') &&
+          appSrc.includes('onSwitchCardAspect={handleSwitchCardAspect}') &&
+          appSrc.includes('soundEngine.playAscendedAwaken()'),
+        'App.tsx must wire handleAwakenCard, handleSwitchCardAspect, and playAscendedAwaken()'
+      );
+      softAssert(
+        castleHudSrc.includes('museum-catalyst-badge') &&
+          castleHudSrc.includes('card-awakening-panel') &&
+          castleHudSrc.includes('aspect-switcher-row') &&
+          castleHudSrc.includes('is-awakened') &&
+          castleHudSrc.includes('Universal Relics (All Worlds)') &&
+          castleHudSrc.includes('onAwakenCard') &&
+          castleHudSrc.includes('onSwitchCardAspect'),
+        'CastleHUD.tsx must render .museum-catalyst-badge, .card-awakening-panel, .aspect-switcher-row, Universal Relics group, and .is-awakened frames'
+      );
+      softAssert(
+        expHudSrc.includes('nextAwakened') &&
+          expHudSrc.includes('isAwakened') &&
+          expHudSrc.includes('is-awakened') &&
+          expHudSrc.includes('awakened={nextAwakened}') &&
+          expHudSrc.includes('awakened={isAwakened}'),
+        'ExpeditionHUD.tsx must propagate awakened state and .is-awakened frames across hand and NEXT queue'
+      );
+      for (const ascId of ['asc_paladin', 'asc_starleaf', 'asc_strategos', 'asc_juggernaut', 'asc_archmage']) {
+        softAssert(studioSrc.includes(ascId), `AssetStudio.tsx Units tab missing ${ascId}`);
+      }
+      softAssert(
+        cssSrc.includes('.museum-catalyst-badge') &&
+          cssSrc.includes('.card-awakening-panel') &&
+          cssSrc.includes('.aspect-switcher-row') &&
+          cssSrc.includes('.shop-card.is-awakened') &&
+          cssSrc.includes('.mini-deck-slot.is-awakened') &&
+          cssSrc.includes('.battle-card.is-awakened') &&
+          cssSrc.includes('.card-detail-popup.is-awakened'),
+        'styles.css must define .museum-catalyst-badge, .card-awakening-panel, .aspect-switcher-row, and .is-awakened rules'
+      );
+      const blurMatches = cssSrc.match(/backdrop-filter\s*:\s*blur\(/g) ?? [];
+      softAssert(
+        blurMatches.length <= 9,
+        `styles.css must add zero new backdrop-filter: blur() rules (expected <= 9, got ${blurMatches.length})`
+      );
+
+      // Parse migration edge cases
+      const migBad = parseAndMigrateSave(
+        JSON.stringify({
+          unlockedCards: ['sun_knight', 'guard'],
+          awakenedCards: ['sun_knight', 'sun_knight', 'elf_archer', 'guard', 'bogus'],
+          cardAspectChoice: { sun_knight: 'B', elf_archer: 'C', bogus: 'A' },
+        })
+      );
+      softAssert(
+        JSON.stringify(migBad.awakenedCards) === JSON.stringify(['sun_knight']) &&
+          migBad.cardAspectChoice.sun_knight === 'B' &&
+          migBad.cardAspectChoice.elf_archer === undefined &&
+          migBad.cardAspectChoice.bogus === undefined,
+        `parseAndMigrateSave awakenedCards/cardAspectChoice sanitization mismatch: ${JSON.stringify({ awakenedCards: migBad.awakenedCards, cardAspectChoice: migBad.cardAspectChoice })}`
+      );
     });
   } finally {
     await vite.close();

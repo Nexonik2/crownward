@@ -181,15 +181,19 @@ export const CardPortrait: React.FC<{
   fluid?: boolean;
   showFactionCrest?: boolean;
   showFactionFrame?: boolean;
+  awakened?: boolean;
 }> = ({
   cardId,
   size = 52,
   fluid = false,
   showFactionCrest = false,
   showFactionFrame = false,
+  awakened = false,
 }) => {
   const def = CARD_DEFS[cardId];
   const factionDef = FACTION_DEFS[def.faction];
+  const isAwakened = Boolean(awakened && def.ascended);
+  const displayName = isAwakened && def.ascended ? def.ascended.name : def.name;
   const frameClass = showFactionFrame ? `faction-frame-${def.faction}` : '';
   const crestEl = showFactionCrest ? (
     <span
@@ -291,8 +295,10 @@ export const CardPortrait: React.FC<{
       </div>
     );
   }
-  const hasReal = Boolean(def.walkSpriteKey && spriteRegistry.get(def.walkSpriteKey));
-  const resolvedKey = hasReal ? def.walkSpriteKey! : def.fallbackWalkKey ?? def.walkSpriteKey!;
+  const targetWalkKey = isAwakened && def.ascended ? def.ascended.walkSpriteKey : def.walkSpriteKey;
+  const hasReal = Boolean(targetWalkKey && spriteRegistry.get(targetWalkKey));
+  const fallbackKey = isAwakened ? def.walkSpriteKey ?? def.fallbackWalkKey : def.fallbackWalkKey;
+  const resolvedKey = hasReal ? targetWalkKey! : fallbackKey ?? targetWalkKey!;
   return (
     <div
       className={`card-sprite-portrait ${frameClass}`}
@@ -302,9 +308,9 @@ export const CardPortrait: React.FC<{
         height: fluid ? '100%' : size,
         aspectRatio: '1 / 1',
         backgroundImage: `url(./sprites/${resolvedKey}.webp)`,
-        filter: !hasReal && def.placeholderTint ? def.placeholderTint : undefined,
+        filter: !hasReal && !isAwakened && def.placeholderTint ? def.placeholderTint : undefined,
       }}
-      aria-label={def.name}
+      aria-label={displayName}
     >
       {crestEl}
     </div>
@@ -1036,12 +1042,25 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 </div>
               )}
             </div>
-            {hud.nextCard && (
-              <div className="next-card-box" title={`Next: ${CARD_DEFS[hud.nextCard.cardId].name}`}>
-                <span className="next-label">NEXT</span>
-                <CardPortrait cardId={hud.nextCard.cardId} size={30} />
-              </div>
-            )}
+            {hud.nextCard && (() => {
+              const nextDef = CARD_DEFS[hud.nextCard.cardId];
+              const nextAwakened = Boolean(hud.nextCard.awakened && nextDef.ascended);
+              const nextDisplayName =
+                nextAwakened && nextDef.ascended ? nextDef.ascended.name : nextDef.name;
+              return (
+                <div
+                  className={`next-card-box ${nextAwakened ? 'is-awakened' : ''}`}
+                  title={`Next: ${nextDisplayName}`}
+                >
+                  <span className="next-label">NEXT</span>
+                  <CardPortrait
+                    cardId={hud.nextCard.cardId}
+                    size={30}
+                    awakened={nextAwakened}
+                  />
+                </div>
+              );
+            })()}
           </div>
 
           {/* 4-Card Cycling Hand + Commander Skill */}
@@ -1051,6 +1070,9 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 const firstAffordableIdx = hud.hand.findIndex((h) => h.affordable);
                 return hud.hand.map((item, idx) => {
                   const def = CARD_DEFS[item.cardId];
+                  const isAwakened = Boolean(item.awakened && def.ascended);
+                  const displayName =
+                    isAwakened && def.ascended ? def.ascended.name : def.name;
                   const isSelected = hud.selectedHandIndex === idx;
                   const isDragging = hud.draggingHandIndex === idx;
                   const isTutorialFocus =
@@ -1075,7 +1097,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                         isSelected ? 'selected' : ''
                       } ${isDragging ? 'dragging' : ''} ${
                         isTutorialFocus ? 'is-tutorial-focus' : ''
-                      }`}
+                      } ${isAwakened ? 'is-awakened' : ''}`}
                       style={{ '--card-accent': FACTION_DEFS[def.faction].accentColor } as React.CSSProperties}
                       onPointerDown={(e) => {
                         if (e.isPrimary === false || dragRef.current !== null) return;
@@ -1105,9 +1127,16 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                         {badgeText}
                       </span>
                       <div className="battle-card-portrait-wrap">
-                        <CardPortrait cardId={item.cardId} size={72} fluid />
+                        <CardPortrait
+                          cardId={item.cardId}
+                          size={72}
+                          fluid
+                          awakened={isAwakened}
+                        />
                       </div>
-                      <span className="battle-card-name">{def.name}</span>
+                      <span className="battle-card-name">
+                        {isAwakened ? `✦ ${displayName}` : displayName}
+                      </span>
                     </button>
                   );
                 });

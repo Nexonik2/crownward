@@ -175,7 +175,11 @@ function chromaKeyMagenta2px(buf, width, height, channels) {
  * Inspect processed 256x256 buffer to measure platform bounds, open sky clearance,
  * and clean Commander foot anchor.
  */
-function inspectKeepMetrics(buf, width, height) {
+function inspectKeepMetrics(buf, width, height, opts = {}) {
+  const lumThreshold = opts.lumThreshold ?? 170;
+  const minLumThreshold = opts.minLumThreshold ?? 135;
+  const brightFrac = opts.brightFrac ?? 0.8;
+  const stopMinLum = opts.stopMinLum ?? 125;
   let magentaCount = 0;
   let minX = width;
   let maxX = -1;
@@ -238,10 +242,10 @@ function inspectKeepMetrics(buf, width, height) {
       const a = buf[i + 3];
       const lum = (buf[i] + buf[i + 1] + buf[i + 2]) / 3;
       totalSamples++;
-      if (a > 200 && lum > 170) brightCount++;
+      if (a > 200 && lum > lumThreshold) brightCount++;
       if (lum < minLum) minLum = lum;
     }
-    const isFloorRow = brightCount / totalSamples >= 0.8 && minLum >= 135;
+    const isFloorRow = brightCount / totalSamples >= brightFrac && minLum >= minLumThreshold;
     if (terraceStart === -1) {
       if (isFloorRow) {
         terraceStart = y;
@@ -253,7 +257,7 @@ function inspectKeepMetrics(buf, width, height) {
       darkRun = 0;
     } else {
       darkRun++;
-      if (y - terraceStart >= 30 && (minLum < 125 || darkRun >= 2)) {
+      if (y - terraceStart >= 30 && (minLum < stopMinLum || darkRun >= 2)) {
         // Hit front parapet outline / drop-off
         break;
       }
@@ -304,9 +308,11 @@ function inspectKeepMetrics(buf, width, height) {
   };
 }
 
-async function processBattleKeep(tier) {
-  const srcPath = path.join(RAW_DIR, `battle_keep_lv${tier}.png`);
-  const outPath = path.join(OUT_DIR, `battle_keep_lv${tier}.webp`);
+const FACTION_BATTLE_KEEPS = ['sylvan', 'solar', 'orcs', 'pyre'];
+
+async function processBattleKeepFile(srcName, outName, targetW, inspectOpts) {
+  const srcPath = path.join(RAW_DIR, srcName);
+  const outPath = path.join(OUT_DIR, outName);
 
   const { data, info } = await sharp(srcPath)
     .ensureAlpha()
@@ -355,8 +361,7 @@ async function processBattleKeep(tier) {
   }
   const bastionCentroidLocalX = cntX > 0 ? sumX / cntX : fw / 2;
 
-  // Scale to progressive tier width while fitting inside MAX_W x MAX_H
-  const targetW = TIER_TARGET_W[tier] ?? MAX_W;
+  // Scale to target width while fitting inside MAX_W x MAX_H
   const scale = Math.min(targetW / fw, MAX_W / fw, MAX_H / fh);
   const rw = Math.max(1, Math.round(fw * scale));
   const rh = Math.max(1, Math.round(fh * scale));
@@ -380,42 +385,62 @@ async function processBattleKeep(tier) {
     },
   })
     .composite([{ input: croppedPng, left, top }])
-    .webp({ quality: 92, alphaQuality: 96 })
+    .webp({ quality: 92, alphaQuality: 100, smartSubsample: true, effort: 6 })
     .toFile(outPath);
 
-  // Read back final .webp from disk to verify lossless pixel guarantees
+  // Read back final .webp from disk to verify pixel guarantees
   const outRaw = await sharp(outPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const outBuf = Buffer.from(outRaw.data);
 
-  // If WebP lossy compression nudged any fringe pixel into magenta-strict, clean & re-save lossless/near-lossless
+  // If WebP lossy compression nudged any fringe pixel into magenta-strict or soft-pink, clean & re-save VP8X
   let postMagenta = 0;
   for (let i = 0; i < outRaw.info.width * outRaw.info.height; i++) {
     const p = i * 4;
-    if (outBuf[p + 3] > 10 && isMagentaStrict(outBuf[p], outBuf[p + 1], outBuf[p + 2])) {
+    const a = outBuf[p + 3];
+    const r = outBuf[p];
+    const g = outBuf[p + 1];
+    const b = outBuf[p + 2];
+    if (a > 10 && (isMagentaStrict(r, g, b) || (r > 85 && b > 85 && g < Math.min(r, b) - 14))) {
       postMagenta++;
     }
   }
   if (postMagenta > 0) {
     for (let i = 0; i < outRaw.info.width * outRaw.info.height; i++) {
       const p = i * 4;
-      if (outBuf[p + 3] > 10 && isMagentaStrict(outBuf[p], outBuf[p + 1], outBuf[p + 2])) {
-        const cap = Math.min(255, outBuf[p + 1] + 14);
-        outBuf[p] = Math.min(outBuf[p], cap);
-        outBuf[p + 2] = Math.min(outBuf[p + 2], cap);
-        if (outBuf[p + 3] < 90) outBuf[p + 3] = 0;
+      const a = outBuf[p + 3];
+      if (a === 0) {
+        outBuf[p] = 0;
+        outBuf[p + 1] = 0;
+        outBuf[p + 2] = 0;
+        continue;
+      }
+      const r = outBuf[p];
+      const g = outBuf[p + 1];
+      const b = outBuf[p + 2];
+      if (a > 10 && (isMagentaStrict(r, g, b) || (r > 70 && b > 60 && g < Math.min(r, b) - 10))) {
+        outBuf[p + 2] = Math.min(b, Math.max(0, Math.min(64, g - 14)));
+        if (r > 170 && g < 95) {
+          outBuf[p] = Math.min(r, Math.max(0, g + 18));
+        }
+        if (a < 90) {
+          outBuf[p] = 0;
+          outBuf[p + 1] = 0;
+          outBuf[p + 2] = 0;
+          outBuf[p + 3] = 0;
+        }
       }
     }
     await sharp(outBuf, { raw: { width: CANVAS_SIZE, height: CANVAS_SIZE, channels: 4 } })
-      .webp({ lossless: true })
+      .webp({ quality: 92, alphaQuality: 100, smartSubsample: false, effort: 6 })
       .toFile(outPath);
   }
 
   const verifiedRaw = await sharp(outPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const metrics = inspectKeepMetrics(verifiedRaw.data, verifiedRaw.info.width, verifiedRaw.info.height);
+  const metrics = inspectKeepMetrics(verifiedRaw.data, verifiedRaw.info.width, verifiedRaw.info.height, inspectOpts);
   const stat = await fs.stat(outPath);
 
   console.log(
-    `battle_keep_lv${tier}.webp (${(stat.size / 1024).toFixed(1)} KB, ${verifiedRaw.info.width}x${verifiedRaw.info.height}) ` +
+    `${outName} (${(stat.size / 1024).toFixed(1)} KB, ${verifiedRaw.info.width}x${verifiedRaw.info.height}) ` +
       `bounds=${metrics.width}x${metrics.height} centerX=${metrics.centerX} skyTopY=${metrics.centerTopY} ` +
       `terrace=[${metrics.terraceStart}..${metrics.terraceEnd}] (${metrics.terraceDepth}px) ` +
       `foot=(${metrics.normX}, ${metrics.normFootY}) [px y=${metrics.rawFootY}, below=${metrics.stoneBelowFootPx}px] ` +
@@ -423,14 +448,43 @@ async function processBattleKeep(tier) {
       `sky72Alpha=${metrics.openSkyAbove72Alpha} magenta=${metrics.magentaCount}`
   );
 
-  return { tier, ...metrics };
+  return metrics;
+}
+
+function validateKeepMetrics(label, r) {
+  if (r.magentaCount > 0) {
+    throw new Error(`${label} still has ${r.magentaCount} magenta pixels`);
+  }
+  if (
+    r.support.left40 <= 24 ||
+    r.support.left20 <= 24 ||
+    r.support.mid <= 24 ||
+    r.support.right20 <= 24 ||
+    r.support.right40 <= 24
+  ) {
+    throw new Error(`${label} failed opaque stone support check at foot anchor`);
+  }
+  if (r.terraceDepth < 32) {
+    throw new Error(`${label} terraceDepth ${r.terraceDepth}px < 32px`);
+  }
+  if (r.stoneBelowFootPx < 16) {
+    throw new Error(`${label} stoneBelowFootPx ${r.stoneBelowFootPx}px < 16px`);
+  }
+  if (r.openSkyAbove72Alpha > 0 || r.skyClearancePx < 72) {
+    throw new Error(`${label} failed >=72px open sky clearance above center`);
+  }
 }
 
 async function main() {
   await fs.mkdir(OUT_DIR, { recursive: true });
   const results = [];
   for (const tier of [1, 2, 3, 4, 5]) {
-    results.push(await processBattleKeep(tier));
+    const metrics = await processBattleKeepFile(
+      `battle_keep_lv${tier}.png`,
+      `battle_keep_lv${tier}.webp`,
+      TIER_TARGET_W[tier] ?? MAX_W
+    );
+    results.push({ tier, ...metrics });
   }
 
   // Validate progressive widths & invariants
@@ -442,32 +496,38 @@ async function main() {
     }
   }
   for (const r of results) {
-    if (r.magentaCount > 0) {
-      throw new Error(`battle_keep_lv${r.tier}.webp still has ${r.magentaCount} magenta pixels`);
+    validateKeepMetrics(`battle_keep_lv${r.tier}.webp`, r);
+  }
+
+  const factionResults = [];
+  for (const faction of FACTION_BATTLE_KEEPS) {
+    const srcName = `battle_keep_${faction}.png`;
+    try {
+      await fs.access(path.join(RAW_DIR, srcName));
+    } catch {
+      console.warn(`[warn] Skipping missing faction keep raw file ${srcName}`);
+      continue;
     }
-    if (
-      r.support.left40 <= 24 ||
-      r.support.left20 <= 24 ||
-      r.support.mid <= 24 ||
-      r.support.right20 <= 24 ||
-      r.support.right40 <= 24
-    ) {
-      throw new Error(`battle_keep_lv${r.tier}.webp failed opaque stone support check at foot anchor`);
-    }
-    if (r.terraceDepth < 32) {
-      throw new Error(`battle_keep_lv${r.tier}.webp terraceDepth ${r.terraceDepth}px < 32px`);
-    }
-    if (r.stoneBelowFootPx < 16) {
-      throw new Error(`battle_keep_lv${r.tier}.webp stoneBelowFootPx ${r.stoneBelowFootPx}px < 16px`);
-    }
-    if (r.openSkyAbove72Alpha > 0 || r.skyClearancePx < 72) {
-      throw new Error(`battle_keep_lv${r.tier}.webp failed >=72px open sky clearance above center`);
-    }
+    const metrics = await processBattleKeepFile(
+      srcName,
+      `battle_keep_${faction}.webp`,
+      TIER_TARGET_W[4],
+      { lumThreshold: 145, minLumThreshold: 118, brightFrac: 0.62, stopMinLum: 112 }
+    );
+    validateKeepMetrics(`battle_keep_${faction}.webp`, metrics);
+    factionResults.push({ faction, ...metrics });
   }
 
   console.log('\nBATTLE_KEEP_PLATFORM_ANCHORS:');
   for (const r of results) {
     console.log(`  ${r.tier}: { normX: ${r.normX}, normFootY: ${r.normFootY} },`);
+  }
+
+  if (factionResults.length > 0) {
+    console.log('\nFACTION_BATTLE_KEEP_ANCHORS:');
+    for (const r of factionResults) {
+      console.log(`  ${r.faction}: { normX: ${r.normX}, normFootY: ${r.normFootY} },`);
+    }
   }
 }
 

@@ -1,5 +1,6 @@
 import {
   advanceWalkState,
+  AttackAnimStyle,
   BOSS_WALK_ANIM,
   clearTintedSheetCache,
   drawAnimatedAttackSprite,
@@ -39,11 +40,14 @@ import {
   EnemyType,
   EXPEDITIONS,
   ExpeditionDef,
+  FACTION_BATTLE_KEEP_ANCHORS,
   generateLaneWave,
   GeneratedLaneWave,
   getBattleKeepSpriteKey,
+  getCardAspectChoice,
   getCardStatsAtLevel,
   getCastleBuildingSpriteKey,
+  getEffectiveCardDisplay,
   getEnemyGateSpriteKey,
   getMaxDecreeRarityForKeepLevel,
   getOverflowGrantReward,
@@ -52,6 +56,7 @@ import {
   getRelicDropChance,
   getRelicsForWorld,
   getWaveTier,
+  isCardAwakened,
   LaneSpawnCluster,
   MAX_PERK_LEVEL,
   mixHash,
@@ -204,6 +209,32 @@ export function getUnitAttackSound(u: {
 export type ExpeditionPhase = 'wave' | 'wave_clear' | 'perk_draft' | 'victory' | 'defeat';
 export type Team = 'player' | 'enemy';
 
+export const SPELL_TRAVEL_DELAYS: Record<string, number> = {
+  arrow_rain: 0.30,
+  elf_volley: 0.35,
+  barrel_roll: 0.55,
+  wiz_fireball: 1.20,
+  frost_nova: 0.00,
+  spartan_flare: 0.00,
+};
+
+interface PendingSpellImpact {
+  cardId: CardId;
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  cardLv: number;
+  powerMult: number;
+  delay: number;
+  totalDelay: number;
+  isEcho: boolean;
+  freezeDuration: number;
+  slowDuration: number;
+  slowFactor: number;
+  lensLv: number;
+}
+
 export interface PerkChoiceWithImpact {
   perk: PerkDef;
   rolledRarity: PerkRarity;
@@ -237,6 +268,8 @@ export interface HandCardSnapshot {
   level: number;
   manaCost: number;
   affordable: boolean;
+  awakened?: boolean;
+  aspect?: 'A' | 'B';
 }
 
 export interface ExpeditionHudSnapshot {
@@ -371,6 +404,10 @@ export function collectArenaOutlineSpecs(
     add(def.attackSpriteKey, 'player');
     add(def.fallbackWalkKey, 'player');
     add(def.fallbackAttackKey, 'player');
+    if (save.awakenedCards?.includes(cid) && def.ascended) {
+      add(def.ascended.walkSpriteKey, 'player');
+      add(def.ascended.attackSpriteKey, 'player');
+    }
   }
 
   const profile = BIOME_ENEMY_PROFILES[expeditionId];
@@ -427,6 +464,9 @@ interface BattleUnit {
   hasteTimer: number;
   oracleHasteTimer: number;
   drumHasteTimer?: number;
+  juggernautAuraTimer?: number;
+  isAwakened?: boolean;
+  ascendedAspect?: 'A' | 'B';
   markStacks: number;
   elfFirstMarkUsed?: boolean;
   arcaneCharges: number;
@@ -527,7 +567,8 @@ type ProjectileStyle =
   | 'ember_bolt'
   | 'arcane_bolt'
   | 'enemy_bolt'
-  | 'piercing_bolt';
+  | 'piercing_bolt'
+  | 'star_bolt';
 
 interface Projectile {
   team: Team;
@@ -546,6 +587,8 @@ interface Projectile {
   attackerId?: number;
   isPiercing?: boolean;
   pierceMult?: number;
+  pierceCap?: number;
+  isEmpoweredPyro?: boolean;
   isHeal?: boolean;
   isProc?: boolean;
   isPhantomProc?: boolean;
@@ -584,6 +627,8 @@ interface DropVfx {
   duration: number;
   spin: number;
   scale: number;
+  shadowRadius?: number;
+  showShadow?: boolean;
 }
 
 interface FrostShardVfx {
@@ -632,6 +677,18 @@ interface StarburstEffect {
   color: string;
   rays: number;
   rotation: number;
+}
+
+interface VictoryHopUnit {
+  x: number;
+  y: number;
+  drawSize: number;
+  spriteKey: string;
+  fallbackKey: string;
+  facingLeft: boolean;
+  life: number;
+  maxLife: number;
+  bouncePhase: number;
 }
 
 interface PendingSpawn {
@@ -762,8 +819,8 @@ export function getBattleKeepDrawBox(scale = 1): {
   drawW: number;
   drawH: number;
 } {
-  const drawW = 204 * scale;
-  const drawH = 204 * scale;
+  const drawW = 224 * scale;
+  const drawH = 224 * scale;
   return {
     drawX: KEEP_X - drawW / 2,
     drawY: KEEP_Y + 68 - drawH,
@@ -772,14 +829,43 @@ export function getBattleKeepDrawBox(scale = 1): {
   };
 }
 
-export function getCommanderAnchorPos(keepLevel: number, scale = 1): { x: number; footY: number } {
+export function getCommanderAnchorPos(
+  keepLevel: number,
+  scale = 1,
+  commanderFaction?: FactionId
+): { x: number; footY: number } {
   const clamped = Math.max(1, Math.min(5, Math.floor(keepLevel))) as 1 | 2 | 3 | 4 | 5;
   const { drawX, drawY, drawW, drawH } = getBattleKeepDrawBox(scale);
-  const anchor = BATTLE_KEEP_PLATFORM_ANCHORS[clamped];
+  const factionAnchor =
+    commanderFaction && commanderFaction !== 'crownward'
+      ? FACTION_BATTLE_KEEP_ANCHORS[commanderFaction]
+      : undefined;
+  const anchor = factionAnchor ?? BATTLE_KEEP_PLATFORM_ANCHORS[clamped];
   return {
     x: drawX + drawW * anchor.normX,
     footY: drawY + drawH * anchor.normFootY,
   };
+}
+
+function resolveUnitAttackStyle(u: BattleUnit): AttackAnimStyle {
+  if (u.isHealer || u.faction === 'pyre' || u.cardId === 'spartan_oracle') {
+    return 'caster';
+  }
+  if (
+    u.cardId === 'spartan_ballista' ||
+    u.cardId === 'spartan_chariot' ||
+    u.cardId === 'orc_bombardier' ||
+    u.isBoss ||
+    u.cardId === 'elf_treant' ||
+    u.cardId === 'wiz_golem' ||
+    u.cardId === 'warlord'
+  ) {
+    return 'siege';
+  }
+  if (u.isRanged) {
+    return 'ranged';
+  }
+  return 'melee';
 }
 
 export type BattleLayoutMode =
@@ -1027,6 +1113,8 @@ export class ExpeditionEngine {
   private monarchAtkCd = 0;
   private monarchAttackAnim = 0;
   private monarchFacingLeft = false;
+  private keepRecoil = 0;
+  private turretRecoil: [number, number] = [0, 0];
   private skill1Cd = 0;
   private skill1MaxCd = 7;
   private turretCds: [number, number] = [0.6, 0.9];
@@ -1049,12 +1137,27 @@ export class ExpeditionEngine {
     rightEdgeFade: CanvasGradient;
   } | null = null;
   private koUnits: KOUnit[] = [];
+  private victoryHopUnits: VictoryHopUnit[] = [];
   private projectiles: Projectile[] = [];
   private particles: Particle[] = [];
   private rings: RingEffect[] = [];
   private starbursts: StarburstEffect[] = [];
+  private particlePool: Particle[] = [];
+  private ringPool: RingEffect[] = [];
+  private starburstPool: StarburstEffect[] = [];
+  private readonly maxActiveParticles = 240;
+  private readonly maxActiveRings = 48;
+  private readonly maxActiveStarbursts = 48;
   private dropVfx: DropVfx[] = [];
   private frostShards: FrostShardVfx[] = [];
+  private vfxRngState = 0x9e3779b9;
+
+  private vfxRand(): number {
+    let t = (this.vfxRngState += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
 
   private ownedPerks = new Map<string, number>();
   private discoveredAscendedSet = new Set<string>();
@@ -1067,6 +1170,7 @@ export class ExpeditionEngine {
     y: number;
     stats: ReturnType<typeof getCardStatsAtLevel>;
   }> = [];
+  private pendingSpellImpacts: PendingSpellImpact[] = [];
   private supernovaConfluxCd = 0;
   private humanCardsPlayedForJudgment = 0;
   private spellsCastForBladeSwarm = 0;
@@ -1279,6 +1383,35 @@ export class ExpeditionEngine {
   private getSatchelMult(): number {
     const lv = this.getRelicLevel('relic_goblin_satchel');
     return [1, 1.12, 1.22, 1.35][Math.min(3, lv)];
+  }
+
+  private getCrownOfDawnMult(): number {
+    const lv = this.getRelicLevel('relic_crown_of_dawn');
+    return [1, 1.08, 1.14, 1.22][Math.min(3, lv)];
+  }
+
+  private healAlliedUnit(ally: BattleUnit, rawHealAmount: number): number {
+    if (ally.hp <= 0 || rawHealAmount <= 0) return 0;
+    const amt = rawHealAmount * this.getCrownOfDawnMult();
+    const prev = ally.hp;
+    ally.hp = Math.min(ally.maxHp, ally.hp + amt);
+    return ally.hp - prev;
+  }
+
+  private grantAlliedShield(
+    ally: BattleUnit,
+    rawShieldAmount: number,
+    opts?: { cap?: number }
+  ): void {
+    if (ally.hp <= 0 || rawShieldAmount <= 0) return;
+    const scaled = Math.round(rawShieldAmount * this.getCrownOfDawnMult());
+    if (scaled <= 0) return;
+    const cap =
+      opts?.cap !== undefined
+        ? Math.max(ally.maxShieldHp, opts.cap)
+        : Math.max(ally.maxShieldHp, scaled);
+    ally.maxShieldHp = cap;
+    ally.shieldHp = Math.min(cap, ally.shieldHp + scaled);
   }
 
   private consumeUnbankedDelta(): Resources {
@@ -1524,6 +1657,9 @@ export class ExpeditionEngine {
     this.unitById.clear();
     this.renderSortedUnits.length = 0;
     this.phalanxUpdateTimer = 0;
+    this.keepRecoil = 0;
+    this.turretRecoil = [0, 0];
+    this.victoryHopUnits = [];
     this.projectiles = [];
     this.koUnits = [];
     this.bannerZones = [];
@@ -1540,6 +1676,7 @@ export class ExpeditionEngine {
     this.cardsPlayedForDiscount = 0;
     this.spellsCastForWeaver = 0;
     this.pendingEchoSpells = [];
+    this.pendingSpellImpacts = [];
     this.supernovaConfluxCd = 0;
     this.humanCardsPlayedForJudgment = 0;
     this.spellsCastForBladeSwarm = 0;
@@ -2136,7 +2273,7 @@ export class ExpeditionEngine {
           const ally = this.playerUnits[i];
           if (ally.hp <= 0 || ally.faction !== 'crownward') continue;
           if (Math.hypot(ally.x - px, ally.y - py) <= 160) {
-            ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.12);
+            this.healAlliedUnit(ally, ally.maxHp * 0.12);
           }
         }
       }
@@ -2204,14 +2341,120 @@ export class ExpeditionEngine {
       }
     }
 
-    soundEngine.playSpellCast(cardId);
+    soundEngine.playSpellWindup(cardId, this.battleSpeed);
+
+    const delay = SPELL_TRAVEL_DELAYS[cardId] ?? 0;
+    const impact: PendingSpellImpact = {
+      cardId,
+      x,
+      y,
+      radius,
+      damage,
+      cardLv,
+      powerMult,
+      delay,
+      totalDelay: delay,
+      isEcho,
+      freezeDuration: stats.freezeDuration,
+      slowDuration: def.spellSlowDuration ?? (cardId === 'arrow_rain' ? 3.5 : 3),
+      slowFactor: def.spellSlowFactor ?? (cardId === 'arrow_rain' ? 0.42 : 0.55),
+      lensLv,
+    };
+
+    if (delay <= 0) {
+      this.resolveSpellImpact(impact);
+      return;
+    }
+
+    this.pendingSpellImpacts.push(impact);
+
+    if (cardId === 'wiz_fireball') {
+      this.spawnDropVfx('meteor', x, y, {
+        duration: delay,
+        startX: x - 210,
+        startY: y - 620,
+        showShadow: true,
+        shadowRadius: radius * 0.45,
+      });
+    } else if (cardId === 'barrel_roll') {
+      this.spawnDropVfx('keg', x, y, {
+        duration: delay,
+        showShadow: true,
+        shadowRadius: 34,
+      });
+    } else if (cardId === 'elf_volley') {
+      for (let i = 0; i < 12; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = Math.random() * radius * 0.85;
+        const tx = x + Math.cos(ang) * r;
+        const ty = y + Math.sin(ang) * r;
+        this.projectiles.push({
+          team: 'player',
+          x: tx - 40,
+          y: ty - 280,
+          startX: tx - 40,
+          startY: ty - 280,
+          targetX: tx,
+          targetY: ty,
+          kind: 'arrow',
+          style: 'star_bolt',
+          progress: 0,
+          duration: delay * (0.72 + Math.random() * 0.24),
+          damage: 0,
+          slowFactor: 0,
+          slowDuration: 0,
+          splashRadius: 0,
+        });
+      }
+    } else {
+      for (let i = 0; i < 12; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = Math.random() * radius * 0.85;
+        const tx = x + Math.cos(ang) * r;
+        const ty = y + Math.sin(ang) * r;
+        this.projectiles.push({
+          team: 'player',
+          x: tx,
+          y: ty - 260,
+          startX: tx,
+          startY: ty - 260,
+          targetX: tx,
+          targetY: ty,
+          kind: 'arrow',
+          style: 'arrow',
+          progress: 0,
+          duration: delay * (0.72 + Math.random() * 0.24),
+          damage: 0,
+          slowFactor: 0,
+          slowDuration: 0,
+          splashRadius: 0,
+        });
+      }
+    }
+  }
+
+  private resolveSpellImpact(impact: PendingSpellImpact): void {
+    const {
+      cardId,
+      x,
+      y,
+      radius,
+      damage,
+      cardLv,
+      powerMult,
+      freezeDuration,
+      slowDuration,
+      slowFactor,
+      lensLv,
+    } = impact;
+
+    soundEngine.playSpellImpact(cardId);
     if (cardId === 'frost_nova') {
       this.spawnRing(x, y, radius, '#6ce2ff', 6);
       this.spawnStarburst(x, y, radius * 0.72, '#c8f6ff', 10);
       this.spawnFrostBurst(x, y, radius);
       this.triggerShake(0.16, 5);
     } else if (cardId === 'wiz_fireball') {
-      this.spawnDropVfx('meteor', x, y);
       this.spawnRing(x, y, radius, '#ff8a42', 6);
       this.spawnStarburst(x, y, radius * 0.85, '#ffe082', 12);
       this.triggerShake(0.22, 6);
@@ -2230,9 +2473,9 @@ export class ExpeditionEngine {
       this.spawnStarburst(x, y, radius * 0.9, '#fff7c2', 12);
       this.triggerShake(0.18, 5);
     } else if (cardId === 'barrel_roll') {
-      this.spawnDropVfx('keg', x, y);
       this.spawnRing(x, y, radius, '#ff9f43', 5);
       this.spawnStarburst(x, y, radius * 0.75, '#ffe694', 10);
+      this.triggerShake(0.16, 4.5);
       const gobStats = getCardStatsAtLevel('goblin_swarm', this.save.cardLevels.goblin_swarm ?? 1);
       const lockedLane = this.currentWave?.lockedLane ?? null;
       const gobLane: 0 | 1 = lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : x < 420 ? 0 : 1;
@@ -2249,29 +2492,11 @@ export class ExpeditionEngine {
         },
         true
       );
+    } else if (cardId === 'elf_volley') {
+      this.spawnRing(x, y, radius, '#4fd18a', 5);
+      this.spawnStarburst(x, y, radius * 0.65, '#9effd6', 10);
     } else {
-      this.spawnRing(x, y, radius, cardId === 'elf_volley' ? '#4fd18a' : '#73f09b', 5);
-      for (let i = 0; i < 12; i++) {
-        const ang = Math.random() * Math.PI * 2;
-        const r = Math.random() * radius * 0.85;
-        this.projectiles.push({
-          team: 'player',
-          x: x + Math.cos(ang) * r,
-          y: y + Math.sin(ang) * r - 240,
-          startX: x + Math.cos(ang) * r,
-          startY: y + Math.sin(ang) * r - 240,
-          targetX: x + Math.cos(ang) * r,
-          targetY: y + Math.sin(ang) * r,
-          kind: 'arrow',
-          style: 'arrow',
-          progress: 0,
-          duration: 0.22 + Math.random() * 0.14,
-          damage: 0,
-          slowFactor: 0,
-          slowDuration: 0,
-          splashRadius: 0,
-        });
-      }
+      this.spawnRing(x, y, radius, '#73f09b', 5);
     }
 
     const spellDmgType: DamageSoundType =
@@ -2300,17 +2525,17 @@ export class ExpeditionEngine {
         }
         if (cardId === 'frost_nova') {
           const spireFrost = this.save.castleLevels.spire >= 5 ? 0.5 : 0;
-          u.stunTimer = Math.max(u.stunTimer, stats.freezeDuration + spireFrost);
-          u.slowTimer = Math.max(u.slowTimer, def.spellSlowDuration ?? 3);
-          u.slowFactor = Math.max(u.slowFactor, def.spellSlowFactor ?? 0.55);
+          u.stunTimer = Math.max(u.stunTimer, freezeDuration + spireFrost);
+          u.slowTimer = Math.max(u.slowTimer, slowDuration);
+          u.slowFactor = Math.max(u.slowFactor, slowFactor);
         } else if (cardId === 'spartan_flare') {
           u.stunTimer = Math.max(u.stunTimer, cardLv >= 3 ? 2.4 : 1.6);
           u.shatterTimer = Math.max(u.shatterTimer, 4.0);
         } else if (cardId === 'elf_volley') {
           u.markStacks = Math.min(3, u.markStacks + (cardLv >= 3 ? 3 : 2));
         } else if (cardId === 'arrow_rain') {
-          u.slowTimer = Math.max(u.slowTimer, def.spellSlowDuration ?? 3.5);
-          u.slowFactor = Math.max(u.slowFactor, def.spellSlowFactor ?? 0.42);
+          u.slowTimer = Math.max(u.slowTimer, slowDuration);
+          u.slowFactor = Math.max(u.slowFactor, slowFactor);
         }
       }
     }
@@ -2515,6 +2740,17 @@ export class ExpeditionEngine {
     const splashMult = grimgutHeavy ? 1.2 : 1;
     const kbMult = grimgutHeavy ? 1.2 : 1;
 
+    const isAwakened = isCardAwakened(cardId, this.save);
+    const aspect = getCardAspectChoice(cardId, this.save);
+    const crownDawnMult = this.getCrownOfDawnMult();
+    const bastionBonusPct = isAwakened && cardId === 'sun_knight' && aspect === 'B' ? 0.3 : 0;
+    const paladinCleaveBonus = isAwakened && cardId === 'sun_knight' && aspect === 'A' ? 24 : 0;
+    const spawnWithRampage = isAwakened && cardId === 'orc_brute' && aspect === 'B';
+    const awakenedWalkKey =
+      isAwakened && def.ascended ? def.ascended.walkSpriteKey : undefined;
+    const awakenedAtkKey =
+      isAwakened && def.ascended ? def.ascended.attackSpriteKey : undefined;
+
     const lockedLane = this.currentWave?.lockedLane ?? null;
     const effectiveLane: 0 | 1 =
       lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : lane;
@@ -2545,10 +2781,14 @@ export class ExpeditionEngine {
             ? Math.max(minSpawnY, KEEP_FOOTPRINT.minY - 4)
             : Math.min(DEPLOY_MAX_Y, KEEP_FOOTPRINT.maxY + 4);
       }
-      const maxHp = Math.round(stats.hp * wcMult * hpPerk);
-      const damage = Math.round(stats.damage * wcMult * dmgPerk);
+      const baseHp = Math.round(stats.hp * wcMult * hpPerk);
+      const maxHp = isAwakened ? Math.round(baseHp * 1.14) : baseHp;
+      const baseDmg = Math.round(stats.damage * wcMult * dmgPerk);
+      const damage = isAwakened ? Math.round(baseDmg * 1.12) : baseDmg;
       const maxShieldHp = Math.round(
-        maxHp * (frostShieldPct + aegisPct * medicShieldMult) * cwMasteryShieldMult
+        (maxHp * (frostShieldPct + aegisPct * medicShieldMult) * cwMasteryShieldMult +
+          maxHp * bastionBonusPct) *
+          crownDawnMult
       );
 
       const unit: BattleUnit = {
@@ -2567,12 +2807,15 @@ export class ExpeditionEngine {
         shieldHp: maxShieldHp,
         maxShieldHp,
         outOfCombatTimer: 0,
-        rampageStacks: 0,
-        rampageTimer: 0,
+        rampageStacks: spawnWithRampage ? 1 : 0,
+        rampageTimer: spawnWithRampage ? 5.5 : 0,
         rampageHealCd: 0,
         hasteTimer: 0,
         oracleHasteTimer: 0,
         drumHasteTimer: 0,
+        juggernautAuraTimer: 0,
+        isAwakened,
+        ascendedAspect: isAwakened ? aspect : undefined,
         markStacks: 0,
         arcaneCharges:
           def.faction === 'pyre' ? (this.isFactionMasteryLv3Active('pyre') ? 2 : 1) : 0,
@@ -2599,12 +2842,13 @@ export class ExpeditionEngine {
         attackCooldown: Math.max(0.28, stats.attackCooldown / atkSpdMult),
         mass: def.mass * (isHeavy && this.getPerkLevel('role_juggernaut') > 0 ? 1.4 : 1),
         radius: def.radius,
-        drawSize: def.drawSize,
-        splashRadius: Math.round(
-          stats.splashRadius *
-            splashMult *
-            (def.isSapper ? 1 + 0.25 * this.getPerkLevel('orc_volatile_kegs') : 1)
-        ),
+        drawSize: def.drawSize + (isAwakened ? 6 : 0),
+        splashRadius:
+          Math.round(
+            stats.splashRadius *
+              splashMult *
+              (def.isSapper ? 1 + 0.25 * this.getPerkLevel('orc_volatile_kegs') : 1)
+          ) + paladinCleaveBonus,
         knockbackForce: Math.round(
           stats.knockbackForce *
             kbMult *
@@ -2624,8 +2868,8 @@ export class ExpeditionEngine {
         ignoresRiver: Boolean(def.ignoresRiver),
         isPiercing: Boolean(def.isPiercing),
         targetGateOnly: Boolean(def.targetGateOnly),
-        walkSpriteKey: def.walkSpriteKey ?? 'unit_guard_walk',
-        attackSpriteKey: def.attackSpriteKey ?? 'unit_guard_attack',
+        walkSpriteKey: awakenedWalkKey ?? def.walkSpriteKey ?? 'unit_guard_walk',
+        attackSpriteKey: awakenedAtkKey ?? def.attackSpriteKey ?? 'unit_guard_attack',
         fallbackWalkKey: def.fallbackWalkKey ?? 'unit_guard_walk',
         fallbackAttackKey: def.fallbackAttackKey ?? 'unit_guard_attack',
         placeholderTint: def.placeholderTint,
@@ -2801,11 +3045,13 @@ export class ExpeditionEngine {
     };
     this.units.push(enemyUnit);
     this.registerUnitInCaches(enemyUnit);
+    this.spawnDustBurst(sx, sy + 6, 4, '#d7ccc8');
   }
 
   private getCommanderWorldPos(): { x: number; footY: number } {
     const keepScale = isCompactBattleViewport(this.viewportW, this.viewportH) ? 1.18 : 1.0;
-    return getCommanderAnchorPos(this.save.castleLevels.keep, keepScale);
+    const cmdFaction = COMMANDER_DEFS[this.activeCommander]?.factionId;
+    return getCommanderAnchorPos(this.save.castleLevels.keep, keepScale, cmdFaction);
   }
 
   public triggerSkill1(): void {
@@ -2863,6 +3109,7 @@ export class ExpeditionEngine {
 
     this.skill1Cd = this.skill1MaxCd;
     this.hasUsedSkillThisRun = true;
+    this.keepRecoil = 0.18;
     this.monarchAttackAnim = 1;
     this.monarchFacingLeft = tx < cmdPos.x;
 
@@ -2901,7 +3148,7 @@ export class ExpeditionEngine {
       for (let i = 0; i < 3; i++) {
         const kx = Math.max(PLAY_MIN_X + 24, Math.min(PLAY_MAX_X - 24, tx + (i - 1) * 76));
         const ky = Math.max(250, Math.min(1020, ty + ((i % 2) * 32 - 16)));
-        this.spawnDropVfx('keg', kx, ky);
+        this.spawnDropVfx('keg', kx, ky, { showShadow: true, shadowRadius: 32 });
         this.spawnRing(kx, ky, kegR, '#ff9f43', 5);
         this.spawnStarburst(kx, ky, kegR * 0.78, '#fff0a8', 9);
         for (let j = 0; j < enemies.length; j++) {
@@ -2974,13 +3221,16 @@ export class ExpeditionEngine {
 
     if (this.activeCommander === 'oakheart') {
       const r = 155 * radiusMult;
+      const crownDawnMult = this.getCrownOfDawnMult();
       soundEngine.playRally();
       this.spawnRing(tx, ty, r, '#76c442', 6);
       for (let i = 0; i < this.playerUnits.length; i++) {
         const u = this.playerUnits[i];
         if (u.hp > 0) {
-          u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.25);
-          u.shieldHp = Math.max(u.shieldHp, Math.round(u.maxHp * 0.18));
+          this.healAlliedUnit(u, u.maxHp * 0.25);
+          const shieldAmt = Math.round(u.maxHp * 0.18 * crownDawnMult);
+          u.shieldHp = Math.max(u.shieldHp, shieldAmt);
+          u.maxShieldHp = Math.max(u.maxShieldHp, shieldAmt);
         }
       }
       this.spawnFloatingText(cmdPos.x, 760, 'LIVING CANOPY!', '#9cf070');
@@ -2990,6 +3240,7 @@ export class ExpeditionEngine {
 
     if (this.activeCommander === 'leos') {
       this.shieldWallTimer = 3.5;
+      const crownDawnMult = this.getCrownOfDawnMult();
       soundEngine.playRally();
       this.triggerShake(0.16, 4.5);
       this.spawnRing(cmdPos.x, 780, 260, '#f5b942', 6);
@@ -2997,7 +3248,9 @@ export class ExpeditionEngine {
         const u = this.playerUnits[i];
         if (u.hp > 0) {
           u.hasteTimer = Math.max(u.hasteTimer, 3.5);
-          u.shieldHp = Math.max(u.shieldHp, Math.round(u.maxHp * 0.15));
+          const shieldAmt = Math.round(u.maxHp * 0.15 * crownDawnMult);
+          u.shieldHp = Math.max(u.shieldHp, shieldAmt);
+          u.maxShieldHp = Math.max(u.maxShieldHp, shieldAmt);
         }
       }
       this.spawnFloatingText(cmdPos.x, 720, 'SHIELD WALL!', '#ffe082');
@@ -3063,7 +3316,7 @@ export class ExpeditionEngine {
       for (let i = 0; i < 3; i++) {
         const mx = Math.max(PLAY_MIN_X + 24, Math.min(PLAY_MAX_X - 24, tx + (i - 1) * 72));
         const my = Math.max(250, Math.min(1020, ty + ((i % 2) * 34 - 17)));
-        this.spawnDropVfx('meteor', mx, my);
+        this.spawnDropVfx('meteor', mx, my, { showShadow: true, shadowRadius: 46 });
         this.spawnRing(mx, my, r, '#ff7b3b', 6);
         this.spawnStarburst(mx, my, r * 0.85, '#ffe082', 12);
         this.bannerZones.push({
@@ -3266,13 +3519,7 @@ export class ExpeditionEngine {
       }
       soundEngine.playAscendedDiscovery(false);
     } else {
-      const sfxRarity =
-        picked.rolledRarity === 'heroic' || picked.rolledRarity === 'epic'
-          ? 'heroic'
-          : picked.rolledRarity === 'rare'
-          ? 'rare'
-          : 'common';
-      soundEngine.playBoonPick(sfxRarity, {
+      soundEngine.playBoonPick(picked.rolledRarity, {
         unlockedAmbush,
         isOverflowGrant: Boolean(picked.perk.isRepeatableFallback),
       });
@@ -3369,6 +3616,7 @@ export class ExpeditionEngine {
 
   public destroy(): void {
     this.destroyed = true;
+    this.victoryHopUnits = [];
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResizeBound);
     window.visualViewport?.removeEventListener('resize', this.onResizeBound);
@@ -3406,8 +3654,15 @@ export class ExpeditionEngine {
           this.updateSimulation(simDt);
         }
       } else if (this.phase === 'wave_clear') {
+        for (let i = this.victoryHopUnits.length - 1; i >= 0; i--) {
+          const h = this.victoryHopUnits[i];
+          h.life -= rawDt;
+          h.bouncePhase += rawDt * 12;
+          if (h.life <= 0) this.victoryHopUnits.splice(i, 1);
+        }
         this.waveClearTransitionTimer -= rawDt;
         if (this.waveClearTransitionTimer <= 0) {
+          this.victoryHopUnits = [];
           this.rollPerkChoices(this.currentWave.isMiniboss, this.currentWave.isBoss);
           this.isHeadstartDraft = false;
           this.phase = 'perk_draft';
@@ -3489,7 +3744,7 @@ export class ExpeditionEngine {
           const dx = u.x - gx;
           const dy = u.y - gy;
           if (dx * dx + dy * dy <= rSq) {
-            u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.03 * dt);
+            this.healAlliedUnit(u, u.maxHp * 0.03 * dt);
           }
         }
         if (this.gladeMode === 'both') {
@@ -3692,6 +3947,17 @@ export class ExpeditionEngine {
       this.siegeEngineersCd = Math.max(0, this.siegeEngineersCd - dt);
     }
 
+    this.updateDropVfx(dt);
+
+    for (let i = this.pendingSpellImpacts.length - 1; i >= 0; i--) {
+      const impact = this.pendingSpellImpacts[i];
+      impact.delay -= dt;
+      if (impact.delay <= 1e-6) {
+        this.pendingSpellImpacts.splice(i, 1);
+        this.resolveSpellImpact(impact);
+      }
+    }
+
     for (let i = this.pendingEchoSpells.length - 1; i >= 0; i--) {
       const echo = this.pendingEchoSpells[i];
       echo.delay -= dt;
@@ -3752,7 +4018,7 @@ export class ExpeditionEngine {
             const u = this.playerUnits[j];
             if (u.hp <= 0) continue;
             if (Math.hypot(u.x - bz.x, u.y - bz.y) <= bz.radius) {
-              u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.08);
+              this.healAlliedUnit(u, u.maxHp * 0.08);
               if (u.maxShieldHp > 0) {
                 u.shieldHp = Math.min(u.maxShieldHp, u.shieldHp + u.maxShieldHp * 0.1);
               }
@@ -3932,6 +4198,7 @@ export class ExpeditionEngine {
     u1.arcaneCharges = Math.min(3, Math.max(u1.arcaneCharges, u2.arcaneCharges));
     u1.hasteTimer = Math.max(u1.hasteTimer, u2.hasteTimer);
     u1.oracleHasteTimer = Math.max(u1.oracleHasteTimer, u2.oracleHasteTimer);
+    u1.juggernautAuraTimer = Math.max(u1.juggernautAuraTimer ?? 0, u2.juggernautAuraTimer ?? 0);
     u1.chargeStunDur = Math.max(u1.chargeStunDur, u2.chargeStunDur);
     u1.solarDmgBuffTimer = Math.max(u1.solarDmgBuffTimer, u2.solarDmgBuffTimer);
     u1.firstHitShield = u1.firstHitShield || u2.firstHitShield;
@@ -3975,6 +4242,13 @@ export class ExpeditionEngine {
     const forgeRateMult = forgeLv >= 5 ? 1.18 : 1;
     const kit = ROYAL_KITS[this.save.equippedKit];
 
+    if (this.keepRecoil > 0) this.keepRecoil = Math.max(0, this.keepRecoil - dt);
+    for (let i = 0; i < 2; i++) {
+      if (this.turretRecoil[i] > 0) {
+        this.turretRecoil[i] = Math.max(0, this.turretRecoil[i] - dt);
+      }
+    }
+
     const cmdPos = this.getCommanderWorldPos();
     if (this.monarchAtkCd > 0) this.monarchAtkCd -= dt;
     if (this.monarchAtkCd <= 0 && enemies.length > 0) {
@@ -3996,6 +4270,7 @@ export class ExpeditionEngine {
         const blessingRateMult = this.save.equippedBlessings.includes('windstride_crest') ? 1.15 : 1;
         this.monarchAtkCd = Math.max(0.28, kit.attackCooldown / (forgeRateMult * blessingRateMult));
         this.monarchAttackAnim = 1;
+        this.keepRecoil = 0.18;
         this.monarchFacingLeft = closest.x < cmdPos.x;
         this.projectiles.push({
           team: 'player',
@@ -4027,7 +4302,7 @@ export class ExpeditionEngine {
     const masonsLv = this.save.castleLevels.masons;
     if (masonsLv >= 2) {
       const s = computeMobileStructureVisualScale(this.viewportW, this.viewportH);
-      const launchY = 1094 - Math.round(92 * s * 0.68);
+      const launchY = 1094 - Math.round(108 * s * 0.68);
       const turretPos: [number, number][] = [
         [this.getLaneX(0, 1065), 1065],
         [this.getLaneX(1, 1065), 1065],
@@ -4055,6 +4330,7 @@ export class ExpeditionEngine {
         if (best) {
           const bestDist = Math.sqrt(bestDistSq);
           this.turretCds[i] = 0.85;
+          this.turretRecoil[i] = 0.18;
           this.projectiles.push({
             team: 'player',
             x: tx,
@@ -4196,6 +4472,7 @@ export class ExpeditionEngine {
       const basePhalanxR = this.isFactionMasteryLv3Active('solar') ? 115 : 95;
       const basePhalanxRSq = basePhalanxR * basePhalanxR;
       const oraclePhalanxRSq = 145 * 145;
+      const bulwarkPhalanxRSq = 135 * 135;
       let spartanCount = 0;
       for (let i = 0; i < this.playerUnits.length; i++) {
         const u = this.playerUnits[i];
@@ -4206,16 +4483,25 @@ export class ExpeditionEngine {
         for (let i = 0; i < this.playerUnits.length; i++) {
           const u = this.playerUnits[i];
           if (u.hp <= 0) continue;
+          const uBulwark = Boolean(
+            u.isAwakened && u.cardId === 'spartan_captain' && u.ascendedAspect === 'B'
+          );
           if (u.faction === 'solar') {
             let linked = false;
             for (let j = 0; j < this.playerUnits.length; j++) {
               if (i === j) continue;
               const o = this.playerUnits[j];
               if (o.hp <= 0) continue;
-              const rSq =
+              const oBulwark = Boolean(
+                o.isAwakened && o.cardId === 'spartan_captain' && o.ascendedAspect === 'B'
+              );
+              const rSq = Math.max(
+                basePhalanxRSq,
                 u.cardId === 'spartan_oracle' || o.cardId === 'spartan_oracle'
                   ? oraclePhalanxRSq
-                  : basePhalanxRSq;
+                  : 0,
+                uBulwark || oBulwark ? bulwarkPhalanxRSq : 0
+              );
               const dx = o.x - u.x;
               const dy = o.y - u.y;
               if (dx * dx + dy * dy <= rSq) {
@@ -4230,8 +4516,14 @@ export class ExpeditionEngine {
               if (i === j) continue;
               const o = this.playerUnits[j];
               if (o.hp <= 0 || o.faction !== 'solar') continue;
-              const rSq =
-                o.cardId === 'spartan_oracle' ? oraclePhalanxRSq : basePhalanxRSq;
+              const oBulwark = Boolean(
+                o.isAwakened && o.cardId === 'spartan_captain' && o.ascendedAspect === 'B'
+              );
+              const rSq = Math.max(
+                basePhalanxRSq,
+                o.cardId === 'spartan_oracle' ? oraclePhalanxRSq : 0,
+                oBulwark ? bulwarkPhalanxRSq : 0
+              );
               const dx = o.x - u.x;
               const dy = o.y - u.y;
               if (dx * dx + dy * dy <= rSq) {
@@ -4248,6 +4540,28 @@ export class ExpeditionEngine {
           const u = this.playerUnits[i];
           if (u.hp > 0 && u.shieldHp > 0) {
             u.phalanxLinked = true;
+          }
+        }
+      }
+      // Awakened Ironjaw Juggernaut Aspect B (Bloodfury War-Chief) +12% AtkSpd aura (135px, non-stacking)
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const warchief = this.playerUnits[i];
+        if (
+          warchief.hp <= 0 ||
+          !warchief.isAwakened ||
+          warchief.cardId !== 'orc_brute' ||
+          warchief.ascendedAspect !== 'B'
+        ) {
+          continue;
+        }
+        for (let j = 0; j < this.playerUnits.length; j++) {
+          const ally = this.playerUnits[j];
+          if (ally.hp <= 0) continue;
+          if (ally.faction !== 'orcs' && ally.rampageStacks <= 0) continue;
+          const dx = ally.x - warchief.x;
+          const dy = ally.y - warchief.y;
+          if (dx * dx + dy * dy <= 135 * 135) {
+            ally.juggernautAuraTimer = Math.max(ally.juggernautAuraTimer ?? 0, 0.35);
           }
         }
       }
@@ -4289,10 +4603,13 @@ export class ExpeditionEngine {
       if (u.drumHasteTimer && u.drumHasteTimer > 0) {
         u.drumHasteTimer = Math.max(0, u.drumHasteTimer - dt);
       }
+      if (u.juggernautAuraTimer && u.juggernautAuraTimer > 0) {
+        u.juggernautAuraTimer = Math.max(0, u.juggernautAuraTimer - dt);
+      }
       const dewLv = this.getRelicLevel('relic_dewdrop_vial');
       if (dewLv > 0 && u.team === 'player' && u.hp > 0 && u.hp < u.maxHp) {
         const dewRate = [0, 0.012, 0.02, 0.03][Math.min(3, dewLv)];
-        u.hp = Math.min(u.maxHp, u.hp + u.maxHp * dewRate * dt);
+        this.healAlliedUnit(u, u.maxHp * dewRate * dt);
       }
       if (u.rampageHealCd > 0) u.rampageHealCd = Math.max(0, u.rampageHealCd - dt);
       if (u.testudoDeflectCd > 0) u.testudoDeflectCd = Math.max(0, u.testudoDeflectCd - dt);
@@ -4311,7 +4628,7 @@ export class ExpeditionEngine {
           const ally = this.playerUnits[j];
           if (ally.hp <= 0) continue;
           if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 130) {
-            ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.06);
+            this.healAlliedUnit(ally, ally.maxHp * 0.06);
           }
         }
         this.keepHp = Math.min(this.keepMaxHp, this.keepHp + this.keepMaxHp * 0.015);
@@ -4390,6 +4707,7 @@ export class ExpeditionEngine {
             drumHasteMult *
             (u.hasteTimer > 0 || this.hornHasteTimer > 0 ? 1.3 : 1) *
             (u.oracleHasteTimer > 0 ? 1.15 : 1) *
+            (u.juggernautAuraTimer && u.juggernautAuraTimer > 0 ? 1.12 : 1) *
             (1 + u.rampageStacks * rampagePerStack)
           : leylineHasteMult;
 
@@ -4960,6 +5278,9 @@ export class ExpeditionEngine {
     const step = Math.min(dist, u.speed * slowMult * teamSpeed * dt);
     u.x += (dx / dist) * step;
     u.y += (dy / dist) * step;
+    if (u.isCharger && u.chargeReady && step > 0.5 && this.vfxRand() < dt * 10) {
+      this.spawnDustBurst(u.x, u.y + 6, 1, '#e6dcc8');
+    }
     if (Math.abs(dx) > 1.5) u.facingLeft = dx < 0;
     const animCfg = u.isBoss ? BOSS_WALK_ANIM : u.team === 'player' ? SOLDIER_WALK_ANIM : ENEMY_WALK_ANIM;
     advanceWalkState(u.anim, step, animCfg);
@@ -5204,7 +5525,8 @@ export class ExpeditionEngine {
         ? 'sunbolt'
         : u.cardId === 'wiz_arcanist'
         ? 'arcane_bolt'
-        : u.cardId === 'elf_shadow_archer'
+        : u.cardId === 'elf_shadow_archer' ||
+          (u.isAwakened && u.cardId === 'elf_archer')
         ? 'emerald_arrow'
         : u.cardId === 'human_arbalest'
         ? 'piercing_bolt'
@@ -5241,6 +5563,12 @@ export class ExpeditionEngine {
       const projDmgType: DamageSoundType =
         empoweredWizard || projStyle === 'ember_bolt' ? 'fire' : sfx.damage;
       const cardLv = u.cardId ? this.save.cardLevels[u.cardId] ?? 1 : 1;
+      const isStarleafB = Boolean(
+        u.isAwakened && u.cardId === 'elf_archer' && u.ascendedAspect === 'B'
+      );
+      const isArchmageA = Boolean(
+        u.isAwakened && u.cardId === 'wiz_pyro' && u.ascendedAspect === 'A'
+      );
       const fireBolt = (offsetX = 0) => {
         const burnDps =
           u.projectileBurnDpsPct && u.projectileBurnDpsPct > 0
@@ -5269,7 +5597,10 @@ export class ExpeditionEngine {
           attackerId: u.id,
           attackerCardId: u.cardId,
           attackerFaction: u.faction,
-          isPiercing: u.isPiercing,
+          isPiercing: u.isPiercing || isStarleafB,
+          pierceMult: isStarleafB ? 0.7 : undefined,
+          pierceCap: isStarleafB ? 2 : undefined,
+          isEmpoweredPyro: empoweredWizard && u.cardId === 'wiz_pyro' ? true : undefined,
           kind:
             projStyle === 'ember_bolt' ||
             projStyle === 'arcane_bolt' ||
@@ -5295,9 +5626,25 @@ export class ExpeditionEngine {
             u.cardId === 'human_arbalest' || u.cardId === 'orc_bombardier'
               ? u.knockbackForce
               : undefined,
-          bonusMarks: u.cardId === 'elf_shadow_archer' && cardLv >= 3 ? 1 : 0,
-          chainCount: u.cardId === 'wiz_arcanist' ? (cardLv >= 3 ? 2 : 1) : undefined,
-          chainDmgMult: u.cardId === 'wiz_arcanist' ? (cardLv >= 5 ? 0.61 : 0.5) : undefined,
+          bonusMarks:
+            (u.cardId === 'elf_shadow_archer' && cardLv >= 3 ? 1 : 0) +
+            (isStarleafB ? 1 : 0),
+          chainCount:
+            u.cardId === 'wiz_arcanist'
+              ? cardLv >= 3
+                ? 2
+                : 1
+              : isArchmageA
+              ? 2
+              : undefined,
+          chainDmgMult:
+            u.cardId === 'wiz_arcanist'
+              ? cardLv >= 5
+                ? 0.61
+                : 0.5
+              : isArchmageA
+              ? 0.5
+              : undefined,
           bonusVsBurnMult: u.cardId === 'wiz_arcanist' ? 1.2 : undefined,
           appliesShatter: u.cardId === 'spartan_oracle' ? true : undefined,
           gateDmgMult: u.cardId === 'orc_bombardier' ? u.gateDmgMult : undefined,
@@ -5306,6 +5653,57 @@ export class ExpeditionEngine {
         });
       };
       fireBolt(0);
+
+      // Awakened Starleaf Ranger Aspect A (Twin-Shot Volley): +1 bonus arrow at 55% DMG
+      if (
+        u.team === 'player' &&
+        u.isAwakened &&
+        u.cardId === 'elf_archer' &&
+        u.ascendedAspect === 'A'
+      ) {
+        let alt: BattleUnit | null = null;
+        let altDist = u.attackRange + 40;
+        for (let i = 0; i < oppUnits.length; i++) {
+          const foe = oppUnits[i];
+          if (foe.hp <= 0 || foe.id === target?.id) continue;
+          const fd = Math.hypot(foe.x - u.x, foe.y - u.y);
+          if (fd <= altDist) {
+            altDist = fd;
+            alt = foe;
+          }
+        }
+        const bonusTarget = alt ?? target;
+        const bx = bonusTarget ? bonusTarget.x : tx + 8;
+        const by = bonusTarget ? bonusTarget.y : ty;
+        const bDist = Math.hypot(bx - u.x, by - u.y);
+        this.projectiles.push({
+          team: u.team,
+          x: u.x,
+          y: u.y - 20,
+          startX: u.x,
+          startY: u.y - 20,
+          targetX: bx,
+          targetY: by,
+          targetUnitId: bonusTarget?.id,
+          targetBuilding:
+            !bonusTarget && !hasNonUnitTarget && u.targetBuilding ? 'gate' : undefined,
+          targetTowerId: !bonusTarget ? rangedTower?.id : undefined,
+          targetKeg: !bonusTarget && rangedKeg ? true : undefined,
+          targetCacheId: !bonusTarget ? rangedCache?.id : undefined,
+          attackerId: u.id,
+          attackerCardId: u.cardId,
+          attackerFaction: u.faction,
+          kind: 'arrow',
+          style: 'emerald_arrow',
+          damageType: 'pierce',
+          progress: 0,
+          duration: Math.max(0.14, bDist / 600),
+          damage: Math.round(shotDmg * 0.55),
+          slowFactor: 0,
+          slowDuration: 0,
+          splashRadius: 0,
+        });
+      }
 
       if (u.team === 'player' && u.cardId === 'spartan_oracle' && cardLv >= 3) {
         this.spawnRing(u.x, u.y - 10, 145, '#ffd54f', 2.5);
@@ -5335,6 +5733,7 @@ export class ExpeditionEngine {
       ) {
         const stompDmg = Math.round(u.damage * 0.55);
         this.spawnRing(u.x, u.y, 72, '#ff9842', 4);
+        this.spawnDustBurst(u.x, u.y + 6, 6, '#d7ccc8');
         for (let i = 0; i < oppUnits.length; i++) {
           const foe = oppUnits[i];
           if (foe.hp <= 0) continue;
@@ -5378,6 +5777,12 @@ export class ExpeditionEngine {
         ? 0.45
         : 0;
     const kbBoost = heavyImpactLv > 0 ? 1.45 : 1;
+    const isPaladinA = Boolean(
+      u.isAwakened && u.cardId === 'sun_knight' && u.ascendedAspect === 'A'
+    );
+    const isPaladinB = Boolean(
+      u.isAwakened && u.cardId === 'sun_knight' && u.ascendedAspect === 'B'
+    );
 
     if (u.targetTowerId !== null) {
       const tower = this.enemyTowers.find((et) => et.id === u.targetTowerId && et.hp > 0);
@@ -5387,6 +5792,7 @@ export class ExpeditionEngine {
           this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
           this.triggerShake(0.12, 4);
         }
+        u.attackCounter++;
         const isChargeHit = u.chargeReady;
         if (isChargeHit) u.chargeReady = false;
         u.firstHitBonusReady = false;
@@ -5400,10 +5806,17 @@ export class ExpeditionEngine {
             spellfireNonWizMult
         );
         this.damageEnemyTower(tower, dmg, sfx.damage);
-        this.spawnStarburst(tower.x, tower.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
+        this.spawnStarburst(tower.x, tower.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 4);
+        if (isChargeHit) this.spawnDustBurst(u.x, u.y + 6, 6, '#ffe082');
+        if (isChargeHit && isPaladinB) this.triggerPaladinAegisBastion(u);
+        if (u.isBoss || u.cardId === 'elf_treant' || u.cardId === 'wiz_golem' || u.cardId === 'warlord') {
+          this.spawnDustBurst(u.x, u.y + 6, 6, '#d7ccc8');
+        }
         if (u.team === 'player' && isChargeHit && (extraSplash > 0 || u.chargeStunDur > 0)) {
           const sRadius = Math.max(extraSplash, 56);
-          const sDmg = Math.round(u.damage * 0.65 * solarDmgMult * lanceDmgMult);
+          const sDmg = Math.round(
+            u.damage * 0.65 * solarDmgMult * lanceDmgMult * (isPaladinA ? 1.25 : 1)
+          );
           for (let i = 0; i < oppUnits.length; i++) {
             const other = oppUnits[i];
             if (other.hp <= 0) continue;
@@ -5416,12 +5829,17 @@ export class ExpeditionEngine {
               const okb =
                 (u.knockbackForce * 0.75 * kbBoost * 1.6) / Math.max(0.8, other.mass * 0.55);
               this.damageUnit(other, sDmg, nx * okb, ny * okb, u, false, sfx.damage);
+              if (isPaladinA) {
+                other.burnTimer = Math.max(other.burnTimer, 2.5);
+                other.burnDps = Math.max(other.burnDps, Math.round(u.damage * 0.25));
+              }
               if (u.chargeStunDur > 0) {
                 other.stunTimer = Math.max(other.stunTimer, u.chargeStunDur);
               }
             }
           }
         }
+        this.triggerAwakenedMeleeThirdHit(u, tower.x, tower.y, solarDmgMult, oppUnits);
       } else {
         u.targetTowerId = null;
       }
@@ -5448,7 +5866,9 @@ export class ExpeditionEngine {
             spellfireNonWizMult
         );
         this.damageVolatileKeg(dmg, sfx.damage);
-        this.spawnStarburst(keg.x, keg.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
+        this.spawnStarburst(keg.x, keg.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 4);
+        if (isChargeHit) this.spawnDustBurst(u.x, u.y + 6, 6, '#ffe082');
+        if (isChargeHit && isPaladinB) this.triggerPaladinAegisBastion(u);
       } else {
         u.targetKeg = false;
       }
@@ -5477,7 +5897,9 @@ export class ExpeditionEngine {
         cache.hp -= dmg;
         cache.hitFlash = 0.14;
         soundEngine.playCombatHit(sfx.damage, 'wood', { heavy: u.isBoss });
-        this.spawnStarburst(cache.x, cache.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 7);
+        this.spawnStarburst(cache.x, cache.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 4);
+        if (isChargeHit) this.spawnDustBurst(u.x, u.y + 6, 6, '#ffe082');
+        if (isChargeHit && isPaladinB) this.triggerPaladinAegisBastion(u);
       } else {
         u.targetCacheId = null;
       }
@@ -5496,7 +5918,7 @@ export class ExpeditionEngine {
         bd.hp -= dmg;
         bd.hitFlash = 0.14;
         soundEngine.playCombatHit(sfx.damage, 'wood', { heavy: u.isBoss, isAllyTarget: true });
-        this.spawnStarburst(bd.x, bd.y - 12, u.isBoss ? 46 : 28, '#ff9c8a', 7);
+        this.spawnStarburst(bd.x, bd.y - 12, u.isBoss ? 46 : 28, '#ff9c8a', 4);
       } else {
         u.targetPlayerBuildingId = null;
       }
@@ -5511,6 +5933,7 @@ export class ExpeditionEngine {
       }
       u.firstHitBonusReady = false;
       if (u.team === 'player') {
+        u.attackCounter++;
         const isChargeHit = u.chargeReady;
         if (isChargeHit) u.chargeReady = false;
         this.damageGate(
@@ -5530,11 +5953,18 @@ export class ExpeditionEngine {
           ENEMY_GATE_PORTAL_Y,
           u.isBoss || isChargeHit ? 46 : 30,
           '#fff2ad',
-          7
+          4
         );
+        if (isChargeHit) this.spawnDustBurst(u.x, u.y + 6, 6, '#ffe082');
+        if (isChargeHit && isPaladinB) this.triggerPaladinAegisBastion(u);
+        if (u.isBoss || u.cardId === 'elf_treant' || u.cardId === 'wiz_golem' || u.cardId === 'warlord') {
+          this.spawnDustBurst(u.x, u.y + 6, 6, '#d7ccc8');
+        }
         if (isChargeHit && (extraSplash > 0 || u.chargeStunDur > 0)) {
           const sRadius = Math.max(extraSplash, 56);
-          const sDmg = Math.round(u.damage * 0.65 * solarDmgMult * lanceDmgMult);
+          const sDmg = Math.round(
+            u.damage * 0.65 * solarDmgMult * lanceDmgMult * (isPaladinA ? 1.25 : 1)
+          );
           for (let i = 0; i < oppUnits.length; i++) {
             const other = oppUnits[i];
             if (other.hp <= 0) continue;
@@ -5550,15 +5980,20 @@ export class ExpeditionEngine {
               const okb =
                 (u.knockbackForce * 0.75 * kbBoost * 1.6) / Math.max(0.8, other.mass * 0.55);
               this.damageUnit(other, sDmg, nx * okb, ny * okb, u, false, sfx.damage);
+              if (isPaladinA) {
+                other.burnTimer = Math.max(other.burnTimer, 2.5);
+                other.burnDps = Math.max(other.burnDps, Math.round(u.damage * 0.25));
+              }
               if (u.chargeStunDur > 0) {
                 other.stunTimer = Math.max(other.stunTimer, u.chargeStunDur);
               }
             }
           }
         }
+        this.triggerAwakenedMeleeThirdHit(u, u.x, ENEMY_GATE_PORTAL_Y, solarDmgMult, oppUnits);
       } else {
         this.damageKeep(u.damage, sfx.damage);
-        this.spawnStarburst(u.x, COMMANDER_Y + 12, u.isBoss ? 48 : 28, '#ff9c8a', 7);
+        this.spawnStarburst(u.x, COMMANDER_Y + 12, u.isBoss ? 48 : 28, '#ff9c8a', 4);
         // Keep melee retaliatory thorns bounce (scaled by Masons' Guild)
         const thornsDmg = 14 + this.save.castleLevels.masons * 10;
         this.damageUnit(u, thornsDmg, 0, -95, undefined, false, 'pierce');
@@ -5597,13 +6032,22 @@ export class ExpeditionEngine {
         empoweredWizard,
         hitDmgType
       );
+      if (isChargeHit && isPaladinA && primary.hp > 0) {
+        primary.burnTimer = Math.max(primary.burnTimer, 2.5);
+        primary.burnDps = Math.max(primary.burnDps, Math.round(u.damage * 0.25));
+      }
       const chargeStun = isChargeHit ? u.chargeStunDur : 0;
       const baseUnitStun = Math.max(u.stunOnHit, chargeStun);
       if (baseUnitStun > 0 || lanceLv > 0) {
         const stunDur = Math.max(baseUnitStun, lanceLv > 0 ? 0.75 : 0);
         primary.stunTimer = Math.max(primary.stunTimer, stunDur);
       }
-      this.spawnStarburst(primary.x, primary.y - 16, u.isBoss || empoweredWizard ? 52 : 26, empoweredWizard ? '#ff9842' : '#fff3b8', 7);
+      this.spawnStarburst(primary.x, primary.y - 16, u.isBoss || empoweredWizard ? 52 : 26, empoweredWizard ? '#ff9842' : '#fff3b8', 4);
+      if (isChargeHit) this.spawnDustBurst(u.x, u.y + 6, 6, '#ffe082');
+      if (isChargeHit && isPaladinB) this.triggerPaladinAegisBastion(u);
+      if (u.isBoss || u.cardId === 'elf_treant' || u.cardId === 'wiz_golem' || u.cardId === 'warlord') {
+        this.spawnDustBurst(u.x, u.y + 6, 6, '#d7ccc8');
+      }
 
       if (
         u.team === 'player' &&
@@ -5614,6 +6058,7 @@ export class ExpeditionEngine {
       ) {
         const stompDmg = Math.round(u.damage * 0.55);
         this.spawnRing(u.x, u.y, 72, '#ff9842', 4);
+        this.spawnDustBurst(u.x, u.y + 6, 6, '#d7ccc8');
         for (let i = 0; i < oppUnits.length; i++) {
           const foe = oppUnits[i];
           if (foe.hp <= 0) continue;
@@ -5655,7 +6100,8 @@ export class ExpeditionEngine {
           u.damage *
             solarDmgMult *
             lanceDmgMult *
-            (empoweredWizard ? 0.9 : u.splashRadius > 0 ? 0.65 : splashPct)
+            (empoweredWizard ? 0.9 : u.splashRadius > 0 ? 0.65 : splashPct) *
+            (isPaladinA ? 1.25 : 1)
         );
         for (let i = 0; i < oppUnits.length; i++) {
           const other = oppUnits[i];
@@ -5666,9 +6112,15 @@ export class ExpeditionEngine {
             const od = Math.max(1, Math.hypot(ox, oy));
             const okb = (u.knockbackForce * 0.75 * kbBoost) / Math.max(0.8, other.mass * 0.55);
             this.damageUnit(other, sDmg, (ox / od) * okb, (oy / od) * okb, u, empoweredWizard, hitDmgType);
+            if (isChargeHit && isPaladinA && other.hp > 0) {
+              other.burnTimer = Math.max(other.burnTimer, 2.5);
+              other.burnDps = Math.max(other.burnDps, Math.round(u.damage * 0.25));
+            }
           }
         }
       }
+
+      this.triggerAwakenedMeleeThirdHit(u, primary.x, primary.y, solarDmgMult, oppUnits);
 
       if (empoweredWizard && this.getSynergyTier('pyre') >= 4) {
         this.bannerZones.push({
@@ -5681,6 +6133,65 @@ export class ExpeditionEngine {
           kind: 'ember',
           dps: Math.round(u.damage * 0.35 * solarDmgMult),
         });
+      }
+    }
+  }
+
+  private triggerPaladinAegisBastion(u: BattleUnit): void {
+    this.spawnRing(u.x, u.y - 8, 110, '#ffe082', 3.5);
+    for (let i = 0; i < this.playerUnits.length; i++) {
+      const ally = this.playerUnits[i];
+      if (ally.hp <= 0) continue;
+      if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 110) {
+        this.grantAlliedShield(ally, ally.maxHp * 0.12);
+      }
+    }
+    this.spawnFloatingText(u.x, u.y - 44, 'AEGIS BASTION!', '#ffe082');
+  }
+
+  private triggerAwakenedMeleeThirdHit(
+    u: BattleUnit,
+    cx: number,
+    cy: number,
+    solarDmgMult: number,
+    oppUnits: BattleUnit[]
+  ): void {
+    if (!u.isAwakened || u.team !== 'player' || u.attackCounter <= 0 || u.attackCounter % 3 !== 0) {
+      return;
+    }
+    if (u.cardId === 'spartan_captain' && u.ascendedAspect === 'A') {
+      const waveDmg = Math.round(u.damage * 0.85 * solarDmgMult);
+      this.spawnRing(cx, cy, 95, '#ffd54f', 4.5);
+      this.spawnStarburst(cx, cy, 72, '#fff5b3', 10);
+      for (let j = 0; j < oppUnits.length; j++) {
+        const foe = oppUnits[j];
+        if (foe.hp <= 0) continue;
+        if (Math.hypot(foe.x - cx, foe.y - cy) <= 95 + foe.radius) {
+          if (foe.shatterTimer <= 0) soundEngine.playShatter();
+          foe.shatterTimer = Math.max(foe.shatterTimer, 3.0);
+          this.applyMitigatedProcDamage(foe, waveDmg, { applyShatter: true });
+        }
+      }
+    } else if (u.cardId === 'orc_brute' && u.ascendedAspect === 'A') {
+      const slamDmg = Math.round(u.damage * 0.75 * solarDmgMult);
+      const slamKb = u.knockbackForce * 1.4;
+      this.spawnRing(cx, cy, 88, '#ff9f43', 4.5);
+      this.spawnDustBurst(cx, cy + 6, 8, '#d7ccc8');
+      this.triggerShake(0.12, 3.5);
+      for (let j = 0; j < oppUnits.length; j++) {
+        const foe = oppUnits[j];
+        if (foe.hp <= 0) continue;
+        const fdx = foe.x - cx;
+        const fdy = foe.y - cy;
+        const fdist = Math.hypot(fdx, fdy);
+        if (fdist <= 88 + foe.radius) {
+          this.applyMitigatedProcDamage(foe, slamDmg, { applyShatter: true });
+          foe.stunTimer = Math.max(foe.stunTimer, 0.6);
+          const inv = 1 / Math.max(1, fdist);
+          const k = slamKb / Math.max(0.8, foe.mass * 0.55);
+          foe.kbVx += fdx * inv * k;
+          foe.kbVy += fdy * inv * k - 35;
+        }
       }
     }
   }
@@ -5711,6 +6222,32 @@ export class ExpeditionEngine {
         }
       } else if (sTier >= 4) {
         effArmor += sTier >= 6 ? 0.19 : 0.12;
+      }
+      let hasBulwarkLink = Boolean(
+        target.isAwakened &&
+          target.cardId === 'spartan_captain' &&
+          target.ascendedAspect === 'B'
+      );
+      if (!hasBulwarkLink) {
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const pu = this.playerUnits[i];
+          if (
+            pu.hp > 0 &&
+            pu.isAwakened &&
+            pu.cardId === 'spartan_captain' &&
+            pu.ascendedAspect === 'B'
+          ) {
+            const dx = pu.x - target.x;
+            const dy = pu.y - target.y;
+            if (dx * dx + dy * dy <= 135 * 135) {
+              hasBulwarkLink = true;
+              break;
+            }
+          }
+        }
+      }
+      if (hasBulwarkLink) {
+        effArmor += 0.12;
       }
     }
     if (target.team === 'player' && this.shieldWallTimer > 0) effArmor += 0.35;
@@ -5938,12 +6475,7 @@ export class ExpeditionEngine {
           }
           const recipient = bestFront ?? bestAny;
           if (recipient) {
-            const shieldAmt = Math.round(recipient.maxHp * 0.15);
-            recipient.maxShieldHp = Math.max(recipient.maxShieldHp, shieldAmt);
-            recipient.shieldHp = Math.min(
-              recipient.maxShieldHp,
-              recipient.shieldHp + shieldAmt
-            );
+            this.grantAlliedShield(recipient, recipient.maxHp * 0.15);
             this.spawnRing(recipient.x, recipient.y - 8, 32, '#ffe082', 2.5);
           }
         }
@@ -6185,7 +6717,7 @@ export class ExpeditionEngine {
             const ally = this.playerUnits[i];
             if (ally.hp <= 0) continue;
             if (Math.hypot(ally.x - target.x, ally.y - target.y) <= 140) {
-              if (healWave) ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.08);
+              if (healWave) this.healAlliedUnit(ally, ally.maxHp * 0.08);
               if (aureliaHaste) ally.hasteTimer = Math.max(ally.hasteTimer, 3.0);
             }
           }
@@ -6220,7 +6752,7 @@ export class ExpeditionEngine {
           if (nearestHuman) {
             const freshShield = Math.max(
               nearestHuman.maxShieldHp,
-              Math.round(nearestHuman.maxHp * 0.25)
+              Math.round(nearestHuman.maxHp * 0.25 * this.getCrownOfDawnMult())
             );
             nearestHuman.maxShieldHp = Math.max(nearestHuman.maxShieldHp, freshShield);
             nearestHuman.shieldHp = freshShield;
@@ -6420,7 +6952,7 @@ export class ExpeditionEngine {
           const ally = this.playerUnits[i];
           if (ally.hp <= 0 || ally.faction !== 'sylvan') continue;
           if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 160) {
-            ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.08);
+            this.healAlliedUnit(ally, ally.maxHp * 0.08);
           }
         }
       }
@@ -6442,7 +6974,7 @@ export class ExpeditionEngine {
             ally.rampageStacks = Math.min(3, ally.rampageStacks + 1);
             ally.rampageTimer = rampageDur;
             if (leechPct > 0 && ally.rampageHealCd <= 0) {
-              ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * leechPct);
+              this.healAlliedUnit(ally, ally.maxHp * leechPct);
               ally.rampageHealCd = 2.0;
             }
             granted++;
@@ -6460,7 +6992,7 @@ export class ExpeditionEngine {
         this.getPerkLevel('asc_orc_scrap_encore') > 0
       ) {
         const kegDmg = Math.round(u.damage * 1.1);
-        this.spawnDropVfx('keg', u.x, u.y);
+        this.spawnDropVfx('keg', u.x, u.y, { showShadow: true, shadowRadius: 32 });
         this.spawnRing(u.x, u.y, 78, '#ff9f43', 5);
         this.spawnStarburst(u.x, u.y, 64, '#ffe694', 9);
         this.spawnFloatingText(u.x, u.y - 36, 'SCRAP-BOOM!', '#ff9f43');
@@ -6488,7 +7020,7 @@ export class ExpeditionEngine {
             ally.rampageStacks = Math.min(3, ally.rampageStacks + 1);
             ally.rampageTimer = rampageDur;
             if (leechPct > 0 && ally.rampageHealCd <= 0) {
-              ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * leechPct);
+              this.healAlliedUnit(ally, ally.maxHp * leechPct);
               ally.rampageHealCd = 2.0;
             }
           }
@@ -6743,13 +7275,15 @@ export class ExpeditionEngine {
               p.damage *
                 (1 + 0.18 * this.getPerkLevel('role_field_medic') + 0.25 * this.getPerkLevel('human_divine_mend'))
             );
-            ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+            this.healAlliedUnit(ally, healAmt);
             const mendLv = this.getPerkLevel('human_divine_mend');
             if (mendLv > 0) {
               ally.hasteTimer = Math.max(ally.hasteTimer, Math.min(2.5, mendLv * 0.5 + 0.5));
             }
             if (attacker?.cardId === 'royal_cleric' && (this.save.cardLevels.royal_cleric ?? 1) >= 3) {
-              ally.shieldHp = Math.max(ally.shieldHp, Math.round(ally.maxHp * 0.12));
+              const shieldAmt = Math.round(ally.maxHp * 0.12 * this.getCrownOfDawnMult());
+              ally.shieldHp = Math.max(ally.shieldHp, shieldAmt);
+              ally.maxShieldHp = Math.max(ally.maxShieldHp, shieldAmt);
             }
             soundEngine.playHeal();
             this.spawnRing(ally.x, ally.y - 8, 28, '#ffe082', 2.5);
@@ -6964,7 +7498,9 @@ export class ExpeditionEngine {
                 this.projectiles.splice(i, 1);
                 continue;
               }
-              const empowered = p.splashRadius >= 85;
+              const empowered = Boolean(
+                p.isEmpoweredPyro || (p.attackerFaction === 'pyre' && p.splashRadius >= 85)
+              );
               let primaryKbX = 0;
               let primaryKbY = p.knockbackY ?? 0;
               if (p.attackerCardId === 'orc_bombardier' && p.knockbackForce && p.knockbackForce > 0) {
@@ -7002,12 +7538,14 @@ export class ExpeditionEngine {
               }
               if (
                 p.team === 'player' &&
-                p.attackerCardId === 'wiz_arcanist' &&
+                (p.attackerCardId === 'wiz_arcanist' || p.attackerCardId === 'wiz_pyro') &&
                 (p.chainCount ?? 0) > 0 &&
                 (p.chainDmgMult ?? 0) > 0
               ) {
+                const isPyroChain = p.attackerCardId === 'wiz_pyro';
                 const maxChains = p.chainCount ?? 1;
                 const chainDmg = Math.round(p.damage * (p.chainDmgMult ?? 0.5));
+                const chainRadiusSq = isPyroChain ? 130 * 130 : 140 * 140;
                 const candidates: Array<{ unit: BattleUnit; dSq: number }> = [];
                 for (let j = 0; j < oppUnits.length; j++) {
                   const near = oppUnits[j];
@@ -7015,7 +7553,7 @@ export class ExpeditionEngine {
                   const dx = near.x - t.x;
                   const dy = near.y - t.y;
                   const dSq = dx * dx + dy * dy;
-                  if (dSq <= 140 * 140) {
+                  if (dSq <= chainRadiusSq) {
                     candidates.push({ unit: near, dSq });
                   }
                 }
@@ -7024,20 +7562,52 @@ export class ExpeditionEngine {
                 for (let c = 0; c < count; c++) {
                   const near = candidates[c].unit;
                   this.applyMitigatedProcDamage(near, chainDmg, { applyShatter: true });
-                  this.spawnRing(near.x, near.y - 10, 30, '#7eeeff', 2.5);
-                  this.spawnStarburst(near.x, near.y - 12, 22, '#c8a6ff', 6);
+                  if (isPyroChain) {
+                    near.burnTimer = Math.max(near.burnTimer, 2.5);
+                    near.burnDps = Math.max(near.burnDps, Math.max(6, Math.round(p.damage * 0.25)));
+                  }
+                  this.spawnRing(near.x, near.y - 10, 30, isPyroChain ? '#ff8a42' : '#7eeeff', 2.5);
+                  this.spawnStarburst(near.x, near.y - 12, 22, isPyroChain ? '#ffe082' : '#c8a6ff', 6);
                   for (let s = 1; s < 4; s++) {
                     const frac = s / 4;
-                    this.particles.push({
+                    this.pushParticle({
                       x: t.x + (near.x - t.x) * frac + (Math.random() - 0.5) * 10,
                       y: t.y - 14 + (near.y - t.y) * frac + (Math.random() - 0.5) * 10,
                       vx: 0,
                       vy: -12,
                       life: 0.22,
                       maxLife: 0.22,
-                      color: '#7eeeff',
+                      color: isPyroChain ? '#ff8a42' : '#7eeeff',
                       size: 4.5,
                     });
+                  }
+                }
+                if (isPyroChain) {
+                  t.burnTimer = Math.max(t.burnTimer, 2.5);
+                  t.burnDps = Math.max(t.burnDps, Math.max(6, Math.round(p.damage * 0.25)));
+                }
+              }
+              if (
+                p.isEmpoweredPyro &&
+                isCardAwakened('wiz_pyro', this.save) &&
+                getCardAspectChoice('wiz_pyro', this.save) === 'B'
+              ) {
+                this.spawnRing(t.x, t.y, 85, '#ffe082', 4.5);
+                this.spawnStarburst(t.x, t.y, 68, '#ff8a42', 10);
+                this.spawnFloatingText(t.x, t.y - 46, 'PHOENIX NOVA!', '#ffe082');
+                for (let j = 0; j < this.playerUnits.length; j++) {
+                  const ally = this.playerUnits[j];
+                  if (ally.hp <= 0) continue;
+                  if (Math.hypot(ally.x - t.x, ally.y - t.y) <= 85 + ally.radius) {
+                    this.healAlliedUnit(ally, ally.maxHp * 0.12);
+                  }
+                }
+                for (let j = 0; j < oppUnits.length; j++) {
+                  const foe = oppUnits[j];
+                  if (foe.hp <= 0) continue;
+                  if (Math.hypot(foe.x - t.x, foe.y - t.y) <= 85 + foe.radius) {
+                    foe.burnTimer = Math.max(foe.burnTimer, 3.5);
+                    foe.burnDps = Math.max(foe.burnDps, Math.max(8, Math.round(p.damage * 0.22)));
                   }
                 }
               }
@@ -7139,7 +7709,7 @@ export class ExpeditionEngine {
                 }
               } else if (p.isPiercing) {
                 const forwardDir = p.targetY >= p.startY ? 1 : -1;
-                const pierceCap = p.pierceMult !== undefined ? 1 : 2;
+                const pierceCap = p.pierceCap ?? (p.pierceMult !== undefined ? 1 : 2);
                 const pierceDmg = Math.round(p.damage * (p.pierceMult ?? 0.8));
                 let pierced = 0;
                 for (let j = 0; j < oppUnits.length; j++) {
@@ -7194,9 +7764,25 @@ export class ExpeditionEngine {
       this.pendingSpawns = [];
     }
 
+    const cleared = this.waveNumber;
+    this.victoryHopUnits = [];
     for (const u of this.units) {
       if (u.team === 'player' && u.hp > 0) {
         this.spawnDustBurst(u.x, u.y, 6, '#b8e0ff');
+        if (cleared < 100) {
+          this.victoryHopUnits.push({
+            x: u.x,
+            y: u.y,
+            drawSize: u.drawSize,
+            spriteKey: u.walkSpriteKey,
+            fallbackKey: u.fallbackWalkKey,
+            facingLeft: u.facingLeft,
+            life: 1.4,
+            maxLife: 1.4,
+            bouncePhase: this.vfxRand() * Math.PI * 2,
+          });
+          this.spawnDustBurst(u.x, u.y + 4, 4, '#ffe082');
+        }
       }
     }
     for (const t of this.enemyTowers) {
@@ -7213,11 +7799,12 @@ export class ExpeditionEngine {
     this.renderSortedUnits.length = 0;
     this.projectiles = [];
     this.pendingEchoSpells = [];
+    this.pendingSpellImpacts = [];
+    this.dropVfx = [];
     this.lanesOpenedBanner = null;
     this.resetArenaMechanics();
 
     this.wavesClearedThisRun++;
-    const cleared = this.waveNumber;
     const prevBest = this.bestWaveSoFar;
     if (cleared > this.bestWaveSoFar) {
       this.bestWaveSoFar = cleared;
@@ -7277,12 +7864,12 @@ export class ExpeditionEngine {
         gems: Math.round(this.currentWave.bossChestReward.gems * this.getTreasuryMultiplier()),
       };
       let relicFoundId: string | null = null;
-      if (this.currentWave.isBoss) {
+      if (this.currentWave.isBoss && cleared > 20) {
         const unowned = getRelicsForWorld(this.expeditionId).filter(
           (r) => !(r.id in this.ownedRelicsSnapshot)
         );
         if (unowned.length > 0) {
-          const guaranteed = this.relicPityCounter >= 4;
+          const guaranteed = cleared >= 50 && this.relicPityCounter >= 4;
           const chance = getRelicDropChance(cleared);
           if (guaranteed || Math.random() < chance) {
             const relic = unowned[Math.floor(Math.random() * unowned.length)];
@@ -7291,7 +7878,7 @@ export class ExpeditionEngine {
             this.relicPityCounter = 0;
             this.relicsFoundThisRun.push(relic.id);
             this.callbacks.onRelicFound?.(relic.id, 1, true, 0);
-          } else {
+          } else if (cleared >= 50) {
             this.relicPityCounter++;
           }
         }
@@ -7450,6 +8037,7 @@ export class ExpeditionEngine {
 
         if (b.kind === 'shrine') {
           const medicShieldMult = 1 + 0.1 * this.getPerkLevel('role_field_medic');
+          const crownDawnMult = this.getCrownOfDawnMult();
           const shieldPct = b.level >= 3 ? 0.16 : 0.12;
           const mendLv = this.getPerkLevel('human_divine_mend');
           const mendHasteDur = mendLv > 0 ? Math.min(2.5, mendLv * 0.5 + 0.5) : 0;
@@ -7458,11 +8046,10 @@ export class ExpeditionEngine {
             const ally = this.playerUnits[j];
             if (ally.hp <= 0) continue;
             if (Math.hypot(ally.x - b.x, ally.y - b.y) <= b.range) {
-              ally.hp = Math.min(ally.maxHp, ally.hp + b.damage);
-              ally.shieldHp = Math.min(
-                Math.max(ally.maxShieldHp, Math.round(ally.maxHp * 0.45)),
-                ally.shieldHp + Math.round(ally.maxHp * shieldPct * medicShieldMult)
-              );
+              this.healAlliedUnit(ally, b.damage);
+              this.grantAlliedShield(ally, ally.maxHp * shieldPct * medicShieldMult, {
+                cap: Math.round(ally.maxHp * 0.45 * crownDawnMult),
+              });
               if (mendHasteDur > 0) ally.hasteTimer = Math.max(ally.hasteTimer, mendHasteDur);
               healedAny = true;
             }
@@ -7536,7 +8123,7 @@ export class ExpeditionEngine {
             if (ally.team !== 'player' || ally.hp <= 0) continue;
             if (ally.lane === c.lane) {
               ally.hasteTimer = Math.max(ally.hasteTimer, 6.0);
-              ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.25);
+              this.healAlliedUnit(ally, ally.maxHp * 0.25);
             }
           }
         }
@@ -7809,8 +8396,72 @@ export class ExpeditionEngine {
     this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
   }
 
-  private spawnRing(x: number, y: number, maxRadius: number, color: string, lineWidth = 4): void {
-    this.rings.push({ x, y, radius: 12, maxRadius, life: 0.36, maxLife: 0.36, color, lineWidth });
+  private pushParticle(cfg: Particle): void {
+    if (this.particles.length >= this.maxActiveParticles) {
+      const evicted = this.particles.shift();
+      if (evicted && this.particlePool.length < this.maxActiveParticles) {
+        evicted.text = undefined;
+        this.particlePool.push(evicted);
+      }
+    }
+    const p = this.particlePool.pop();
+    if (p) {
+      p.x = cfg.x;
+      p.y = cfg.y;
+      p.vx = cfg.vx;
+      p.vy = cfg.vy;
+      p.life = cfg.life;
+      p.maxLife = cfg.maxLife;
+      p.color = cfg.color;
+      p.size = cfg.size;
+      p.text = cfg.text;
+      this.particles.push(p);
+    } else {
+      this.particles.push({ ...cfg });
+    }
+  }
+
+  private spawnRing(
+    x: number,
+    y: number,
+    maxRadius: number,
+    color: string,
+    lineWidth = 4,
+    maxLife = 0.36,
+    isFrostSnowflake = false
+  ): void {
+    if (this.rings.length >= this.maxActiveRings) {
+      const evicted = this.rings.shift();
+      if (evicted && this.ringPool.length < this.maxActiveRings) {
+        evicted.isFrostSnowflake = false;
+        this.ringPool.push(evicted);
+      }
+    }
+    const r = this.ringPool.pop();
+    if (r) {
+      r.x = x;
+      r.y = y;
+      r.radius = isFrostSnowflake ? 14 : 12;
+      r.maxRadius = maxRadius;
+      r.life = maxLife;
+      r.maxLife = maxLife;
+      r.color = color;
+      r.lineWidth = lineWidth;
+      r.isFrostSnowflake = isFrostSnowflake;
+      this.rings.push(r);
+    } else {
+      this.rings.push({
+        x,
+        y,
+        radius: isFrostSnowflake ? 14 : 12,
+        maxRadius,
+        life: maxLife,
+        maxLife,
+        color,
+        lineWidth,
+        isFrostSnowflake,
+      });
+    }
   }
 
   private spawnStarburst(
@@ -7818,42 +8469,76 @@ export class ExpeditionEngine {
     y: number,
     maxRadius: number,
     color: string,
-    rays = 8
+    rays = 4
   ): void {
-    this.starbursts.push({
-      x,
-      y,
-      radius: maxRadius * 0.35,
-      maxRadius,
-      life: 0.18,
-      maxLife: 0.18,
-      color,
-      rays,
-      rotation: Math.random() * Math.PI,
-    });
-  }
-
-  private spawnDustBurst(x: number, y: number, count: number, color: string): void {
-    for (let i = 0; i < count; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 25 + Math.random() * 65;
-      this.particles.push({
+    if (this.starbursts.length >= this.maxActiveStarbursts) {
+      const evicted = this.starbursts.shift();
+      if (evicted && this.starburstPool.length < this.maxActiveStarbursts) {
+        this.starburstPool.push(evicted);
+      }
+    }
+    const s = this.starburstPool.pop();
+    const rot = this.vfxRand() * Math.PI;
+    if (s) {
+      s.x = x;
+      s.y = y;
+      s.radius = maxRadius * 0.35;
+      s.maxRadius = maxRadius;
+      s.life = 0.18;
+      s.maxLife = 0.18;
+      s.color = color;
+      s.rays = rays;
+      s.rotation = rot;
+      this.starbursts.push(s);
+    } else {
+      this.starbursts.push({
         x,
         y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 20,
-        life: 0.35 + Math.random() * 0.2,
-        maxLife: 0.55,
+        radius: maxRadius * 0.35,
+        maxRadius,
+        life: 0.18,
+        maxLife: 0.18,
         color,
-        size: 5 + Math.random() * 5,
+        rays,
+        rotation: rot,
       });
     }
   }
 
-  private spawnDropVfx(kind: 'meteor' | 'keg', targetX: number, targetY: number): void {
+  private spawnDustBurst(x: number, y: number, count: number, color: string): void {
+    for (let i = 0; i < count; i++) {
+      const ang = this.vfxRand() * Math.PI * 2;
+      const spd = 25 + this.vfxRand() * 65;
+      this.pushParticle({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 20,
+        life: 0.35 + this.vfxRand() * 0.2,
+        maxLife: 0.55,
+        color,
+        size: 5 + this.vfxRand() * 5,
+      });
+    }
+  }
+
+  private spawnDropVfx(
+    kind: 'meteor' | 'keg',
+    targetX: number,
+    targetY: number,
+    opts?: {
+      duration?: number;
+      startX?: number;
+      startY?: number;
+      shadowRadius?: number;
+      showShadow?: boolean;
+      scale?: number;
+    }
+  ): void {
     const isMeteor = kind === 'meteor';
-    const startX = isMeteor ? targetX - 95 : targetX - 72;
-    const startY = isMeteor ? targetY - 290 : targetY - 195;
+    const startX = opts?.startX ?? (isMeteor ? targetX - 95 : targetX - 72);
+    const startY = opts?.startY ?? (isMeteor ? targetY - 290 : targetY - 195);
+    const duration = opts?.duration ?? (isMeteor ? 0.26 : 0.28);
     this.dropVfx.push({
       kind,
       x: startX,
@@ -7863,24 +8548,57 @@ export class ExpeditionEngine {
       targetX,
       targetY,
       elapsed: 0,
-      duration: isMeteor ? 0.26 : 0.28,
+      duration,
       spin: isMeteor ? Math.atan2(targetY - startY, targetX - startX) : 0,
-      scale: 1,
+      scale: opts?.scale ?? 1,
+      shadowRadius: opts?.shadowRadius,
+      showShadow: opts?.showShadow,
     });
   }
 
+  private updateDropVfx(dt: number): void {
+    for (let i = this.dropVfx.length - 1; i >= 0; i--) {
+      const d = this.dropVfx[i];
+      d.elapsed += dt;
+      const t = Math.min(1, d.elapsed / Math.max(0.01, d.duration));
+      if (d.kind === 'meteor') {
+        const ease = t * t * 0.65 + t * 0.35;
+        d.x = d.startX + (d.targetX - d.startX) * ease;
+        d.y = d.startY + (d.targetY - d.startY) * ease;
+        d.spin = Math.atan2(d.targetY - d.startY, d.targetX - d.startX);
+        this.pushParticle({
+          x: d.x + (Math.random() - 0.5) * 14,
+          y: d.y + (Math.random() - 0.5) * 14,
+          vx: (d.startX - d.targetX) * 0.35 + (Math.random() - 0.5) * 30,
+          vy: (d.startY - d.targetY) * 0.35 + (Math.random() - 0.5) * 30,
+          life: 0.22,
+          maxLife: 0.22,
+          color: Math.random() < 0.5 ? '#ff9842' : '#ffe082',
+          size: 6 + Math.random() * 5,
+        });
+      } else {
+        d.x = d.startX + (d.targetX - d.startX) * t;
+        d.y = d.startY + (d.targetY - d.startY) * t - Math.sin(t * Math.PI) * 95;
+        d.spin += dt * 15;
+        this.pushParticle({
+          x: d.x + (Math.random() - 0.5) * 10,
+          y: d.y - 10 + (Math.random() - 0.5) * 10,
+          vx: (Math.random() - 0.5) * 45,
+          vy: -35 - Math.random() * 35,
+          life: 0.18,
+          maxLife: 0.18,
+          color: Math.random() < 0.5 ? '#ffe082' : '#ff7043',
+          size: 3.5 + Math.random() * 3,
+        });
+      }
+      if (d.elapsed + 1e-6 >= d.duration) {
+        this.dropVfx.splice(i, 1);
+      }
+    }
+  }
+
   private spawnFrostBurst(x: number, y: number, radius: number): void {
-    this.rings.push({
-      x,
-      y,
-      radius: 14,
-      maxRadius: radius * 0.92,
-      life: 0.42,
-      maxLife: 0.42,
-      color: '#b8f4ff',
-      lineWidth: 3.5,
-      isFrostSnowflake: true,
-    });
+    this.spawnRing(x, y, radius * 0.92, '#b8f4ff', 3.5, 0.42, true);
     for (let i = 0; i < 10; i++) {
       const ang = (i / 10) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
       const spd = 170 + Math.random() * 115;
@@ -7909,7 +8627,7 @@ export class ExpeditionEngine {
   }
 
   private spawnFloatingText(x: number, y: number, text: string, color: string): void {
-    this.particles.push({ x, y, vx: 0, vy: -48, life: 0.9, maxLife: 0.9, color, size: 16, text });
+    this.pushParticle({ x, y, vx: 0, vy: -48, life: 0.9, maxLife: 0.9, color, size: 16, text });
   }
 
   private updateVfx(dt: number): void {
@@ -7921,45 +8639,6 @@ export class ExpeditionEngine {
       k.vy += 520 * dt;
       k.rotation += k.vRot * dt;
       if (k.life <= 0) this.koUnits.splice(i, 1);
-    }
-
-    for (let i = this.dropVfx.length - 1; i >= 0; i--) {
-      const d = this.dropVfx[i];
-      d.elapsed += dt;
-      const t = Math.min(1, d.elapsed / Math.max(0.05, d.duration));
-      if (d.kind === 'meteor') {
-        const ease = t * t * 0.4 + t * 0.6;
-        d.x = d.startX + (d.targetX - d.startX) * ease;
-        d.y = d.startY + (d.targetY - d.startY) * ease;
-        d.spin = Math.atan2(d.targetY - d.startY, d.targetX - d.startX);
-        this.particles.push({
-          x: d.x + (Math.random() - 0.5) * 14,
-          y: d.y + (Math.random() - 0.5) * 14,
-          vx: (d.startX - d.targetX) * 0.35 + (Math.random() - 0.5) * 30,
-          vy: (d.startY - d.targetY) * 0.35 + (Math.random() - 0.5) * 30,
-          life: 0.22,
-          maxLife: 0.22,
-          color: Math.random() < 0.5 ? '#ff9842' : '#ffe082',
-          size: 6 + Math.random() * 5,
-        });
-      } else {
-        d.x = d.startX + (d.targetX - d.startX) * t;
-        d.y = d.startY + (d.targetY - d.startY) * t - Math.sin(t * Math.PI) * 95;
-        d.spin += dt * 15;
-        this.particles.push({
-          x: d.x + (Math.random() - 0.5) * 10,
-          y: d.y - 10 + (Math.random() - 0.5) * 10,
-          vx: (Math.random() - 0.5) * 45,
-          vy: -35 - Math.random() * 35,
-          life: 0.18,
-          maxLife: 0.18,
-          color: Math.random() < 0.5 ? '#ffe082' : '#ff7043',
-          size: 3.5 + Math.random() * 3,
-        });
-      }
-      if (d.elapsed >= d.duration) {
-        this.dropVfx.splice(i, 1);
-      }
     }
 
     for (let i = this.frostShards.length - 1; i >= 0; i--) {
@@ -7982,7 +8661,13 @@ export class ExpeditionEngine {
         p.vx *= 0.94;
         p.vy *= 0.94;
       }
-      if (p.life <= 0) this.particles.splice(i, 1);
+      if (p.life <= 0) {
+        this.particles.splice(i, 1);
+        if (this.particlePool.length < this.maxActiveParticles) {
+          p.text = undefined;
+          this.particlePool.push(p);
+        }
+      }
     }
 
     for (let i = this.rings.length - 1; i >= 0; i--) {
@@ -7990,7 +8675,13 @@ export class ExpeditionEngine {
       r.life -= dt;
       const t = 1 - Math.max(0, r.life / r.maxLife);
       r.radius = 12 + (r.maxRadius - 12) * (1 - Math.pow(1 - t, 3));
-      if (r.life <= 0) this.rings.splice(i, 1);
+      if (r.life <= 0) {
+        this.rings.splice(i, 1);
+        if (this.ringPool.length < this.maxActiveRings) {
+          r.isFrostSnowflake = false;
+          this.ringPool.push(r);
+        }
+      }
     }
 
     for (let i = this.starbursts.length - 1; i >= 0; i--) {
@@ -7998,7 +8689,12 @@ export class ExpeditionEngine {
       s.life -= dt;
       const t = 1 - Math.max(0, s.life / s.maxLife);
       s.radius = s.maxRadius * (0.4 + 0.6 * t);
-      if (s.life <= 0) this.starbursts.splice(i, 1);
+      if (s.life <= 0) {
+        this.starbursts.splice(i, 1);
+        if (this.starburstPool.length < this.maxActiveStarbursts) {
+          this.starburstPool.push(s);
+        }
+      }
     }
 
     for (let i = this.laneWarnings.length - 1; i >= 0; i--) {
@@ -8033,6 +8729,7 @@ export class ExpeditionEngine {
     this.drawArenaMechanicsGround(ctx);
     this.drawDeploymentOverlay(ctx);
     this.drawBannerZones(ctx);
+    this.drawDropShadows(ctx);
     this.drawProps(ctx);
     this.drawEnemyGate(ctx);
     this.drawEnemyTowers(ctx);
@@ -8041,6 +8738,7 @@ export class ExpeditionEngine {
     this.drawVolatileKeg(ctx);
     this.drawBuildings(ctx);
     this.drawUnits(ctx);
+    this.drawVictoryHopUnits(ctx);
     this.drawKOUnits(ctx);
     this.drawMonarchCommander(ctx);
     this.drawProjectiles(ctx);
@@ -8807,18 +9505,20 @@ export class ExpeditionEngine {
       ctx.fill();
 
       const bScale = isCompactBattleViewport(this.viewportW, this.viewportH) ? 1.22 : 1.0;
-      const bDrawSize = b.drawSize * bScale;
+      const dh = b.drawSize * bScale;
       const img = spriteRegistry.get(b.spriteKey) ?? spriteRegistry.get(b.fallbackSpriteKey);
+      const dw =
+        img && img.width > 0 && img.height > 0 ? dh * (img.width / img.height) : dh;
       if (img && img.width > 0) {
-        ctx.drawImage(img, b.x - bDrawSize / 2, b.y - bDrawSize * 0.78, bDrawSize, bDrawSize);
+        ctx.drawImage(img, b.x - dw / 2, b.y - dh * 0.78, dw, dh);
         if (b.hitFlash > 0) {
           drawCompositeFlashMask(
             ctx,
             img,
-            b.x - bDrawSize / 2,
-            b.y - bDrawSize * 0.78,
-            bDrawSize,
-            bDrawSize,
+            b.x - dw / 2,
+            b.y - dh * 0.78,
+            dw,
+            dh,
             '#ffffff',
             0.55,
             'lighter',
@@ -8831,12 +9531,12 @@ export class ExpeditionEngine {
         ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
         ctx.fill();
       }
-      this.drawHpBar(ctx, b.x, b.y - bDrawSize * 0.78 - 6, 48, Math.max(0, b.hp / b.maxHp), '#4aa8ff');
+      this.drawHpBar(ctx, b.x, b.y - dh * 0.78 - 6, 48, Math.max(0, b.hp / b.maxHp), '#4aa8ff');
       const lifePct = Math.max(0, 1 - b.elapsed / Math.max(1, b.duration));
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
-      ctx.fillRect(b.x - 24, b.y - bDrawSize * 0.78, 48, 3);
+      ctx.fillRect(b.x - 24, b.y - dh * 0.78, 48, 3);
       ctx.fillStyle = '#ffe082';
-      ctx.fillRect(b.x - 24, b.y - bDrawSize * 0.78, 48 * lifePct, 3);
+      ctx.fillRect(b.x - 24, b.y - dh * 0.78, 48 * lifePct, 3);
       ctx.restore();
     }
   }
@@ -9292,15 +9992,18 @@ export class ExpeditionEngine {
           ctx.fill();
         }
 
+        const effCard = getEffectiveCardDisplay(cardId, this.save);
+        const primaryWalkKey = effCard.walkSpriteKey ?? def.walkSpriteKey;
+        const previewBaseDrawSize = def.drawSize + (effCard.isAwakened ? 6 : 0);
         const sheet =
-          (def.walkSpriteKey ? spriteRegistry.get(def.walkSpriteKey) : undefined) ??
+          (primaryWalkKey ? spriteRegistry.get(primaryWalkKey) : undefined) ??
           (def.fallbackWalkKey ? spriteRegistry.get(def.fallbackWalkKey) : undefined);
-        const usingFallback = Boolean(def.walkSpriteKey && !spriteRegistry.get(def.walkSpriteKey));
+        const usingFallback = Boolean(primaryWalkKey && !spriteRegistry.get(primaryWalkKey));
         if (sheet && sheet.width > 0) {
           const sortedPos = [...positions].sort((a, b) => a.y - b.y);
           const mobileUnitScale = computeMobileUnitVisualScale(
             this.viewportW,
-            def.drawSize,
+            previewBaseDrawSize,
             this.viewportH
           );
           ctx.globalAlpha = valid ? 0.78 : 0.48;
@@ -9310,12 +10013,12 @@ export class ExpeditionEngine {
               sheet,
               pos.x,
               pos.y + 10,
-              def.drawSize * mobileUnitScale,
+              previewBaseDrawSize * mobileUnitScale,
               false,
               { phase: 0, isMoving: false },
               SOLDIER_WALK_ANIM,
               {
-                spriteKey: usingFallback ? def.fallbackWalkKey : def.walkSpriteKey,
+                spriteKey: usingFallback ? def.fallbackWalkKey : primaryWalkKey,
                 overlayTint:
                   usingFallback && def.placeholderTint
                     ? { color: '#ffe082', alpha: 0.25, composite: 'source-over' }
@@ -9329,8 +10032,8 @@ export class ExpeditionEngine {
         if (positions.length > 1) {
           const minPosY = positions.reduce((acc, pos) => Math.min(acc, pos.y), py);
           const previewDrawSize =
-            def.drawSize *
-            computeMobileUnitVisualScale(this.viewportW, def.drawSize, this.viewportH);
+            previewBaseDrawSize *
+            computeMobileUnitVisualScale(this.viewportW, previewBaseDrawSize, this.viewportH);
           const pillY = Math.max(84, minPosY - previewDrawSize - 10);
           ctx.fillStyle = valid ? 'rgba(18, 26, 40, 0.88)' : 'rgba(60, 18, 20, 0.9)';
           ctx.strokeStyle = valid ? '#73c6ff' : '#ff6b6b';
@@ -9487,6 +10190,105 @@ export class ExpeditionEngine {
           ctx.fill();
         }
         ctx.restore();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawDropShadows(ctx: CanvasRenderingContext2D): void {
+    for (const d of this.dropVfx) {
+      if (!d.showShadow) continue;
+      const progress = Math.max(0, Math.min(1, d.elapsed / Math.max(0.01, d.duration)));
+      const scale = 0.22 + 0.78 * progress;
+      const alpha = 0.16 + 0.42 * progress;
+      const baseRx = d.shadowRadius ?? (d.kind === 'meteor' ? 46 : 34);
+      const rx = Math.max(8, baseRx * scale);
+      const ry = Math.max(4, rx * 0.42);
+      ctx.save();
+      ctx.fillStyle = `rgba(14, 10, 8, ${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(d.targetX, d.targetY + 4, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (const p of this.pendingSpellImpacts) {
+      const t = Math.max(0, Math.min(1, 1 - p.delay / Math.max(0.01, p.totalDelay)));
+      const scale = 0.22 + 0.78 * t;
+      const alpha = 0.16 + 0.42 * t;
+      ctx.save();
+      if (p.cardId === 'wiz_fireball') {
+        ctx.fillStyle = `rgba(255, 138, 66, ${(alpha * 0.34).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(255, 183, 77, ${(0.45 + 0.5 * t).toFixed(3)})`;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([12, 7]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = `rgba(255, 112, 67, ${(0.5 + 0.45 * t).toFixed(3)})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * scale, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (p.cardId === 'barrel_roll') {
+        ctx.fillStyle = `rgba(214, 142, 64, ${(alpha * 0.3).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(255, 184, 92, ${(0.45 + 0.45 * t).toFixed(3)})`;
+        ctx.lineWidth = 2.8;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = `rgba(255, 213, 128, ${(0.55 + 0.4 * t).toFixed(3)})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * scale, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (p.cardId === 'elf_volley') {
+        const pulse = 0.85 + Math.sin(this.elapsed * 10) * 0.15;
+        ctx.fillStyle = `rgba(52, 211, 153, ${(0.12 + 0.16 * t).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(110, 245, 210, ${((0.55 + 0.4 * t) * pulse).toFixed(3)})`;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = `rgba(126, 238, 255, ${(0.5 + 0.45 * t).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * scale, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        const pulse = 0.86 + Math.sin(this.elapsed * 9) * 0.14;
+        ctx.fillStyle = `rgba(115, 240, 155, ${(0.1 + 0.14 * t).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(115, 240, 155, ${((0.48 + 0.4 * t) * pulse).toFixed(3)})`;
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([9, 6]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
       ctx.restore();
     }
@@ -9907,18 +10709,24 @@ export class ExpeditionEngine {
       ctx.ellipse(t.x, t.y + 16, t.radius * 1.05, t.radius * 0.44, 0, 0, Math.PI * 2);
       ctx.stroke();
 
-      const sz = isCompactBattleViewport(this.viewportW, this.viewportH) ? Math.round(98 * 1.2) : 98;
+      const baseH = isCompactBattleViewport(this.viewportW, this.viewportH)
+        ? Math.round(112 * 1.2)
+        : 112;
       const img = spriteRegistry.get(t.spriteKey);
+      const w =
+        img && img.width > 0 && img.height > 0
+          ? Math.round(baseH * (img.width / Math.max(1, img.height)))
+          : baseH;
       if (img && img.width > 0) {
-        ctx.drawImage(img, t.x - sz / 2, t.y - sz * 0.76, sz, sz);
+        ctx.drawImage(img, t.x - w / 2, t.y - baseH * 0.76, w, baseH);
         if (t.hitFlash > 0) {
           drawCompositeFlashMask(
             ctx,
             img,
-            t.x - sz / 2,
-            t.y - sz * 0.76,
-            sz,
-            sz,
+            t.x - w / 2,
+            t.y - baseH * 0.76,
+            w,
+            baseH,
             '#ffffff',
             0.55,
             'lighter',
@@ -9946,7 +10754,7 @@ export class ExpeditionEngine {
             : t.style === 'boulder'
             ? `rgba(215, 204, 200, ${(0.8 * a).toFixed(3)})`
             : `rgba(255, 120, 100, ${(0.8 * a).toFixed(3)})`;
-        const muzzleY = t.y - Math.round(sz * 0.35);
+        const muzzleY = t.y - Math.round(baseH * 0.35);
         const grad = ctx.createRadialGradient(t.x, muzzleY, 2, t.x, muzzleY, 26);
         grad.addColorStop(0, glowColor);
         grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
@@ -9956,17 +10764,30 @@ export class ExpeditionEngine {
         ctx.fill();
       }
 
-      this.drawHpBar(ctx, t.x, t.y - sz * 0.76 - 8, 56, t.hp / Math.max(1, t.maxHp), '#ef5350');
+      this.drawHpBar(ctx, t.x, t.y - baseH * 0.76 - 8, 56, t.hp / Math.max(1, t.maxHp), '#ef5350');
       ctx.restore();
     }
   }
 
   private drawKeepAndTurrets(ctx: CanvasRenderingContext2D): void {
-    const battleKeepKey = getBattleKeepSpriteKey(this.save.castleLevels.keep);
+    const cmdFaction = COMMANDER_DEFS[this.activeCommander]?.factionId;
+    const battleKeepKey = getBattleKeepSpriteKey(this.save.castleLevels.keep, cmdFaction);
+    const defaultKeepKey = getBattleKeepSpriteKey(this.save.castleLevels.keep);
     const fallbackKeepKey = getCastleBuildingSpriteKey('keep', this.save.castleLevels.keep);
     const battleImg = spriteRegistry.get(battleKeepKey);
+    const defaultImg = spriteRegistry.get(defaultKeepKey);
+    const resolvedKey =
+      battleImg && battleImg.width > 0
+        ? battleKeepKey
+        : defaultImg && defaultImg.width > 0
+        ? defaultKeepKey
+        : fallbackKeepKey;
     const keepImg =
-      battleImg && battleImg.width > 0 ? battleImg : spriteRegistry.get(fallbackKeepKey);
+      battleImg && battleImg.width > 0
+        ? battleImg
+        : defaultImg && defaultImg.width > 0
+        ? defaultImg
+        : spriteRegistry.get(fallbackKeepKey);
     const keepScale = isCompactBattleViewport(this.viewportW, this.viewportH) ? 1.18 : 1.0;
     const box = getBattleKeepDrawBox(keepScale);
 
@@ -9974,6 +10795,11 @@ export class ExpeditionEngine {
     ctx.beginPath();
     ctx.ellipse(KEEP_X, KEEP_Y + 34, 108, 36, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    const keepRec = this.keepRecoil > 0 ? Math.sin((this.keepRecoil / 0.18) * Math.PI) : 0;
+    const keepScaleX = 1 + keepRec * 0.035;
+    const keepScaleY = 1 - keepRec * 0.04;
+    const keepRecOffY = keepRec * 2;
 
     if (keepImg && keepImg.width > 0 && keepImg.height > 0) {
       const aspect = keepImg.width / keepImg.height;
@@ -9988,7 +10814,11 @@ export class ExpeditionEngine {
       }
       const drawX = KEEP_X - drawW / 2;
       const drawY = box.drawY + box.drawH - drawH;
+      const keepBaseY = drawY + drawH;
       ctx.save();
+      ctx.translate(KEEP_X, keepBaseY);
+      ctx.scale(keepScaleX, keepScaleY);
+      ctx.translate(-KEEP_X, -keepBaseY + keepRecOffY);
       ctx.drawImage(keepImg, drawX, drawY, drawW, drawH);
       if (this.keepHitFlash > 0) {
         drawCompositeFlashMask(
@@ -10001,13 +10831,19 @@ export class ExpeditionEngine {
           '#ffffff',
           0.48,
           'lighter',
-          battleImg && battleImg.width > 0 ? battleKeepKey : fallbackKeepKey
+          resolvedKey
         );
       }
       ctx.restore();
     } else {
+      const keepBaseY = KEEP_Y + 30;
+      ctx.save();
+      ctx.translate(KEEP_X, keepBaseY);
+      ctx.scale(keepScaleX, keepScaleY);
+      ctx.translate(-KEEP_X, -keepBaseY + keepRecOffY);
       ctx.fillStyle = '#3b6db0';
       ctx.fillRect(KEEP_X - 70, KEEP_Y - 70, 140, 100);
+      ctx.restore();
     }
 
     // Subtle biome base framing props tucked around Royal Keep corners
@@ -10020,13 +10856,15 @@ export class ExpeditionEngine {
     // Flanking Outpost Turrets (Masons Lv 2+)
     if (this.save.castleLevels.masons >= 2) {
       const s = computeMobileStructureVisualScale(this.viewportW, this.viewportH);
-      const tw = Math.round(88 * s);
-      const th = Math.round(92 * s);
+      const th = Math.round(108 * s);
       const primaryKey =
         this.save.castleLevels.masons >= 4 ? 'tower_archer_lv3' : 'tower_archer_lv2';
       const fallbackKey =
         primaryKey === 'tower_archer_lv3' ? 'tower_archer_lv2' : 'tower_archer_lv3';
       const tImg = spriteRegistry.get(primaryKey) ?? spriteRegistry.get(fallbackKey);
+      const aspect =
+        tImg && tImg.width > 0 && tImg.height > 0 ? tImg.width / tImg.height : 1;
+      const tw = Math.round(th * aspect);
       const baseY = 1094;
       for (const lane of [0, 1] as const) {
         const tx = this.getLaneX(lane, 1065);
@@ -10034,10 +10872,18 @@ export class ExpeditionEngine {
         ctx.beginPath();
         ctx.ellipse(tx, baseY, 34 * s, 13 * s, 0, 0, Math.PI * 2);
         ctx.fill();
+        const tRec =
+          this.turretRecoil[lane] > 0 ? Math.sin((this.turretRecoil[lane] / 0.18) * Math.PI) : 0;
+        const tScaleX = 1 + tRec * 0.08;
+        const tScaleY = 1 - tRec * 0.09;
+        const tOffY = tRec * 3;
+        ctx.save();
+        ctx.translate(tx, baseY);
+        ctx.scale(tScaleX, tScaleY);
+        ctx.translate(-tx, -baseY + tOffY);
         if (tImg && tImg.width > 0) {
           ctx.drawImage(tImg, tx - tw / 2, baseY - th + 8, tw, th);
         } else {
-          ctx.save();
           ctx.fillStyle = '#8e96a4';
           ctx.strokeStyle = '#22150f';
           ctx.lineWidth = 3;
@@ -10053,8 +10899,8 @@ export class ExpeditionEngine {
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
-          ctx.restore();
         }
+        ctx.restore();
       }
     }
 
@@ -10155,6 +11001,24 @@ export class ExpeditionEngine {
         ctx.lineWidth = u.isBoss ? 3.5 : 2.5;
         ctx.beginPath();
         ctx.ellipse(u.x, footY, u.radius * 0.95, u.radius * 0.42, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Awakened mythic gold aura ring at feet (zero canvas filter, zero allocations)
+      if (u.isAwakened) {
+        const auraPulse = 0.85 + Math.sin(this.elapsed * 4.2 + u.id * 0.7) * 0.15;
+        ctx.strokeStyle = `rgba(255, 213, 79, ${(0.78 * auraPulse).toFixed(3)})`;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.ellipse(
+          u.x,
+          footY,
+          u.radius * 1.15 * auraPulse,
+          u.radius * 0.52 * auraPulse,
+          0,
+          0,
+          Math.PI * 2
+        );
         ctx.stroke();
       }
 
@@ -10267,6 +11131,7 @@ export class ExpeditionEngine {
             ? spriteRegistry.get(u.fallbackAttackKey)
             : undefined;
         const atkSheet = primaryAtk ?? safeFbAtk;
+        const attackStyle = resolveUnitAttackStyle(u);
         if (atkSheet && atkSheet.width > 0) {
           drawAnimatedAttackSprite(
             ctx,
@@ -10281,6 +11146,7 @@ export class ExpeditionEngine {
               shadowScale: u.isBoss ? 1.65 : 1,
               spriteKey: primaryAtk ? u.attackSpriteKey : u.fallbackAttackKey,
               teamOutline: u.team,
+              attackStyle,
             }
           );
         } else {
@@ -10305,6 +11171,8 @@ export class ExpeditionEngine {
                 shadowScale: u.isBoss ? 1.65 : 1,
                 spriteKey: primaryWalk ? u.walkSpriteKey : u.fallbackWalkKey,
                 teamOutline: u.team,
+                elapsed: this.elapsed,
+                animSeed: u.id,
               }
             );
           }
@@ -10331,6 +11199,8 @@ export class ExpeditionEngine {
               shadowScale: u.isBoss ? 1.65 : 1,
               spriteKey: primaryWalk ? u.walkSpriteKey : u.fallbackWalkKey,
               teamOutline: u.team,
+              elapsed: this.elapsed,
+              animSeed: u.id,
             }
           );
         }
@@ -10338,6 +11208,26 @@ export class ExpeditionEngine {
 
       if (hasSlap) {
         ctx.restore();
+      }
+
+      // Awakened mythic 3 rising golden sparkle motes around torso (zero canvas filter, zero allocations)
+      if (u.isAwakened) {
+        for (let sp = 0; sp < 3; sp++) {
+          const cyc = (this.elapsed * 0.95 + sp * 0.333 + u.id * 0.17) % 1;
+          const sx = u.x + Math.sin(cyc * Math.PI * 2 + sp * 2.1) * (u.radius * 0.9);
+          const sy = footY - drawSize * 0.35 - cyc * (drawSize * 0.48);
+          const sz = 2.2 + Math.sin(cyc * Math.PI) * 2.2;
+          ctx.fillStyle = sp === 1 ? '#fff7c2' : '#ffd54f';
+          ctx.globalAlpha = Math.sin(cyc * Math.PI) * 0.92;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - sz * 1.5);
+          ctx.lineTo(sx + sz * 0.65, sy);
+          ctx.lineTo(sx, sy + sz * 1.5);
+          ctx.lineTo(sx - sz * 0.65, sy);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
       }
 
       // Wizard Spellfire Ember Orbs
@@ -10553,6 +11443,32 @@ export class ExpeditionEngine {
     }
   }
 
+  private drawVictoryHopUnits(ctx: CanvasRenderingContext2D): void {
+    for (const h of this.victoryHopUnits) {
+      const sheet = spriteRegistry.get(h.spriteKey) ?? spriteRegistry.get(h.fallbackKey);
+      if (!sheet || sheet.width === 0) continue;
+      const hopOffset = Math.abs(Math.sin(h.bouncePhase)) * 18;
+      const drawSz =
+        h.drawSize * computeMobileUnitVisualScale(this.viewportW, h.drawSize, this.viewportH);
+      drawAnimatedWalkSprite(
+        ctx,
+        sheet,
+        h.x,
+        h.y - hopOffset,
+        drawSz,
+        h.facingLeft,
+        { phase: 0, isMoving: false },
+        SOLDIER_WALK_ANIM,
+        {
+          disableSecondaryMotion: true,
+          shadowScale: Math.max(0.55, 1 - hopOffset * 0.02),
+          spriteKey: h.spriteKey,
+          teamOutline: 'player',
+        }
+      );
+    }
+  }
+
   private drawKOUnits(ctx: CanvasRenderingContext2D): void {
     for (const k of this.koUnits) {
       const sheet = spriteRegistry.get(k.spriteKey) ?? spriteRegistry.get(k.fallbackKey);
@@ -10747,6 +11663,55 @@ export class ExpeditionEngine {
         ctx.beginPath();
         ctx.arc(1, 0, 2.8, 0, Math.PI * 2);
         ctx.fill();
+      } else if (style === 'star_bolt') {
+        // Luminous cyan-emerald celestial star-bolt with sparkling starlight trail
+        const trail = ctx.createLinearGradient(-32, 0, 10, 0);
+        trail.addColorStop(0, 'rgba(52, 211, 153, 0)');
+        trail.addColorStop(0.5, 'rgba(110, 231, 183, 0.62)');
+        trail.addColorStop(0.82, 'rgba(126, 238, 255, 0.92)');
+        trail.addColorStop(1, 'rgba(232, 251, 255, 0.98)');
+        ctx.fillStyle = trail;
+        ctx.beginPath();
+        ctx.moveTo(-32, 0);
+        ctx.lineTo(-2, -6.5);
+        ctx.lineTo(10, 0);
+        ctx.lineTo(-2, 6.5);
+        ctx.closePath();
+        ctx.fill();
+
+        for (let sp = 0; sp < 2; sp++) {
+          const sx = -15 - sp * 9;
+          const sy = (sp === 0 ? -1 : 1) * 3.2;
+          ctx.fillStyle = sp === 0 ? '#b9fff0' : '#7ef9ff';
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 3);
+          ctx.lineTo(sx + 2.4, sy);
+          ctx.lineTo(sx, sy + 3);
+          ctx.lineTo(sx - 2.4, sy);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.fillStyle = '#56f2c8';
+        ctx.strokeStyle = '#1b2d26';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(11, 0);
+        ctx.lineTo(2, -3);
+        ctx.lineTo(0, -8);
+        ctx.lineTo(-2, -3);
+        ctx.lineTo(-8, 0);
+        ctx.lineTo(-2, 3);
+        ctx.lineTo(0, 8);
+        ctx.lineTo(2, 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(1, 0, 2.6, 0, Math.PI * 2);
+        ctx.fill();
       } else if (style === 'emerald_arrow') {
         // Sylvan emerald-fletched arrow
         ctx.strokeStyle = 'rgba(88, 240, 148, 0.5)';
@@ -10891,6 +11856,7 @@ export class ExpeditionEngine {
     for (const d of this.dropVfx) {
       ctx.save();
       ctx.translate(d.x, d.y);
+      if (d.scale !== 1) ctx.scale(d.scale, d.scale);
       if (d.kind === 'meteor') {
         const meteorImg = spriteRegistry.get('prop_meteor');
         ctx.rotate(d.spin);
@@ -10963,15 +11929,21 @@ export class ExpeditionEngine {
       ctx.translate(s.x, s.y);
       ctx.rotate(s.rotation);
       ctx.fillStyle = s.color;
+      const innerRatio = s.rays === 4 ? 0.24 : 0.44;
       ctx.beginPath();
       for (let i = 0; i < s.rays * 2; i++) {
-        const rad = i % 2 === 0 ? s.radius : s.radius * 0.44;
+        const rad = i % 2 === 0 ? s.radius : s.radius * innerRatio;
         const ang = (i * Math.PI) / s.rays;
         if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
         else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
       }
       ctx.closePath();
       ctx.fill();
+      if (s.rays === 4) {
+        ctx.strokeStyle = '#22150f';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -11165,6 +12137,8 @@ export class ExpeditionEngine {
           level: this.save.cardLevels[cardId] ?? 1,
           manaCost,
           affordable: this.mana >= manaCost,
+          awakened: isCardAwakened(cardId, this.save),
+          aspect: getCardAspectChoice(cardId, this.save),
         };
       }),
       nextCard: nextId
@@ -11175,6 +12149,8 @@ export class ExpeditionEngine {
               level: this.save.cardLevels[nextId] ?? 1,
               manaCost,
               affordable: this.mana >= manaCost,
+              awakened: isCardAwakened(nextId, this.save),
+              aspect: getCardAspectChoice(nextId, this.save),
             };
           })()
         : null,

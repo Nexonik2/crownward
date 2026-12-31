@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { soundEngine } from '../game/audio';
 import {
   ASCENDED_PERK_DEFS,
+  canAwakenCard,
+  CARD_AWAKENING_COST,
   CARD_DEFS,
   CardDef,
   CASTLE_BUILDINGS,
@@ -15,11 +17,15 @@ import {
   getCardUpgradeCostWithDiscount,
   getCastleBuildingSpriteKey,
   getCheckpointBaselineSummary,
+  getEffectiveCardDisplay,
+  getRelicDefById,
   getRelicsForWorld,
   isBuildingUnlocked,
+  isCardAwakened,
   isWorldUnlocked,
   PRESTIGE_HALL_CARDS,
   RELIC_DEFS,
+  RelicDef,
   RESOURCE_META,
   ROYAL_BLESSINGS,
   ROYAL_KITS,
@@ -276,6 +282,8 @@ interface CastleHUDProps {
   onSelectCommander: (commanderId: CommanderId) => void;
   onUnlockCard: (cardId: CardId) => void;
   onUpgradeCard: (cardId: CardId) => void;
+  onAwakenCard?: (cardId: CardId) => void;
+  onSwitchCardAspect?: (cardId: CardId, aspect: 'A' | 'B') => void;
   onToggleDeckCard: (cardId: CardId) => void;
   onAutoFillDeck: () => void;
   onStartExpedition: (
@@ -427,9 +435,41 @@ interface CardTelemetry {
   dpsPerManaDisplay: string;
 }
 
-function getCardTelemetry(cardId: CardId, level: number): CardTelemetry {
+const RELIC_CATALYST_MAP = new Map<
+  string,
+  { cardId: CardId; baseName: string; ascendedName: string }
+>(
+  ALL_CARD_IDS.flatMap((cid) => {
+    const def = CARD_DEFS[cid];
+    if (!def.ascended) return [];
+    return [
+      [
+        def.ascended.pairedRelicId,
+        {
+          cardId: cid,
+          baseName: def.name,
+          ascendedName: def.ascended.name,
+        },
+      ] as const,
+    ];
+  })
+);
+
+function getCardTelemetry(
+  cardId: CardId,
+  level: number,
+  opts?: { awakened?: boolean; aspect?: 'A' | 'B' }
+): CardTelemetry {
   const def = CARD_DEFS[cardId];
-  const stats = getCardStatsAtLevel(cardId, level);
+  const baseStats = getCardStatsAtLevel(cardId, level);
+  const awakened = Boolean(opts?.awakened && def.ascended);
+  const stats = awakened
+    ? {
+        ...baseStats,
+        hp: Math.round(baseStats.hp * 1.14),
+        damage: Math.round(baseStats.damage * 1.12),
+      }
+    : baseStats;
   const isSapper = Boolean(def.isSapper);
   const isNonCombatBuilding =
     def.kind === 'building' &&
@@ -564,6 +604,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   onSelectCommander,
   onUnlockCard,
   onUpgradeCard,
+  onAwakenCard,
+  onSwitchCardAspect,
   onToggleDeckCard,
   onAutoFillDeck,
   onStartExpedition,
@@ -760,7 +802,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
       );
     }
     const lv = save.cardLevels[cardId] ?? 1;
-    if (lv >= 5 || lv >= maxCardLevelByWC) return false;
+    if (lv >= 5 || lv >= maxCardLevelByWC) {
+      return canAwakenCard(cardId, save).eligible;
+    }
     const cost = getCardUpgradeCostWithDiscount(cardId, lv, save);
     return (
       Boolean(cost) &&
@@ -1716,7 +1760,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     <h2 className="title-serif">Royal Armory</h2>
                   </div>
                 ) : (
-                  <h2 className="title-serif">Heroes &amp; Commanders</h2>
+                  <h2 className="title-serif">Commanders</h2>
                 )}
                 <button
                   className="btn btn-icon btn-close"
@@ -1724,7 +1768,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     soundEngine.playUiTap('modal_close');
                     setModal('none');
                   }}
-                  aria-label={heroesSubView === 'armory' ? 'Close Royal Armory' : 'Close Heroes'}
+                  aria-label={heroesSubView === 'armory' ? 'Close Royal Armory' : 'Close Commanders'}
                 >
                   ✕
                 </button>
@@ -1762,13 +1806,17 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                 <GameIcon id={activeFaction.icon} size={13} />
                                 <span>{activeFaction.name}</span>
                               </span>
-                              <span className="hero-equipped-pill">Active Hero</span>
+                              <span className="hero-equipped-pill">Active Commander</span>
                             </div>
                             <h3
                               className="title-serif"
                               style={{ color: activeFaction.textColor, marginTop: 4 }}
                             >
-                              {activeCmd.name}
+                              {activeCmd.id === 'monarch'
+                                ? save.monarchGender === 'queen'
+                                  ? 'Queen'
+                                  : 'King'
+                                : activeCmd.name}
                             </h3>
                             <div className="muted-text" style={{ fontSize: 12 }}>
                               {activeCmd.subfactionName}
@@ -1988,7 +2036,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     <h4 style={{ margin: '0 0 4px' }}>Royal Weapon Kits</h4>
                     <div className="muted-text" style={{ fontSize: 12, marginBottom: 8 }}>
                       Kit Skill is used as your Active Skill when{' '}
-                      <strong style={{ color: 'var(--parchment)' }}>Royal Monarch</strong> is
+                      <strong style={{ color: 'var(--parchment)' }}>King / Queen</strong> is
                       equipped. Other Commanders use their own Active Skill while still firing your
                       Forge weapon from the Keep.
                     </div>
@@ -2188,7 +2236,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           </div>
                         </div>
                         <div className="muted-text armory-info-footnote">
-                          Equipped on Keep Commander; activates as Hero Skill when Royal Monarch
+                          Equipped on Keep Commander; activates as Commander Skill when King / Queen
                           leads.
                         </div>
                       </>
@@ -2281,12 +2329,14 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           const defB = CARD_DEFS[b];
           const lvA = save.cardLevels[a] ?? 1;
           const lvB = save.cardLevels[b] ?? 1;
-          const telA = getCardTelemetry(a, lvA);
-          const telB = getCardTelemetry(b, lvB);
+          const effA = getEffectiveCardDisplay(a, save);
+          const effB = getEffectiveCardDisplay(b, save);
+          const telA = getCardTelemetry(a, lvA, { awakened: effA.isAwakened, aspect: effA.aspect });
+          const telB = getCardTelemetry(b, lvB, { awakened: effB.isAwakened, aspect: effB.aspect });
 
           if (tableSort) {
             if (tableSort.key === 'name') {
-              const cmp = defA.name.localeCompare(defB.name);
+              const cmp = effA.name.localeCompare(effB.name);
               return tableSort.dir === 'asc' ? cmp : -cmp;
             }
             const getMetric = (def: typeof defA, tel: CardTelemetry): number | null => {
@@ -2472,14 +2522,17 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     }
                     const cDef = CARD_DEFS[cid];
                     const cFaction = FACTION_DEFS[cDef.faction];
+                    const eff = getEffectiveCardDisplay(cid, save);
                     return (
                       <button
                         key={cid}
                         type="button"
-                        className={`mini-deck-slot filled faction-frame-${cDef.faction}`}
+                        className={`mini-deck-slot filled faction-frame-${cDef.faction} ${
+                          eff.isAwakened ? 'is-awakened' : ''
+                        }`}
                         style={{ '--slot-accent': cFaction.accentColor } as React.CSSProperties}
-                        title={`Tap to unequip ${cDef.name}`}
-                        aria-label={`Unequip ${cDef.name}`}
+                        title={`Tap to unequip ${eff.name}`}
+                        aria-label={`Unequip ${eff.name}`}
                         onClick={() => onToggleDeckCard(cid)}
                       >
                         <span className="mini-deck-mana">{cDef.manaCost}</span>
@@ -2490,9 +2543,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           <GameIcon id={cFaction.icon} size={9} />
                         </span>
                         <div className="mini-deck-portrait">
-                          <CardPortrait cardId={cid} size={42} fluid />
+                          <CardPortrait cardId={cid} size={42} fluid awakened={eff.isAwakened} />
                         </div>
-                        <span className="mini-deck-name">{cDef.name}</span>
+                        <span className="mini-deck-name">
+                          {eff.isAwakened ? `✦ ${eff.name}` : eff.name}
+                        </span>
                       </button>
                     );
                   })}
@@ -2712,10 +2767,21 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     const idB = compareIds[1] ?? null;
                     const defA = CARD_DEFS[idA];
                     const lvA = save.cardLevels[idA] ?? 1;
-                    const telA = getCardTelemetry(idA, lvA);
+                    const effA = getEffectiveCardDisplay(idA, save);
+                    const telA = getCardTelemetry(idA, lvA, {
+                      awakened: effA.isAwakened,
+                      aspect: effA.aspect,
+                    });
                     const defB = idB ? CARD_DEFS[idB] : null;
                     const lvB = idB ? (save.cardLevels[idB] ?? 1) : 1;
-                    const telB = idB ? getCardTelemetry(idB, lvB) : null;
+                    const effB = idB ? getEffectiveCardDisplay(idB, save) : null;
+                    const telB =
+                      idB && effB
+                        ? getCardTelemetry(idB, lvB, {
+                            awakened: effB.isAwakened,
+                            aspect: effB.aspect,
+                          })
+                        : null;
 
                     const formatDelta = (
                       valA: number | null,
@@ -2858,20 +2924,20 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         <div className="compare-head-row">
                           <div className="compare-stat-lbl">Stat</div>
                           <div className="compare-card-head">
-                            <CardPortrait cardId={idA} size={28} />
+                            <CardPortrait cardId={idA} size={28} awakened={effA.isAwakened} />
                             <div className="compare-card-title">
                               <span className="compare-badge">A</span>
-                              <strong>{defA.name}</strong>
+                              <strong>{effA.isAwakened ? `✦ ${effA.name}` : effA.name}</strong>
                               <span className="muted-text" style={{ fontSize: 10.5 }}>Lv.{lvA}</span>
                             </div>
                           </div>
                           <div className="compare-card-head">
-                            {defB ? (
+                            {defB && effB ? (
                               <>
-                                <CardPortrait cardId={idB!} size={28} />
+                                <CardPortrait cardId={idB!} size={28} awakened={effB.isAwakened} />
                                 <div className="compare-card-title">
                                   <span className="compare-badge b">B</span>
-                                  <strong>{defB.name}</strong>
+                                  <strong>{effB.isAwakened ? `✦ ${effB.name}` : effB.name}</strong>
                                   <span className="muted-text" style={{ fontSize: 10.5 }}>Lv.{lvB}</span>
                                 </div>
                               </>
@@ -2939,12 +3005,17 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     const cardFaction = FACTION_DEFS[def.faction];
                     const factionUnlocked = save.unlockedFactions.includes(def.faction);
                     const unlocked = factionUnlocked && save.unlockedCards.includes(cardId);
+                    const eff = getEffectiveCardDisplay(cardId, save);
                     const usingPlaceholder =
                       def.kind === 'unit' &&
+                      !eff.isAwakened &&
                       Boolean(def.walkSpriteKey && !spriteRegistry.get(def.walkSpriteKey));
                     const level = save.cardLevels[cardId] ?? 1;
                     const inDeck = save.equippedDeck.includes(cardId);
-                    const tel = getCardTelemetry(cardId, level);
+                    const tel = getCardTelemetry(cardId, level, {
+                      awakened: eff.isAwakened,
+                      aspect: eff.aspect,
+                    });
                     const { stats } = tel;
                     const nextCost = level < 5 ? getCardUpgradeCostWithDiscount(cardId, level, save) : null;
                     const unlockCost = def.unlockCost;
@@ -2965,7 +3036,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     return (
                       <div
                         key={cardId}
-                        className={`shop-card faction-frame-${def.faction} ${inDeck ? 'in-deck' : ''} ${unlocked ? '' : 'locked-card'} ${compareIdx >= 0 ? 'in-compare' : ''}`}
+                        className={`shop-card faction-frame-${def.faction} ${inDeck ? 'in-deck' : ''} ${unlocked ? '' : 'locked-card'} ${compareIdx >= 0 ? 'in-compare' : ''} ${eff.isAwakened ? 'is-awakened' : ''}`}
                         style={{ '--card-faction-accent': cardFaction.accentColor } as React.CSSProperties}
                         onClick={() => setCardInfoId(cardId)}
                       >
@@ -2996,9 +3067,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                 e.stopPropagation();
                                 setCardInfoId(cardId);
                               }}
-                              aria-label={`Inspect ${def.name}`}
+                              aria-label={`Inspect ${eff.name}`}
                             >
-                              <CardPortrait cardId={cardId} size={84} fluid />
+                              <CardPortrait cardId={cardId} size={84} fluid awakened={eff.isAwakened} />
                             </button>
                           </div>
 
@@ -3009,14 +3080,16 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               e.stopPropagation();
                               setCardInfoId(cardId);
                             }}
-                            aria-label={`Details for ${def.name}`}
+                            aria-label={`Details for ${eff.name}`}
                           >
                             i
                           </button>
                         </div>
 
                         <div className="shop-card-title-row">
-                          <strong className="shop-card-name">{def.name}</strong>
+                          <strong className="shop-card-name">
+                            {eff.isAwakened ? `✦ ${eff.name}` : eff.name}
+                          </strong>
                         </div>
 
                         <div className="shop-card-stars-row">
@@ -3238,9 +3311,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           const cardFaction = FACTION_DEFS[def.faction];
                           const factionUnlocked = save.unlockedFactions.includes(def.faction);
                           const unlocked = factionUnlocked && save.unlockedCards.includes(cardId);
+                          const eff = getEffectiveCardDisplay(cardId, save);
                           const level = save.cardLevels[cardId] ?? 1;
                           const inDeck = save.equippedDeck.includes(cardId);
-                          const tel = getCardTelemetry(cardId, level);
+                          const tel = getCardTelemetry(cardId, level, {
+                            awakened: eff.isAwakened,
+                            aspect: eff.aspect,
+                          });
                           const nextCost = level < 5 ? getCardUpgradeCostWithDiscount(cardId, level, save) : null;
                           const unlockCost = def.unlockCost;
                           const wcLocked = level >= maxCardLevelByWC && level < 5;
@@ -3259,7 +3336,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           return (
                             <tr
                               key={cardId}
-                              className={`${inDeck ? 'in-deck' : ''} ${unlocked ? '' : 'locked-row'} ${compareIdx >= 0 ? 'in-compare' : ''}`}
+                              className={`${inDeck ? 'in-deck' : ''} ${unlocked ? '' : 'locked-row'} ${compareIdx >= 0 ? 'in-compare' : ''} ${eff.isAwakened ? 'is-awakened' : ''}`}
                               style={{ cursor: 'pointer' }}
                               onClick={() => setCardInfoId(cardId)}
                             >
@@ -3272,13 +3349,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                       e.stopPropagation();
                                       setCardInfoId(cardId);
                                     }}
-                                    aria-label={`Inspect ${def.name}`}
+                                    aria-label={`Inspect ${eff.name}`}
                                   >
-                                    <CardPortrait cardId={cardId} size={50} />
+                                    <CardPortrait cardId={cardId} size={50} awakened={eff.isAwakened} />
                                   </button>
                                   <div className="stats-card-info">
                                     <strong className="stats-card-name">
-                                      {def.name}
+                                      {eff.isAwakened ? `✦ ${eff.name}` : eff.name}
                                       {tel.unitCount > 1 && (
                                         <span className="muted-text" style={{ fontSize: 10.5, marginLeft: 4 }}>
                                           ×{tel.unitCount}
@@ -3416,9 +3493,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       const cardFaction = FACTION_DEFS[def.faction];
                       const factionUnlocked = save.unlockedFactions.includes(def.faction);
                       const unlocked = factionUnlocked && save.unlockedCards.includes(cardId);
+                      const eff = getEffectiveCardDisplay(cardId, save);
                       const level = save.cardLevels[cardId] ?? 1;
                       const inDeck = save.equippedDeck.includes(cardId);
-                      const tel = getCardTelemetry(cardId, level);
+                      const tel = getCardTelemetry(cardId, level, {
+                        awakened: eff.isAwakened,
+                        aspect: eff.aspect,
+                      });
                       const { stats } = tel;
                       const nextCost = level < 5 ? getCardUpgradeCostWithDiscount(cardId, level, save) : null;
                       const unlockCost = def.unlockCost;
@@ -3440,7 +3521,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       return (
                         <div
                           key={cardId}
-                          className={`stats-mobile-card faction-frame-${def.faction} ${inDeck ? 'in-deck' : ''} ${unlocked ? '' : 'locked-card'} ${compareIdx >= 0 ? 'in-compare' : ''}`}
+                          className={`stats-mobile-card faction-frame-${def.faction} ${inDeck ? 'in-deck' : ''} ${unlocked ? '' : 'locked-card'} ${compareIdx >= 0 ? 'in-compare' : ''} ${eff.isAwakened ? 'is-awakened' : ''}`}
                           onClick={() => setCardInfoId(cardId)}
                         >
                           <div className="stats-mobile-head">
@@ -3458,15 +3539,17 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                   e.stopPropagation();
                                   setCardInfoId(cardId);
                                 }}
-                                aria-label={`Inspect ${def.name}`}
+                                aria-label={`Inspect ${eff.name}`}
                               >
-                                <CardPortrait cardId={cardId} size={60} />
+                                <CardPortrait cardId={cardId} size={60} awakened={eff.isAwakened} />
                               </button>
                             </div>
 
                             <div className="stats-mobile-title-block">
                               <div className="stats-mobile-name-row">
-                                <strong className="shop-card-name">{def.name}</strong>
+                                <strong className="shop-card-name">
+                                  {eff.isAwakened ? `✦ ${eff.name}` : eff.name}
+                                </strong>
                                 {inDeck && (
                                   <span
                                     className="shop-card-equipped-badge is-inline"
@@ -3642,8 +3725,21 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               const level = save.cardLevels[cardInfoId] ?? 1;
               const isMaxLevel = level >= 5;
               const inDeck = save.equippedDeck.includes(cardInfoId);
-              const tel = getCardTelemetry(cardInfoId, level);
-              const nextTel = !isMaxLevel ? getCardTelemetry(cardInfoId, level + 1) : null;
+              const eff = getEffectiveCardDisplay(cardInfoId, save);
+              const tel = getCardTelemetry(cardInfoId, level, {
+                awakened: eff.isAwakened,
+                aspect: eff.aspect,
+              });
+              const nextTel = !isMaxLevel
+                ? getCardTelemetry(cardInfoId, level + 1, {
+                    awakened: eff.isAwakened,
+                    aspect: eff.aspect,
+                  })
+                : null;
+              const ascDef = def.ascended;
+              const pairedRelic = ascDef ? getRelicDefById(ascDef.pairedRelicId) : undefined;
+              const hasPairedRelic = ascDef ? ascDef.pairedRelicId in ownedRelicsMap : false;
+              const awakenCheck = canAwakenCard(cardInfoId, save);
               const baseCost = !isMaxLevel ? def.upgradeCosts[level - 1] : null;
               const nextCost = !isMaxLevel
                 ? getCardUpgradeCostWithDiscount(cardInfoId, level, save)
@@ -3830,14 +3926,20 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                   }}
                 >
                   <div
-                    className={`armory-info-popup card-panel has-pinned-footer card-detail-popup faction-frame-${def.faction}`}
+                    className={`armory-info-popup card-panel has-pinned-footer card-detail-popup faction-frame-${def.faction} ${
+                      eff.isAwakened ? 'is-awakened' : ''
+                    }`}
                     onClick={(e) => e.stopPropagation()}
                     role="dialog"
                     aria-modal="true"
                   >
                     <div className="popup-header">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                        <CardPortrait cardId={cardInfoId} size={52} />
+                        <CardPortrait
+                          cardId={cardInfoId}
+                          size={52}
+                          awakened={eff.isAwakened}
+                        />
                         <div style={{ minWidth: 0 }}>
                           <div className="card-detail-title-row">
                             <FactionManaBadge
@@ -3847,7 +3949,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               className="card-detail-mana-badge"
                             />
                             <h3 className="title-serif" style={{ color: 'var(--gold)' }}>
-                              {def.name}
+                              {eff.isAwakened ? `✦ ${eff.name}` : eff.name}
                             </h3>
                           </div>
                           <div className="card-detail-sub-row">
@@ -3949,6 +4051,116 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           )}
                         </div>
                       </div>
+
+                      {ascDef && (
+                        <div
+                          className={`card-awakening-panel ${
+                            eff.isAwakened ? 'is-awakened' : ''
+                          }`}
+                        >
+                          <div className="card-awakening-header">
+                            <CardPortrait cardId={cardInfoId} size={44} awakened />
+                            <div className="card-awakening-title-block">
+                              <div className="card-awakening-kicker">
+                                {eff.isAwakened ? '✦ AWAKENED ASCENDED FORM' : '✦ ASCENDED AWAKENING'}
+                              </div>
+                              <strong className="card-awakening-name">{ascDef.name}</strong>
+                              <div className="card-awakening-stats">+14% HP / +12% DMG</div>
+                            </div>
+                            <span
+                              className={`card-awakening-status-chip ${
+                                eff.isAwakened ? 'is-active' : ''
+                              }`}
+                            >
+                              {eff.isAwakened ? 'Active' : 'Locked'}
+                            </span>
+                          </div>
+
+                          {eff.isAwakened ? (
+                            <div className="aspect-switcher-wrap">
+                              <div className="aspect-switcher-label">
+                                Active Aspect (Free 1-tap swap):
+                              </div>
+                              <div
+                                className="aspect-switcher-row"
+                                role="group"
+                                aria-label="Ascended Aspect selector"
+                              >
+                                {[ascDef.aspectA, ascDef.aspectB].map((asp) => {
+                                  const isActive = eff.aspect === asp.id;
+                                  return (
+                                    <button
+                                      key={asp.id}
+                                      type="button"
+                                      aria-pressed={isActive}
+                                      className={`aspect-choice-btn ${isActive ? 'is-active' : ''}`}
+                                      onClick={() => onSwitchCardAspect?.(cardInfoId, asp.id)}
+                                    >
+                                      <div className="aspect-choice-top">
+                                        <span className="aspect-choice-id">Aspect {asp.id}</span>
+                                        <span className="aspect-choice-tag">{asp.shortTag}</span>
+                                      </div>
+                                      <strong className="aspect-choice-name">{asp.name}</strong>
+                                      <span className="aspect-choice-desc">
+                                        {renderHighlightedDecreeDesc(asp.desc)}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="awakening-gates-row">
+                                <span
+                                  className={`awakening-gate-chip ${
+                                    hasPairedRelic ? 'is-met' : 'is-unmet'
+                                  }`}
+                                >
+                                  <GameIcon id={pairedRelic?.icon ?? 'chest'} size={13} />
+                                  <span>
+                                    Relic: {pairedRelic?.name ?? ascDef.pairedRelicId}{' '}
+                                    {hasPairedRelic ? '✓' : '· Unfound'}
+                                  </span>
+                                </span>
+                                <span
+                                  className={`awakening-gate-chip ${
+                                    level >= 5 ? 'is-met' : 'is-unmet'
+                                  }`}
+                                >
+                                  <span>
+                                    {level >= 5 ? 'Card Lv.5 ✓' : `Requires Lv.5 (Now Lv.${level})`}
+                                  </span>
+                                </span>
+                              </div>
+
+                              <div className="awakening-aspects-preview">
+                                <div className="awakening-aspect-preview-line">
+                                  <strong>Aspect A · {ascDef.aspectA.name}:</strong>{' '}
+                                  {ascDef.aspectA.desc}
+                                </div>
+                                <div className="awakening-aspect-preview-line">
+                                  <strong>Aspect B · {ascDef.aspectB.name}:</strong>{' '}
+                                  {ascDef.aspectB.desc}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                className="btn btn-primary awakening-cta-btn"
+                                disabled={!awakenCheck.eligible}
+                                title={awakenCheck.reason}
+                                onClick={() => onAwakenCard?.(cardInfoId)}
+                              >
+                                {`Awaken · ${CARD_AWAKENING_COST.coins} Coins · ${CARD_AWAKENING_COST.wood} Wood · ${CARD_AWAKENING_COST.stone} Stone · ${CARD_AWAKENING_COST.gems} Gems`}
+                              </button>
+                              {!awakenCheck.eligible && awakenCheck.reason && (
+                                <div className="awakening-reason-note">{awakenCheck.reason}</div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="popup-footer card-detail-footer">
@@ -4393,6 +4605,140 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         const pureAscended = ASCENDED_PERK_DEFS.filter((p) => !p.secondaryFactionId && p.factionId);
         const mixedAscended = ASCENDED_PERK_DEFS.filter((p) => p.secondaryFactionId || p.category === 'role');
 
+        const universalRelics = RELIC_DEFS.filter((r) => r.worldId === 'any');
+        const renderRelicCard = (relic: RelicDef) => {
+          const lv = ownedRelicsMap[relic.id] ?? 0;
+          const owned = lv > 0;
+          const equipped = equippedRelicsList.includes(relic.id);
+          const slotsFull = equippedRelicsList.length >= maxEquippedRelics;
+          const nextCost =
+            owned && lv < relic.maxLevel ? relic.upgradeCosts[lv - 1] : null;
+          const canAffordUpgrade = nextCost
+            ? canAfford(save.resources, nextCost)
+            : false;
+          const catalyst = RELIC_CATALYST_MAP.get(relic.id);
+          const catalystAwakened = catalyst
+            ? isCardAwakened(catalyst.cardId, save)
+            : false;
+
+          return (
+            <div
+              key={relic.id}
+              className={`select-card museum-relic-card perk-rarity-${relic.rarity} ${
+                equipped ? 'active is-equipped' : ''
+              } ${owned ? 'is-owned' : 'is-locked'}`}
+            >
+              <div className="museum-relic-head">
+                <div className={`relic-medallion perk-rarity-${relic.rarity}`}>
+                  <GameIcon id={relic.icon} size={30} />
+                </div>
+                <div className="museum-relic-title-block">
+                  <div className="museum-relic-title-row">
+                    <strong>{relic.name}</strong>
+                    {owned ? (
+                      <span className="museum-relic-lv-badge">
+                        Lv.{lv}/{relic.maxLevel}
+                      </span>
+                    ) : (
+                      <span className="museum-relic-lock-badge">
+                        <GameIcon id="lock" size={11} /> Unfound
+                      </span>
+                    )}
+                  </div>
+                  <div className="museum-relic-meta-row">
+                    <span className={`museum-rarity-tag rarity-${relic.rarity}`}>
+                      {relic.rarity}
+                    </span>
+                    {equipped && (
+                      <span className="museum-equipped-tag">✓ Equipped</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {catalyst && (
+                <div
+                  className={`museum-catalyst-badge ${
+                    catalystAwakened ? 'is-awakened' : owned ? 'is-owned' : 'is-unfound'
+                  }`}
+                >
+                  <span className="museum-catalyst-text">
+                    Catalyst: {catalyst.baseName} → {catalyst.ascendedName}
+                  </span>
+                  <span className="museum-catalyst-status">
+                    {catalystAwakened
+                      ? '✦ Awakened'
+                      : owned
+                      ? 'Owned'
+                      : 'Unfound'}
+                  </span>
+                </div>
+              )}
+
+              {owned ? (
+                <>
+                  <div className="muted-text museum-relic-desc">
+                    {renderHighlightedDecreeDesc(relic.levelDescs[lv - 1])}
+                  </div>
+                  {nextCost && (
+                    <div className="muted-text museum-relic-next">
+                      <strong>Lv.{lv + 1}:</strong> {relic.levelDescs[lv]}
+                    </div>
+                  )}
+                  <div className="museum-relic-actions">
+                    <button
+                      type="button"
+                      className={`btn ${equipped ? 'btn-primary' : ''}`}
+                      disabled={!equipped && slotsFull}
+                      onClick={() => onEquipRelic?.(relic.id)}
+                    >
+                      {equipped
+                        ? 'Unequip'
+                        : slotsFull
+                        ? `Slots Full (${maxEquippedRelics}/${maxEquippedRelics})`
+                        : 'Equip'}
+                    </button>
+                    {nextCost ? (
+                      <button
+                        type="button"
+                        className="btn btn-green museum-relic-upgrade-btn"
+                        disabled={!canAffordUpgrade}
+                        title={(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                          .filter((k) => nextCost[k] > 0)
+                          .map((k) => `${nextCost[k].toLocaleString()} ${RESOURCE_META[k].label}`)
+                          .join(' · ')}
+                        onClick={() => onUpgradeRelic?.(relic.id)}
+                      >
+                        <span>Upgrade</span>
+                        {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                          .filter((k) => nextCost[k] > 0)
+                          .map((k) => (
+                            <span key={k} className="relic-cost-inline">
+                              <GameIcon id={RESOURCE_META[k].icon} size={12} />
+                              <span>{nextCost[k].toLocaleString()}</span>
+                            </span>
+                          ))}
+                      </button>
+                    ) : (
+                      <span className="cost-chip shop-card-max-chip">★ MAX</span>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="muted-text museum-relic-desc" style={{ opacity: 0.85 }}>
+                    {relic.levelDescs[0]}
+                  </div>
+                  <div className="museum-relic-hint">
+                    <GameIcon id="lock" size={12} />
+                    <span>{relic.unlockHint}</span>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        };
+
         return (
           <div
             className="modal-backdrop"
@@ -4478,20 +4824,22 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       </div>
                       <div
                         className="museum-pity-pill"
-                        title="Boss War Chests in each world drop unowned Relics; 4 dry Boss clears guarantee an unowned Relic on the next Boss clear."
+                        title="Boss War Chests (Wave 30+) drop unowned Relics; 4 dry Wave 50+ Boss clears guarantee an unowned Relic on the next Wave 50+ Boss clear."
                       >
                         <GameIcon id="spark" size={14} />
                         <span>
                           {pityCount >= 4
-                            ? 'Next Boss Clear: Guaranteed Relic!'
-                            : `Boss Pity: ${pityCount}/4`}
+                            ? 'Next Wave 50+ Boss: Guaranteed Relic!'
+                            : `Wave 50+ Boss Pity: ${pityCount}/4`}
                         </span>
                       </div>
                     </div>
 
                     {WORLD_ORDER.map((worldId) => {
                       const exp = EXPEDITIONS[worldId];
-                      const worldRelics = getRelicsForWorld(worldId);
+                      const worldRelics = getRelicsForWorld(worldId).filter(
+                        (r) => r.worldId === worldId
+                      );
                       const theme = WORLD_BIOME_THEME[worldId];
                       return (
                         <div key={worldId} className="museum-world-group">
@@ -4507,119 +4855,30 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             </span>
                           </div>
                           <div className="museum-relics-grid">
-                            {worldRelics.map((relic) => {
-                              const lv = ownedRelicsMap[relic.id] ?? 0;
-                              const owned = lv > 0;
-                              const equipped = equippedRelicsList.includes(relic.id);
-                              const slotsFull = equippedRelicsList.length >= maxEquippedRelics;
-                              const nextCost =
-                                owned && lv < relic.maxLevel ? relic.upgradeCosts[lv - 1] : null;
-                              const canAffordUpgrade = nextCost
-                                ? canAfford(save.resources, nextCost)
-                                : false;
-
-                              return (
-                                <div
-                                  key={relic.id}
-                                  className={`select-card museum-relic-card perk-rarity-${relic.rarity} ${
-                                    equipped ? 'active is-equipped' : ''
-                                  } ${owned ? 'is-owned' : 'is-locked'}`}
-                                >
-                                  <div className="museum-relic-head">
-                                    <div className={`relic-medallion perk-rarity-${relic.rarity}`}>
-                                      <GameIcon id={relic.icon} size={30} />
-                                    </div>
-                                    <div className="museum-relic-title-block">
-                                      <div className="museum-relic-title-row">
-                                        <strong>{relic.name}</strong>
-                                        {owned ? (
-                                          <span className="museum-relic-lv-badge">
-                                            Lv.{lv}/{relic.maxLevel}
-                                          </span>
-                                        ) : (
-                                          <span className="museum-relic-lock-badge">
-                                            <GameIcon id="lock" size={11} /> Unfound
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="museum-relic-meta-row">
-                                        <span className={`museum-rarity-tag rarity-${relic.rarity}`}>
-                                          {relic.rarity}
-                                        </span>
-                                        {equipped && (
-                                          <span className="museum-equipped-tag">✓ Equipped</span>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  {owned ? (
-                                    <>
-                                      <div className="muted-text museum-relic-desc">
-                                        {renderHighlightedDecreeDesc(relic.levelDescs[lv - 1])}
-                                      </div>
-                                      {nextCost && (
-                                        <div className="muted-text museum-relic-next">
-                                          <strong>Lv.{lv + 1}:</strong> {relic.levelDescs[lv]}
-                                        </div>
-                                      )}
-                                      <div className="museum-relic-actions">
-                                        <button
-                                          type="button"
-                                          className={`btn ${equipped ? 'btn-primary' : ''}`}
-                                          disabled={!equipped && slotsFull}
-                                          onClick={() => onEquipRelic?.(relic.id)}
-                                        >
-                                          {equipped
-                                            ? 'Unequip'
-                                            : slotsFull
-                                            ? `Slots Full (${maxEquippedRelics}/${maxEquippedRelics})`
-                                            : 'Equip'}
-                                        </button>
-                                        {nextCost ? (
-                                          <button
-                                            type="button"
-                                            className="btn btn-green museum-relic-upgrade-btn"
-                                            disabled={!canAffordUpgrade}
-                                            title={(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
-                                              .filter((k) => nextCost[k] > 0)
-                                              .map((k) => `${nextCost[k].toLocaleString()} ${RESOURCE_META[k].label}`)
-                                              .join(' · ')}
-                                            onClick={() => onUpgradeRelic?.(relic.id)}
-                                          >
-                                            <span>Upgrade</span>
-                                            {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
-                                              .filter((k) => nextCost[k] > 0)
-                                              .map((k) => (
-                                                <span key={k} className="relic-cost-inline">
-                                                  <GameIcon id={RESOURCE_META[k].icon} size={12} />
-                                                  <span>{nextCost[k].toLocaleString()}</span>
-                                                </span>
-                                              ))}
-                                          </button>
-                                        ) : (
-                                          <span className="cost-chip shop-card-max-chip">★ MAX</span>
-                                        )}
-                                      </div>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <div className="muted-text museum-relic-desc" style={{ opacity: 0.85 }}>
-                                        {relic.levelDescs[0]}
-                                      </div>
-                                      <div className="museum-relic-hint">
-                                        <GameIcon id="lock" size={12} />
-                                        <span>{relic.unlockHint}</span>
-                                      </div>
-                                    </>
-                                  )}
-                                </div>
-                              );
-                            })}
+                            {worldRelics.map((relic) => renderRelicCard(relic))}
                           </div>
                         </div>
                       );
                     })}
+
+                    {universalRelics.length > 0 && (
+                      <div className="museum-world-group">
+                        <div
+                          className="museum-world-group-head"
+                          style={{ borderColor: 'rgba(255, 213, 79, 0.55)' }}
+                        >
+                          <span style={{ color: 'var(--gold)', fontWeight: 800 }}>
+                            Universal Relics (All Worlds)
+                          </span>
+                          <span className="muted-text" style={{ fontSize: 11.5 }}>
+                            {universalRelics.filter((r) => (ownedRelicsMap[r.id] ?? 0) > 0).length}/{universalRelics.length} Found
+                          </span>
+                        </div>
+                        <div className="museum-relics-grid">
+                          {universalRelics.map((relic) => renderRelicCard(relic))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="museum-codex-view">

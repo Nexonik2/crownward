@@ -14,6 +14,7 @@ import {
   COMMANDER_DEFS,
   ENEMY_TOWER_DEFS,
   EXPEDITIONS,
+  FACTION_BATTLE_KEEP_ANCHORS,
   FACTION_DEFS,
   getBattleKeepSpriteKey,
   getCardStatsAtLevel,
@@ -22,6 +23,7 @@ import {
   ROYAL_KITS,
   WORLD_ORDER,
 } from '../game/data';
+import { getBattleKeepDrawBox, getCommanderAnchorPos } from '../game/expeditionEngine';
 import { drawMonarchWithWeapon } from '../game/monarchRenderer';
 import {
   ALL_CARD_IDS,
@@ -125,11 +127,11 @@ const CITADEL_NPC_LIST: ReadonlyArray<{
   note: string;
   drawSize: number;
   sfxKey: SfxSampleKey;
-  pokeKind: 'villager' | 'sheep' | 'chicken';
+  pokeKind: 'villager' | 'villager_female' | 'sheep' | 'chicken';
 }> = [
   {
     key: 'npc_villager_a_walk',
-    label: 'Town Villager (Tunic)',
+    label: 'Town Villager (Male)',
     note: 'Citadel cobblestone walker & doorway visitor (6f)',
     drawSize: 40,
     sfxKey: 'villager_poke',
@@ -137,11 +139,11 @@ const CITADEL_NPC_LIST: ReadonlyArray<{
   },
   {
     key: 'npc_villager_b_walk',
-    label: 'Town Villager (Apron)',
+    label: 'Town Villager (Female)',
     note: 'Citadel cobblestone walker & doorway visitor (6f)',
     drawSize: 40,
-    sfxKey: 'villager_poke',
-    pokeKind: 'villager',
+    sfxKey: 'villager_poke_f',
+    pokeKind: 'villager_female',
   },
   {
     key: 'npc_sheep_walk',
@@ -162,6 +164,25 @@ const CITADEL_NPC_LIST: ReadonlyArray<{
 ];
 
 const UNIT_CARD_IDS: CardId[] = ALL_CARD_IDS.filter((id) => CARD_DEFS[id].kind === 'unit');
+const ASCENDED_STUDIO_LIST: ReadonlyArray<{
+  id: 'asc_paladin' | 'asc_starleaf' | 'asc_strategos' | 'asc_juggernaut' | 'asc_archmage';
+  cardId: CardId;
+}> = [
+  { id: 'asc_paladin', cardId: 'sun_knight' },
+  { id: 'asc_starleaf', cardId: 'elf_archer' },
+  { id: 'asc_strategos', cardId: 'spartan_captain' },
+  { id: 'asc_juggernaut', cardId: 'orc_brute' },
+  { id: 'asc_archmage', cardId: 'wiz_pyro' },
+];
+type AscendedStudioId = (typeof ASCENDED_STUDIO_LIST)[number]['id'];
+type StudioUnitKey = CardId | AscendedStudioId;
+const ASCENDED_STUDIO_BY_ID: Record<
+  AscendedStudioId,
+  (typeof ASCENDED_STUDIO_LIST)[number]
+> = Object.fromEntries(ASCENDED_STUDIO_LIST.map((u) => [u.id, u])) as Record<
+  AscendedStudioId,
+  (typeof ASCENDED_STUDIO_LIST)[number]
+>;
 const SPELL_CARD_IDS: CardId[] = ALL_CARD_IDS.filter((id) => CARD_DEFS[id].kind === 'spell');
 const BUILDING_CARD_IDS: CardId[] = ALL_CARD_IDS.filter((id) => CARD_DEFS[id].kind === 'building');
 const EXPEDITION_IDS: ExpeditionId[] = WORLD_ORDER;
@@ -392,14 +413,37 @@ const MonarchPreviewCard: React.FC<{
   );
 };
 
+const FACTION_BATTLE_KEEPS: ReadonlyArray<{
+  faction: Exclude<FactionId, 'crownward'>;
+  spriteKey: 'battle_keep_sylvan' | 'battle_keep_solar' | 'battle_keep_orcs' | 'battle_keep_pyre';
+}> = [
+  { faction: 'sylvan', spriteKey: 'battle_keep_sylvan' },
+  { faction: 'solar', spriteKey: 'battle_keep_solar' },
+  { faction: 'orcs', spriteKey: 'battle_keep_orcs' },
+  { faction: 'pyre', spriteKey: 'battle_keep_pyre' },
+];
+
 const BattleKeepPreviewCard: React.FC<{
   keepLevel: 1 | 2 | 3 | 4 | 5;
+  commanderFaction?: FactionId;
   backdrop: 'checker' | 'arena';
-}> = ({ keepLevel, backdrop }) => {
+}> = ({ keepLevel, commanderFaction, backdrop }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const keepKey = getBattleKeepSpriteKey(keepLevel);
-  const anchor = BATTLE_KEEP_PLATFORM_ANCHORS[keepLevel];
+  const keepKey = getBattleKeepSpriteKey(keepLevel, commanderFaction);
+  const isFactionKeep = Boolean(commanderFaction && commanderFaction !== 'crownward');
+  const anchor =
+    (isFactionKeep && commanderFaction
+      ? FACTION_BATTLE_KEEP_ANCHORS[commanderFaction]
+      : undefined) ?? BATTLE_KEEP_PLATFORM_ANCHORS[keepLevel];
   const keepImg = spriteRegistry.get(keepKey);
+  const cardTitle =
+    isFactionKeep && commanderFaction
+      ? `${FACTION_DEFS[commanderFaction].name} Keep`
+      : `Keep Lv.${keepLevel}`;
+  const titleColor =
+    isFactionKeep && commanderFaction
+      ? FACTION_DEFS[commanderFaction].accentColor
+      : '#fbbf24';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -428,18 +472,20 @@ const BattleKeepPreviewCard: React.FC<{
         ctx.fillRect(0, 0, w, h);
       }
 
-      const drawW = 204;
-      const drawH = 204;
+      const worldBox = getBattleKeepDrawBox(1);
+      const drawW = 224;
+      const drawH = 224;
       const drawX = Math.round((w - drawW) / 2);
-      const drawY = Math.round(h - drawH - 12);
+      const drawY = Math.round(h - drawH - 10);
 
       const img = spriteRegistry.get(keepKey);
       if (img && img.width > 0) {
         ctx.drawImage(img, drawX, drawY, drawW, drawH);
       }
 
-      const cmdX = drawX + drawW * anchor.normX;
-      const cmdFootY = drawY + drawH * anchor.normFootY;
+      const worldAnchor = getCommanderAnchorPos(keepLevel, 1, commanderFaction);
+      const cmdX = drawX + (worldAnchor.x - worldBox.drawX);
+      const cmdFootY = drawY + (worldAnchor.footY - worldBox.drawY);
 
       ctx.strokeStyle = 'rgba(255, 213, 79, 0.55)';
       ctx.lineWidth = 2.5;
@@ -465,7 +511,7 @@ const BattleKeepPreviewCard: React.FC<{
 
     raf = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(raf);
-  }, [keepKey, anchor, backdrop]);
+  }, [keepKey, keepLevel, commanderFaction, backdrop]);
 
   return (
     <div
@@ -477,7 +523,7 @@ const BattleKeepPreviewCard: React.FC<{
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-        <strong style={{ color: '#fbbf24', fontSize: 12.5 }}>Keep Lv.{keepLevel}</strong>
+        <strong style={{ color: titleColor, fontSize: 12.5 }}>{cardTitle}</strong>
         <span
           style={{
             fontSize: 10,
@@ -494,7 +540,7 @@ const BattleKeepPreviewCard: React.FC<{
       <canvas
         ref={canvasRef}
         width={240}
-        height={236}
+        height={244}
         style={{
           width: '100%',
           height: 'auto',
@@ -627,7 +673,7 @@ const NpcWalkPreviewCard: React.FC<{
 const AssetStudio: React.FC = () => {
   const [tab, setTab] = useState<StudioTab>('units');
   const [factionFilter, setFactionFilter] = useState<'all' | FactionId>('all');
-  const [selectedUnitId, setSelectedUnitId] = useState<CardId>(UNIT_CARD_IDS[0]);
+  const [selectedUnitId, setSelectedUnitId] = useState<StudioUnitKey>(UNIT_CARD_IDS[0]);
   const [animMode, setAnimMode] = useState<AnimMode>('walk');
   const [activeSheet, setActiveSheet] = useState<SheetAction>('walk');
 
@@ -655,6 +701,7 @@ const AssetStudio: React.FC = () => {
   const [audioTopic, setAudioTopic] = useState<
     'all' | 'wave' | 'boons' | 'citadel' | 'cards' | 'spells' | 'attacks' | 'hits' | 'raw'
   >('all');
+  const [cardUpgradePreviewFaction, setCardUpgradePreviewFaction] = useState<FactionId | 'neutral'>('neutral');
   const [audioCatalog, setAudioCatalog] = useState<AudioDebugEntry[]>(() =>
     soundEngine.getAudioDebugCatalog()
   );
@@ -675,7 +722,34 @@ const AssetStudio: React.FC = () => {
     return UNIT_CARD_IDS.filter((id) => CARD_DEFS[id].faction === factionFilter);
   }, [factionFilter]);
 
-  const unitDef = CARD_DEFS[selectedUnitId];
+  const filteredAscended = useMemo(() => {
+    if (factionFilter === 'all') return ASCENDED_STUDIO_LIST;
+    return ASCENDED_STUDIO_LIST.filter(
+      (item) => CARD_DEFS[item.cardId].faction === factionFilter
+    );
+  }, [factionFilter]);
+
+  const allFilteredUnitKeys = useMemo<StudioUnitKey[]>(
+    () => [...filteredUnits, ...filteredAscended.map((u) => u.id)],
+    [filteredUnits, filteredAscended]
+  );
+
+  const ascEntry =
+    selectedUnitId in ASCENDED_STUDIO_BY_ID
+      ? ASCENDED_STUDIO_BY_ID[selectedUnitId as AscendedStudioId]
+      : null;
+  const resolvedCardId: CardId = ascEntry ? ascEntry.cardId : (selectedUnitId as CardId);
+  const baseUnitDef = CARD_DEFS[resolvedCardId];
+  const isAscendedUnit = Boolean(ascEntry && baseUnitDef.ascended);
+  const unitDef = isAscendedUnit && baseUnitDef.ascended
+    ? {
+        ...baseUnitDef,
+        name: baseUnitDef.ascended.name,
+        drawSize: baseUnitDef.drawSize + 6,
+        walkSpriteKey: baseUnitDef.ascended.walkSpriteKey,
+        attackSpriteKey: baseUnitDef.ascended.attackSpriteKey,
+      }
+    : baseUnitDef;
   const walkKey = unitDef.walkSpriteKey;
   const attackKey = unitDef.attackSpriteKey;
   const editingKey = activeSheet === 'walk' ? walkKey : attackKey;
@@ -866,18 +940,18 @@ const AssetStudio: React.FC = () => {
         stepFrame(1);
       } else if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
         e.preventDefault();
-        const idx = filteredUnits.indexOf(selectedUnitId);
-        if (idx === -1 || filteredUnits.length === 0) return;
+        const idx = allFilteredUnitKeys.indexOf(selectedUnitId);
+        if (idx === -1 || allFilteredUnitKeys.length === 0) return;
         const nextIdx =
           e.code === 'ArrowDown'
-            ? (idx + 1) % filteredUnits.length
-            : (idx - 1 + filteredUnits.length) % filteredUnits.length;
-        setSelectedUnitId(filteredUnits[nextIdx]);
+            ? (idx + 1) % allFilteredUnitKeys.length
+            : (idx - 1 + allFilteredUnitKeys.length) % allFilteredUnitKeys.length;
+        setSelectedUnitId(allFilteredUnitKeys[nextIdx]);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [tab, stepFrame, liveFrame, filteredUnits, selectedUnitId]);
+  }, [tab, stepFrame, liveFrame, allFilteredUnitKeys, selectedUnitId]);
 
   // Main Animation Stage Canvas Loop using the REAL game animator functions
   useEffect(() => {
@@ -1081,7 +1155,7 @@ const AssetStudio: React.FC = () => {
     backdrop,
   ]);
 
-  const lv1Stats = getCardStatsAtLevel(selectedUnitId, 1);
+  const lv1Stats = getCardStatsAtLevel(resolvedCardId, 1);
 
   return (
     <div
@@ -1115,7 +1189,7 @@ const AssetStudio: React.FC = () => {
           <nav style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {(
               [
-                ['units', `Units & NPCs (${UNIT_CARD_IDS.length} + ${CITADEL_NPC_LIST.length})`],
+                ['units', `Units & NPCs (${UNIT_CARD_IDS.length} + ${ASCENDED_STUDIO_LIST.length} Asc + ${CITADEL_NPC_LIST.length})`],
                 ['heroes', `Hero Previews (6 + ${ALL_COMMANDER_IDS.length})`],
                 ['commanders', `Commanders (${ALL_COMMANDER_IDS.length})`],
                 ['spells', `Spells (${SPELL_CARD_IDS.length})`],
@@ -1241,6 +1315,74 @@ const AssetStudio: React.FC = () => {
                     </button>
                   );
                 })}
+                {filteredAscended.length > 0 && (
+                  <>
+                    <div
+                      style={{
+                        marginTop: 8,
+                        paddingTop: 8,
+                        borderTop: '1px solid #2c3547',
+                        fontSize: 10.5,
+                        fontWeight: 800,
+                        letterSpacing: '0.04em',
+                        textTransform: 'uppercase',
+                        color: '#fbbf24',
+                      }}
+                    >
+                      ✦ Flagship Ascended ({filteredAscended.length})
+                    </div>
+                    {filteredAscended.map(({ id, cardId }) => {
+                      const baseDef = CARD_DEFS[cardId];
+                      const asc = baseDef.ascended!;
+                      const active = id === selectedUnitId;
+                      const modified =
+                        hasCustomOffset(offsets, asc.walkSpriteKey) ||
+                        hasCustomOffset(offsets, asc.attackSpriteKey);
+                      return (
+                        <button
+                          key={id}
+                          onClick={() => setSelectedUnitId(id)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '6px 8px',
+                            borderRadius: 8,
+                            background: active ? '#3b2f16' : '#1b1711',
+                            border: `1px solid ${active ? '#fbbf24' : '#574520'}`,
+                            color: '#fef3c7',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <CardPortrait cardId={cardId} size={32} awakened />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: 12.5,
+                                fontWeight: 700,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                color: '#fde68a',
+                              }}
+                            >
+                              ✦ {asc.name}
+                            </div>
+                            <div style={{ fontSize: 10.5, color: FACTION_DEFS[baseDef.faction].accentColor }}>
+                              {id} · {baseDef.name}
+                            </div>
+                          </div>
+                          {modified && (
+                            <span title="Has custom offsets" style={{ color: '#fbbf24', fontSize: 11 }}>
+                              ●
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
               </div>
             </aside>
 
@@ -1590,7 +1732,7 @@ const AssetStudio: React.FC = () => {
                     >
                       {unitDef.manaCost}
                     </span>
-                    <CardPortrait cardId={selectedUnitId} size={50} />
+                    <CardPortrait cardId={resolvedCardId} size={50} awakened={isAscendedUnit} />
                     <span style={{ fontSize: 10.5, fontWeight: 700 }}>{unitDef.name.split(' ')[0]}</span>
                     <span style={{ fontSize: 9, color: '#94a3b8' }}>{unitDef.roleTag}</span>
                   </div>
@@ -1600,7 +1742,7 @@ const AssetStudio: React.FC = () => {
                     style={{
                       flex: 1,
                       background: '#171c26',
-                      border: '1px solid #334059',
+                      border: `1px solid ${isAscendedUnit ? '#fbbf24' : '#334059'}`,
                       borderRadius: 10,
                       padding: 8,
                       fontSize: 10.5,
@@ -1608,7 +1750,7 @@ const AssetStudio: React.FC = () => {
                     }}
                   >
                     <div style={{ fontWeight: 800, color: '#fbbf24', marginBottom: 2 }}>
-                      {unitDef.name}
+                      {isAscendedUnit ? `✦ ${unitDef.name}` : unitDef.name}
                     </div>
                     <div style={{ color: '#94a3b8', marginBottom: 4 }}>
                       Lv.1 ❤️ {lv1Stats.hp} · ⚔️ {lv1Stats.damage}
@@ -1674,7 +1816,7 @@ const AssetStudio: React.FC = () => {
               >
                 <div>
                   <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 15 }}>
-                    Section 1 — Monarchs × Royal Weapons (2 × 3 Matrix)
+                    Section 1 — King &amp; Queen × Royal Weapons (2 × 3 Matrix)
                   </div>
                   <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
                     Live <code>drawMonarchWithWeapon</code> canvas renderer with idle breathing &amp; attack flourish decay
@@ -2054,7 +2196,7 @@ const AssetStudio: React.FC = () => {
                 </button>
               </div>
               <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                Showing 5 Battle Keeps · {EXPEDITION_IDS.length} Enemy Guard Towers · {EXPEDITION_IDS.length * GATE_TIERS.length} Gates
+                Showing {5 + FACTION_BATTLE_KEEPS.length} Battle Keeps · {EXPEDITION_IDS.length} Enemy Guard Towers · {EXPEDITION_IDS.length * GATE_TIERS.length} Gates
               </span>
             </div>
 
@@ -2172,15 +2314,23 @@ const AssetStudio: React.FC = () => {
             <section style={panelStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
                 <strong style={{ color: '#fbbf24', fontSize: 14.5 }}>
-                  Battle Keeps (lv1..5) + Commander Platform Anchor
+                  Battle Keeps (lv1..5 + 4 Faction Keeps) + Commander Platform Anchor
                 </strong>
                 <span style={{ fontSize: 11, color: '#94a3b8' }}>
-                  204×204 Keep + 66px Monarch via <code>BATTLE_KEEP_PLATFORM_ANCHORS</code>
+                  224×224 Keep + 66px Commander via <code>BATTLE_KEEP_PLATFORM_ANCHORS</code> &amp; <code>FACTION_BATTLE_KEEP_ANCHORS</code>
                 </span>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 12 }}>
                 {([1, 2, 3, 4, 5] as const).map((lv) => (
                   <BattleKeepPreviewCard key={lv} keepLevel={lv} backdrop={gateBackdrop} />
+                ))}
+                {FACTION_BATTLE_KEEPS.map(({ faction, spriteKey }) => (
+                  <BattleKeepPreviewCard
+                    key={spriteKey}
+                    keepLevel={4}
+                    commanderFaction={faction}
+                    backdrop={gateBackdrop}
+                  />
                 ))}
               </div>
             </section>
@@ -2424,8 +2574,10 @@ const AssetStudio: React.FC = () => {
             },
             {
               title: 'Spells & Combat Effects',
-              entries: sfxEntries.filter((e) =>
-                ['deploy_spell', 'frost', 'fireball', 'heal', 'crit'].includes(e.key)
+              entries: sfxEntries.filter(
+                (e) =>
+                  e.key.startsWith('spell_') ||
+                  ['deploy_spell', 'frost', 'fireball', 'heal', 'crit'].includes(e.key)
               ),
             },
             {
@@ -2449,7 +2601,20 @@ const AssetStudio: React.FC = () => {
             {
               title: 'Critters & Villagers',
               entries: sfxEntries.filter((e) =>
-                ['sheep_baa', 'chicken_cluck', 'villager_poke'].includes(e.key)
+                ['sheep_baa', 'chicken_cluck', 'villager_poke', 'villager_poke_f'].includes(e.key)
+              ),
+            },
+            {
+              title: 'Wave & Battle Flow',
+              entries: sfxEntries.filter((e) =>
+                [
+                  'fanfare_victory',
+                  'fanfare_defeat',
+                  'horn_wave',
+                  'horn_boss',
+                  'overtime_horn',
+                  'tower_collapse',
+                ].includes(e.key)
               ),
             },
             {
@@ -2458,8 +2623,12 @@ const AssetStudio: React.FC = () => {
                 (e) =>
                   e.key.startsWith('ui_') ||
                   e.key.startsWith('jingle_') ||
-                  e.key === 'coin_plunder' ||
-                  e.key === 'scroll_open'
+                  [
+                    'scroll_open',
+                    'chest_relic',
+                    'trade_coins',
+                    'mana_ready',
+                  ].includes(e.key)
               ),
             },
           ];
@@ -2503,7 +2672,7 @@ const AssetStudio: React.FC = () => {
                   marginBottom: 10,
                 }}
               >
-                <strong>Suitability Check:</strong> Preserved Wave Start, Overtime Frenzy, Victory Fanfare, Defeat, and Boon Draft Open harp arpeggio; upgraded 31 retro clips to Kenney CC0 foley + 4 new clips (<code>card_place</code>, <code>scroll_open</code>, <code>ko_goblin</code>, <code>ko_brute</code>). Note any key from <strong>Raw .wav Samples ({sfxEntries.length})</strong> you want swapped or tweaked.
+                <strong>Pass 6B Synced Audio (68 .wavs):</strong> Synced projectile spell windups &amp; impacts across 6 new spell WAVs (<code>spell_comet_incoming</code>, <code>spell_arrow_rain</code>, <code>spell_volley_whoosh</code>, <code>spell_starfall</code>, <code>spell_solar_flare</code>, <code>spell_barrel_roll</code>), rebuilt 51 combat/spell/world WAVs with unified DSP mastering, and preserved all 17 locked stingers &amp; critters (plus 6 music tracks = 74 total samples).
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {audioCatalog
@@ -2608,17 +2777,22 @@ const AssetStudio: React.FC = () => {
 
             {showTopic('boons') && (
               <div style={panelStyle}>
-                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
-                  Boons &amp; Siege Plunder (9)
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 4 }}>
+                  Boons, Relics &amp; Siege Plunder (11)
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 8 }}>
+                  Ambush 10/10, Ascended Discovery/Awaken &amp; Milestones all share the unified <code>jingle_boon_heroic</code> reward fanfare.
                 </div>
                 {renderButtons(
                   [
                     ['Boon Draft Open', () => soundEngine.playBoonDraftOpen(false, false)],
                     ['Boon: Common', () => soundEngine.playBoonPick('common')],
+                    ['Boon: Uncommon', () => soundEngine.playBoonPick('uncommon')],
                     ['Boon: Rare', () => soundEngine.playBoonPick('rare')],
-                    ['Boon: Heroic', () => soundEngine.playBoonPick('heroic')],
-                    ['Ambush 10/10!', () => soundEngine.playBoonPick('heroic', { unlockedAmbush: true })],
+                    ['Boon: Epic', () => soundEngine.playBoonPick('epic')],
+                    ['Heroic Reward (Unified)', () => soundEngine.playBoonPick('heroic')],
                     ['Overflow Grant', () => soundEngine.playBoonPick('common', { isOverflowGrant: true })],
+                    ['Relic Drop', () => soundEngine.playRelicDrop()],
                     ['Siege Plunder', () => soundEngine.playPlunderDrop(false)],
                     ['Gem Plunder', () => soundEngine.playPlunderDrop(true)],
                     ['Tower Destroy', () => soundEngine.playTowerDestroy(true)],
@@ -2628,30 +2802,70 @@ const AssetStudio: React.FC = () => {
               </div>
             )}
 
-            {showTopic('citadel') && (
-              <div style={panelStyle}>
-                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14, marginBottom: 8 }}>
-                  Citadel, Cards, Armory &amp; Critters (12)
+            {showTopic('citadel') && (() => {
+              const selectedFaction =
+                cardUpgradePreviewFaction === 'neutral' ? undefined : cardUpgradePreviewFaction;
+              return (
+                <div style={{ ...panelStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14 }}>
+                    Citadel, Armory &amp; Critters (15)
+                  </div>
+                  {renderButtons(
+                    [
+                      ['Bldg Upgrade (Lv.2–3)', () => soundEngine.playBuildingUpgrade(2, 5)],
+                      ['Bldg Upgrade (Lv.4)', () => soundEngine.playBuildingUpgrade(4, 5)],
+                      ['Bldg Lv.5 MAX', () => soundEngine.playBuildingUpgrade(5, 5)],
+                      ['Card Unlock (Merged)', () => soundEngine.playCardUnlock()],
+                      ['Relic Upgrade (Merged)', () => soundEngine.playRelicUpgrade(2)],
+                      ['Relic Lv.3 MAX', () => soundEngine.playRelicUpgrade(3)],
+                      ['Royal Trader', () => soundEngine.playTradeSuccess()],
+                      ['Equip Weapon', () => soundEngine.playArmoryEquip('weapon')],
+                      ['Equip Blessing', () => soundEngine.playArmoryEquip('blessing')],
+                      ['Equip Commander', () => soundEngine.playArmoryEquip('commander', 'solar')],
+                      ['Switch King / Queen', () => soundEngine.playArmoryEquip('monarch')],
+                      ['Sheep Baa', () => soundEngine.playCritterPoke('sheep')],
+                      ['Chicken Cluck', () => soundEngine.playCritterPoke('chicken')],
+                      ['Villager Poke (Male)', () => soundEngine.playCritterPoke('villager')],
+                      ['Villager Poke (Female)', () => soundEngine.playCritterPoke('villager_female')],
+                    ],
+                    '🏰'
+                  )}
+                  <div style={{ borderTop: '1px solid #334155', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={subLabelStyle}>
+                      Card Upgrade Preview (3) — choose faction, then preview upgrade level
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {(
+                        [
+                          ['neutral', 'Neutral'],
+                          ['crownward', 'Humans'],
+                          ['sylvan', 'Elves'],
+                          ['solar', 'Spartans'],
+                          ['orcs', 'Orcs'],
+                          ['pyre', 'Wizards'],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          style={{ ...btnStyle(cardUpgradePreviewFaction === id), padding: '4px 10px', fontSize: 12 }}
+                          onClick={() => setCardUpgradePreviewFaction(id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {renderButtons(
+                      [
+                        ['Card Upgrade (Lv.2 / Lv.4)', () => soundEngine.playCardUpgrade(2, selectedFaction)],
+                        ['Card Lv.3 Perk (Merged)', () => soundEngine.playCardUpgrade(3, selectedFaction)],
+                        ['Card Lv.5 MAX', () => soundEngine.playCardUpgrade(5, selectedFaction)],
+                      ],
+                      '⚔️'
+                    )}
+                  </div>
                 </div>
-                {renderButtons(
-                  [
-                    ['Bldg Upgrade', () => soundEngine.playBuildingUpgrade(2, 5)],
-                    ['Bldg Lv.5 MAX', () => soundEngine.playBuildingUpgrade(5, 5)],
-                    ['Card Unlock', () => soundEngine.playCardUnlock()],
-                    ['Card Upgrade', () => soundEngine.playCardUpgrade(2)],
-                    ['Card Lv.3 Perk', () => soundEngine.playCardUpgrade(3)],
-                    ['Equip Weapon', () => soundEngine.playArmoryEquip('weapon')],
-                    ['Equip Blessing', () => soundEngine.playArmoryEquip('blessing')],
-                    ['Equip Commander', () => soundEngine.playArmoryEquip('commander', 'solar')],
-                    ['Swap Monarch', () => soundEngine.playArmoryEquip('monarch')],
-                    ['Sheep Baa', () => soundEngine.playCritterPoke('sheep')],
-                    ['Chicken Cluck', () => soundEngine.playCritterPoke('chicken')],
-                    ['Villager Poke', () => soundEngine.playCritterPoke('villager')],
-                  ],
-                  '🏰'
-                )}
-              </div>
-            )}
+              );
+            })()}
 
             {showTopic('cards') && (
               <div style={{ ...panelStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -2697,12 +2911,12 @@ const AssetStudio: React.FC = () => {
                 </div>
                 {renderButtons(
                   [
-                    ['Arrow Rain', () => soundEngine.playSpellCast('arrow_rain')],
-                    ['Frost Nova', () => soundEngine.playSpellCast('frost_nova')],
-                    ['Barrel Roll', () => soundEngine.playSpellCast('barrel_roll')],
-                    ['Starfall', () => soundEngine.playSpellCast('elf_volley')],
-                    ['Solar Flare', () => soundEngine.playSpellCast('spartan_flare')],
-                    ['Comet Strike', () => soundEngine.playSpellCast('wiz_fireball')],
+                    ['Arrow Rain (0.30s)', () => soundEngine.playSpellCast('arrow_rain')],
+                    ['Frost Nova (Instant)', () => soundEngine.playSpellCast('frost_nova')],
+                    ['Barrel Roll (0.55s)', () => soundEngine.playSpellCast('barrel_roll')],
+                    ['Starfall (0.35s)', () => soundEngine.playSpellCast('elf_volley')],
+                    ['Solar Flare (Instant)', () => soundEngine.playSpellCast('spartan_flare')],
+                    ['Comet Strike (1.20s)', () => soundEngine.playSpellCast('wiz_fireball')],
                   ],
                   '✨'
                 )}
@@ -2748,7 +2962,7 @@ const AssetStudio: React.FC = () => {
             {showTopic('hits') && (
               <div style={{ ...panelStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 14 }}>
-                  On-Hit Materials, Procs &amp; Combat KOs (15)
+                  On-Hit Materials, Procs &amp; Combat KOs (19)
                 </div>
                 <div>
                   <div style={subLabelStyle}>Flesh Hits (4)</div>
@@ -2787,9 +3001,21 @@ const AssetStudio: React.FC = () => {
                   )}
                 </div>
                 <div>
-                  <div style={subLabelStyle}>Combat KOs (3)</div>
+                  <div style={subLabelStyle}>Arena Caches (3)</div>
                   {renderButtons(
                     [
+                      ['Mana Crystal', () => soundEngine.playCacheBreak('mana')],
+                      ['Supply Crate', () => soundEngine.playCacheBreak('crate')],
+                      ['War Drum', () => soundEngine.playCacheBreak('drum')],
+                    ],
+                    '📦'
+                  )}
+                </div>
+                <div>
+                  <div style={subLabelStyle}>Combat KOs (4)</div>
+                  {renderButtons(
+                    [
+                      ['KO: Regular Enemy', () => soundEngine.playEnemyDeath(false)],
                       ['KO: Goblin / Swarm', () => soundEngine.previewSfxSample('ko_goblin', 0.56)],
                       ['KO: Orc Brute', () => soundEngine.previewSfxSample('ko_brute', 0.64)],
                       ['KO: Boss Giant', () => soundEngine.playEnemyDeath(true)],

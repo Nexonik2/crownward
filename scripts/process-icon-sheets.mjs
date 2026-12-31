@@ -10,7 +10,7 @@ function isMagentaStrict(r, g, b) {
 
 const OUT_DIR = path.resolve('public/sprites');
 const SCRATCH_DIR = path.resolve(
-  '/home/nejc/.gemini/antigravity/brain/ffb88748-7832-4a51-9e03-42dbaf615f2a/scratch'
+  '/home/nejc/.gemini/antigravity/scratch/teamwork_tmp/bdb7d74e-bab6-4a6e-a199-6c17f959a6c4'
 );
 
 const SHEETS = [
@@ -128,7 +128,11 @@ const SHEETS = [
 ];
 
 function isMagentaLike(r, g, b) {
-  return r > 140 && b > 140 && g < Math.min(r, b) - 40;
+  return r > 140 && b > 140 && g < Math.min(r, b) - 36;
+}
+
+function isSoftPinkFringe(r, g, b) {
+  return r > 84 && b > 84 && g < Math.min(r, b) - 14;
 }
 
 function colorDist(r1, g1, b1, r2, g2, b2) {
@@ -136,6 +140,35 @@ function colorDist(r1, g1, b1, r2, g2, b2) {
   const dg = g1 - g2;
   const db = b1 - b2;
   return Math.sqrt(dr * dr + dg * dg + db * db);
+}
+
+function cleanPostResizeFringe(buf, width, height, channels) {
+  for (let i = 0; i < width * height; i++) {
+    const p = i * channels;
+    const a = buf[p + 3];
+    if (a <= 10) {
+      buf[p] = 0;
+      buf[p + 1] = 0;
+      buf[p + 2] = 0;
+      buf[p + 3] = 0;
+      continue;
+    }
+    const r = buf[p];
+    const g = buf[p + 1];
+    const b = buf[p + 2];
+    if (isSoftPinkFringe(r, g, b)) {
+      if (a <= 96 && (isMagentaStrict(r, g, b) || (r > 155 && b > 130 && g < Math.min(r, b) - 22))) {
+        buf[p] = 0;
+        buf[p + 1] = 0;
+        buf[p + 2] = 0;
+        buf[p + 3] = 0;
+      } else {
+        const cap = Math.min(255, g + 10);
+        buf[p] = Math.min(r, cap);
+        buf[p + 2] = Math.min(b, cap);
+      }
+    }
+  }
 }
 
 function chromaKeyMagenta(buf, width, height, channels) {
@@ -178,14 +211,17 @@ function chromaKeyMagenta(buf, width, height, channels) {
     if (y < height - 1) push(x, y + 1);
   }
 
-  // Clear interior pure-magenta holes (bow gaps, handle loops, etc.)
+  // Clear interior pure-magenta & pale-pink holes (bow gaps, handle loops, chest lid gap, etc.)
   for (let i = 0; i < width * height; i++) {
     const p = i * channels;
     if (buf[p + 3] === 0) continue;
     const r = buf[p];
     const g = buf[p + 1];
     const b = buf[p + 2];
-    if (colorDist(r, g, b, 255, 0, 255) < 92 || (r > 180 && b > 180 && g < 72)) {
+    if (
+      colorDist(r, g, b, 255, 0, 255) < 105 ||
+      (r > 175 && b > 135 && g < Math.min(r, b) - 34)
+    ) {
       buf[p + 3] = 0;
     }
   }
@@ -206,8 +242,8 @@ function chromaKeyMagenta(buf, width, height, channels) {
         const r = buf[p];
         const g = buf[p + 1];
         const b = buf[p + 2];
-        if (r > g + 22 && b > g + 22) {
-          const strength = pass === 0 ? 0.78 : 0.45;
+        if (isSoftPinkFringe(r, g, b)) {
+          const strength = pass === 0 ? 0.88 : 0.65;
           const drop = Math.min(r - g, b - g) * strength;
           buf[p] = Math.max(0, Math.round(r - drop));
           buf[p + 2] = Math.max(0, Math.round(b - drop));
@@ -216,12 +252,15 @@ function chromaKeyMagenta(buf, width, height, channels) {
     }
   }
 
-  // Final strict-magenta clamp across all remaining opaque pixels
+  // Final strict-magenta + soft-pink hygiene clamp across all remaining opaque pixels
   for (let i = 0; i < width * height; i++) {
     const p = i * channels;
     const a = buf[p + 3];
     if (a <= 10) continue;
-    if (isMagentaStrict(buf[p], buf[p + 1], buf[p + 2])) {
+    if (
+      isMagentaStrict(buf[p], buf[p + 1], buf[p + 2]) ||
+      isSoftPinkFringe(buf[p], buf[p + 1], buf[p + 2])
+    ) {
       const cap = Math.min(255, buf[p + 1] + 10);
       buf[p] = Math.min(buf[p], cap);
       buf[p + 2] = Math.min(buf[p + 2], cap);
@@ -353,7 +392,7 @@ async function processSheet(sheet, onlyFilter) {
         .toBuffer();
 
       const outPath = path.join(OUT_DIR, `${name}.webp`);
-      await sharp({
+      const compositedRaw = await sharp({
         create: {
           width: sheet.outSize,
           height: sheet.outSize,
@@ -362,33 +401,79 @@ async function processSheet(sheet, onlyFilter) {
         },
       })
         .composite([{ input: trimmedBuf, gravity: 'centre' }])
-        .webp({ quality: sheet.quality })
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+
+      const cleanBuf = Buffer.from(compositedRaw.data);
+      cleanPostResizeFringe(
+        cleanBuf,
+        compositedRaw.info.width,
+        compositedRaw.info.height,
+        compositedRaw.info.channels
+      );
+
+      await sharp(cleanBuf, {
+        raw: {
+          width: compositedRaw.info.width,
+          height: compositedRaw.info.height,
+          channels: compositedRaw.info.channels,
+        },
+      })
+        .webp({ quality: sheet.quality, alphaQuality: 100, smartSubsample: true, effort: 6 })
         .toFile(outPath);
 
-      // Post-WebP strict-magenta check + lossless fallback if compression drifted
-      const outRaw = await sharp(outPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-      const outBuf = Buffer.from(outRaw.data);
-      let postMagenta = 0;
-      for (let i = 0; i < outRaw.info.width * outRaw.info.height; i++) {
-        const p = i * 4;
-        if (outBuf[p + 3] > 10 && isMagentaStrict(outBuf[p], outBuf[p + 1], outBuf[p + 2])) {
-          postMagenta++;
-        }
-      }
-      if (postMagenta > 0) {
+      // Post-WebP strict-magenta & soft-pink check + lossy VP8X re-encode if chroma subsampling drifted
+      for (let fixPass = 0; fixPass < 2; fixPass++) {
+        const outRaw = await sharp(outPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        const outBuf = Buffer.from(outRaw.data);
+        let postFringe = 0;
         for (let i = 0; i < outRaw.info.width * outRaw.info.height; i++) {
           const p = i * 4;
-          if (outBuf[p + 3] > 10 && isMagentaStrict(outBuf[p], outBuf[p + 1], outBuf[p + 2])) {
-            const cap = Math.min(255, outBuf[p + 1] + 10);
-            outBuf[p] = Math.min(outBuf[p], cap);
-            outBuf[p + 2] = Math.min(outBuf[p + 2], cap);
-            if (outBuf[p + 3] < 90) outBuf[p + 3] = 0;
+          if (
+            outBuf[p + 3] > 10 &&
+            (isMagentaStrict(outBuf[p], outBuf[p + 1], outBuf[p + 2]) ||
+              isSoftPinkFringe(outBuf[p], outBuf[p + 1], outBuf[p + 2]))
+          ) {
+            postFringe++;
+          }
+        }
+        if (postFringe === 0) break;
+        for (let i = 0; i < outRaw.info.width * outRaw.info.height; i++) {
+          const p = i * 4;
+          const a = outBuf[p + 3];
+          if (a === 0) {
+            outBuf[p] = 0;
+            outBuf[p + 1] = 0;
+            outBuf[p + 2] = 0;
+            continue;
+          }
+          const r = outBuf[p];
+          const g = outBuf[p + 1];
+          const b = outBuf[p + 2];
+          if (
+            a > 10 &&
+            (isMagentaStrict(r, g, b) ||
+              isSoftPinkFringe(r, g, b) ||
+              (r > 70 && b > 60 && g < Math.min(r, b) - 8))
+          ) {
+            const capB = Math.max(0, Math.min(64, g - 16));
+            outBuf[p + 2] = Math.min(b, capB);
+            if (r > 170 && g < 95) {
+              outBuf[p] = Math.min(r, Math.max(0, g + 18));
+            }
+            if (a < 90) {
+              outBuf[p] = 0;
+              outBuf[p + 1] = 0;
+              outBuf[p + 2] = 0;
+              outBuf[p + 3] = 0;
+            }
           }
         }
         await sharp(outBuf, {
           raw: { width: outRaw.info.width, height: outRaw.info.height, channels: 4 },
         })
-          .webp({ lossless: true })
+          .webp({ quality: 96, alphaQuality: 100, smartSubsample: false, effort: 6 })
           .toFile(outPath);
       }
 

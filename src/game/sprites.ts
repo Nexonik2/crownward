@@ -77,6 +77,16 @@ export const SPRITE_KEYS = [
   'wiz_phoenix_attack',
   'wiz_arcanist_walk',
   'wiz_arcanist_attack',
+  'asc_paladin_walk',
+  'asc_paladin_attack',
+  'asc_starleaf_walk',
+  'asc_starleaf_attack',
+  'asc_strategos_walk',
+  'asc_strategos_attack',
+  'asc_juggernaut_walk',
+  'asc_juggernaut_attack',
+  'asc_archmage_walk',
+  'asc_archmage_attack',
   'spell_arrow_rain',
   'spell_frost_nova',
   'spell_barrel_roll',
@@ -158,6 +168,10 @@ export const SPRITE_KEYS = [
   'battle_keep_lv3',
   'battle_keep_lv4',
   'battle_keep_lv5',
+  'battle_keep_sylvan',
+  'battle_keep_solar',
+  'battle_keep_orcs',
+  'battle_keep_pyre',
   'castle_forge_lv1',
   'castle_forge_lv2',
   'castle_forge_lv3',
@@ -286,6 +300,13 @@ const FACTION_HALL_SPRITE_KEYS: Record<FactionId, SpriteKey> = {
   pyre: 'bldg_wiz_manawell',
 };
 
+export const FACTION_BATTLE_KEEP_KEYS: Partial<Record<FactionId, SpriteKey>> = {
+  sylvan: 'battle_keep_sylvan',
+  solar: 'battle_keep_solar',
+  orcs: 'battle_keep_orcs',
+  pyre: 'battle_keep_pyre',
+};
+
 const WORLD_FRAME_PROP_KEYS: Record<ExpeditionId, readonly [SpriteKey, SpriteKey]> = {
   elven_greatwood: ['prop_frame_pine', 'prop_frame_shrub_rock'],
   spartan_sun_gorge: ['prop_frame_quarry_cliff', 'prop_frame_quarry_rubble'],
@@ -329,7 +350,10 @@ export function getBuildingTierKey(id: CastleBuildingId, lv: number): SpriteKey 
 }
 
 export function getFactionSpriteKeys(factionId: FactionId): SpriteKey[] {
-  const keys: Array<string | undefined> = [FACTION_HALL_SPRITE_KEYS[factionId]];
+  const keys: Array<string | undefined> = [
+    FACTION_HALL_SPRITE_KEYS[factionId],
+    FACTION_BATTLE_KEEP_KEYS[factionId],
+  ];
   for (const card of Object.values(CARD_DEFS)) {
     if (card.faction !== factionId) continue;
     keys.push(
@@ -383,6 +407,9 @@ export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
 
   for (const factionId of save.unlockedFactions) {
     keys.push(FACTION_HALL_SPRITE_KEYS[factionId]);
+    if (FACTION_BATTLE_KEEP_KEYS[factionId]) {
+      keys.push(FACTION_BATTLE_KEEP_KEYS[factionId]);
+    }
   }
 
   for (const key of SPRITE_KEYS) {
@@ -406,6 +433,13 @@ export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
     );
   }
 
+  for (const cardId of save.awakenedCards ?? []) {
+    const asc = CARD_DEFS[cardId]?.ascended;
+    if (asc) {
+      keys.push(asc.walkSpriteKey, asc.attackSpriteKey);
+    }
+  }
+
   const cmdSet = new Set([...save.unlockedCommanders, save.equippedCommander]);
   for (const cmdId of cmdSet) {
     const cmd = COMMANDER_DEFS[cmdId];
@@ -422,6 +456,7 @@ export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
 export function getWorldSpriteKeys(expeditionId: ExpeditionId, save: SaveDataV1): SpriteKey[] {
   const exp = EXPEDITIONS[expeditionId];
   const enemyFactionId = exp.enemyFactionId;
+  const cmdFaction = COMMANDER_DEFS[save.equippedCommander]?.factionId;
   const keys: Array<string | undefined> = [
     `bg_${expeditionId}`,
     getEnemyGateSpriteKey(expeditionId, 1),
@@ -430,7 +465,7 @@ export function getWorldSpriteKeys(expeditionId: ExpeditionId, save: SaveDataV1)
     `enemy_tower_${enemyFactionId}`,
     ...WORLD_FRAME_PROP_KEYS[expeditionId],
     WORLD_FIXTURE_PROP_KEYS[expeditionId],
-    getBattleKeepSpriteKey(save.castleLevels.keep ?? 1),
+    getBattleKeepSpriteKey(save.castleLevels.keep ?? 1, cmdFaction),
     'prop_cache_mana',
     'prop_cache_crate',
     'prop_cache_drum',

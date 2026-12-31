@@ -79,6 +79,8 @@ export interface DrawWalkSpriteOptions {
   forcedFrameIdx?: number;
   disableSecondaryMotion?: boolean;
   teamOutline?: 'player' | 'enemy';
+  elapsed?: number;
+  animSeed?: number;
 }
 
 export interface OutlinedSheetEntry {
@@ -715,12 +717,28 @@ export function drawAnimatedWalkSprite(
       : cfg.idleFrameIndex % cfg.frameCount;
 
   const secondary = !options?.disableSecondaryMotion && moving;
+  const idleBreathing = !options?.disableSecondaryMotion && !moving;
   const twoSteps = state.phase * Math.PI * 2;
-  const bounce = secondary ? Math.abs(Math.sin(twoSteps)) * cfg.bouncePx : 0;
+  const breath = idleBreathing
+    ? Math.sin((options?.elapsed ?? 0) * 3.2 + (options?.animSeed ?? 0))
+    : 0;
+  const bounce = secondary
+    ? Math.abs(Math.sin(twoSteps)) * cfg.bouncePx
+    : idleBreathing
+    ? breath * 1.0
+    : 0;
   const sway = secondary ? Math.sin(twoSteps) * cfg.swayRad : 0;
   const contact = secondary ? Math.cos(twoSteps * 2) : 0;
-  const scaleX = 1 + contact * cfg.squashAmp;
-  const scaleY = 1 - contact * cfg.squashAmp;
+  const scaleX = secondary
+    ? 1 + contact * cfg.squashAmp
+    : idleBreathing
+    ? 1 - breath * 0.02
+    : 1;
+  const scaleY = secondary
+    ? 1 - contact * cfg.squashAmp
+    : idleBreathing
+    ? 1 + breath * 0.03
+    : 1;
 
   const baseShadow = options?.shadowScale ?? 1;
   const shadowPulse = (1 - bounce * 0.04) * baseShadow;
@@ -795,6 +813,8 @@ export function drawAnimatedWalkSprite(
   ctx.restore();
 }
 
+export type AttackAnimStyle = 'melee' | 'ranged' | 'siege' | 'caster';
+
 export interface DrawAttackSpriteOptions {
   overlayTint?: SpriteTintOverlay;
   shadowScale?: number;
@@ -804,6 +824,7 @@ export interface DrawAttackSpriteOptions {
   forcedFrameIdx?: number;
   disableSecondaryMotion?: boolean;
   teamOutline?: 'player' | 'enemy';
+  attackStyle?: AttackAnimStyle;
 }
 
 /**
@@ -828,40 +849,147 @@ export function drawAnimatedAttackSprite(
   const cellW = sheet.width / frameCount;
   const cellH = sheet.height;
   const p = Math.max(0, Math.min(1, attackProgress));
+  const style: AttackAnimStyle = options?.attackStyle ?? 'melee';
 
   let frameIdx = 0;
   let lungeX = 0;
+  let liftY = 0;
   let scaleX = 1;
   let scaleY = 1;
   let tiltRad = 0;
 
-  if (p < 0.34) {
-    frameIdx = 0;
-    const t = p / 0.34;
-    lungeX = -8 * t;
-    scaleX = 1 + 0.14 * t;
-    scaleY = 1 - 0.16 * t;
-    tiltRad = -0.14 * t;
-  } else if (p < 0.5) {
-    frameIdx = Math.min(frameCount - 1, 1);
-    lungeX = 15;
-    scaleX = 1.18;
-    scaleY = 0.86;
-    tiltRad = 0.16;
-  } else if (p < 0.76) {
-    frameIdx = Math.min(frameCount - 1, 2);
-    const t = (p - 0.5) / 0.26;
-    lungeX = 9 - 5 * t;
-    scaleX = 0.9 + 0.13 * t;
-    scaleY = 1.12 - 0.14 * t;
-    tiltRad = 0.08 * (1 - t);
+  if (style === 'ranged') {
+    if (p < 0.34) {
+      frameIdx = 0;
+      const t = p / 0.34;
+      lungeX = -4 * t;
+      scaleX = 1 - 0.06 * t;
+      scaleY = 1 + 0.07 * t;
+      tiltRad = -0.08 * t;
+    } else if (p < 0.5) {
+      frameIdx = Math.min(frameCount - 1, 1);
+      lungeX = -5;
+      scaleX = 1.08;
+      scaleY = 0.94;
+      tiltRad = -0.04;
+    } else if (p < 0.76) {
+      frameIdx = Math.min(frameCount - 1, 2);
+      const t = (p - 0.5) / 0.26;
+      lungeX = -5 + 3 * t;
+      scaleX = 1.08 - 0.07 * t;
+      scaleY = 0.94 + 0.06 * t;
+      tiltRad = -0.04 * (1 - t);
+    } else {
+      frameIdx = Math.min(frameCount - 1, 3);
+      const t = (p - 0.76) / 0.24;
+      lungeX = -2 * (1 - t);
+      scaleX = 1 + 0.01 * (1 - t);
+      scaleY = 1 - 0.01 * (1 - t);
+      tiltRad = 0;
+    }
+  } else if (style === 'siege') {
+    if (p < 0.34) {
+      frameIdx = 0;
+      const t = p / 0.34;
+      lungeX = -6 * t;
+      scaleX = 1 + 0.12 * t;
+      scaleY = 1 - 0.12 * t;
+      tiltRad = -0.10 * t;
+    } else if (p < 0.5) {
+      frameIdx = Math.min(frameCount - 1, 1);
+      lungeX = 12;
+      scaleX = 1.22;
+      scaleY = 0.82;
+      tiltRad = 0.12;
+    } else if (p < 0.76) {
+      frameIdx = Math.min(frameCount - 1, 2);
+      const t = (p - 0.5) / 0.26;
+      lungeX = 7 - 4 * t;
+      scaleX = 0.92 + 0.1 * t;
+      scaleY = 1.09 - 0.1 * t;
+      tiltRad = 0.06 * (1 - t);
+    } else {
+      frameIdx = Math.min(frameCount - 1, 3);
+      const t = (p - 0.76) / 0.24;
+      lungeX = 3 * (1 - t);
+      scaleX = 1 + 0.02 * (1 - t);
+      scaleY = 1 - 0.02 * (1 - t);
+      tiltRad = 0;
+    }
+  } else if (style === 'caster') {
+    if (p < 0.34) {
+      frameIdx = 0;
+      const t = p / 0.34;
+      lungeX = -2 * t;
+      liftY = 3 * t;
+      scaleX = 1 - 0.05 * t;
+      scaleY = 1 + 0.10 * t;
+      tiltRad = -0.06 * t;
+    } else if (p < 0.5) {
+      frameIdx = Math.min(frameCount - 1, 1);
+      lungeX = 5;
+      liftY = 2.5;
+      scaleX = 1.14;
+      scaleY = 0.92;
+      tiltRad = 0.08;
+    } else if (p < 0.76) {
+      frameIdx = Math.min(frameCount - 1, 2);
+      const t = (p - 0.5) / 0.26;
+      lungeX = 5 * (1 - 0.6 * t);
+      liftY = 2.5 * (1 - t);
+      scaleX = 1.14 - 0.14 * t;
+      scaleY = 0.92 + 0.08 * t;
+      tiltRad = 0.06 * (1 - t);
+    } else {
+      frameIdx = Math.min(frameCount - 1, 3);
+      const t = (p - 0.76) / 0.24;
+      lungeX = 2 * (1 - t);
+      liftY = 0;
+      scaleX = 1 + 0.02 * (1 - t);
+      scaleY = 1 - 0.02 * (1 - t);
+      tiltRad = 0;
+    }
   } else {
-    frameIdx = Math.min(frameCount - 1, 3);
-    const t = (p - 0.76) / 0.24;
-    lungeX = 4 * (1 - t);
-    scaleX = 1 + 0.03 * (1 - t);
-    scaleY = 1 - 0.02 * (1 - t);
-    tiltRad = 0;
+    // 'melee' (default)
+    if (p < 0.34) {
+      frameIdx = 0;
+      const t = p / 0.34;
+      lungeX = -8 * t;
+      scaleX = 1 + 0.14 * t;
+      scaleY = 1 - 0.16 * t;
+      tiltRad = -0.14 * t;
+    } else if (p < 0.5) {
+      frameIdx = Math.min(frameCount - 1, 1);
+      lungeX = 15;
+      scaleX = 1.18;
+      scaleY = 0.86;
+      tiltRad = 0.16;
+    } else if (p < 0.76) {
+      frameIdx = Math.min(frameCount - 1, 2);
+      const t = (p - 0.5) / 0.26;
+      lungeX = 9 - 5 * t;
+      scaleX = 0.9 + 0.13 * t;
+      scaleY = 1.12 - 0.14 * t;
+      tiltRad = 0.08 * (1 - t);
+    } else {
+      frameIdx = Math.min(frameCount - 1, 3);
+      const t = (p - 0.76) / 0.24;
+      lungeX = 4 * (1 - t);
+      scaleX = 1 + 0.03 * (1 - t);
+      scaleY = 1 - 0.02 * (1 - t);
+      tiltRad = 0;
+    }
+  }
+
+  // All 5 Ascended flagship attack sheets (`asc_*_attack`) place Neutral on Frame 0,
+  // Windup on Frame 1, Peak Impact/Release on Frame 2, and Recovery on Frame 3.
+  // Align Frame 2 cleanly to the exact 0.34 damage/projectile hit phase.
+  if (
+    frameCount >= 4 &&
+    options?.spriteKey?.startsWith('asc_') &&
+    options.spriteKey.endsWith('_attack')
+  ) {
+    frameIdx = p < 0.14 ? 0 : p < 0.34 ? 1 : p < 0.72 ? 2 : 3;
   }
 
   if (options?.forcedFrameIdx !== undefined) {
@@ -870,6 +998,7 @@ export function drawAnimatedAttackSprite(
 
   if (options?.disableSecondaryMotion) {
     lungeX = 0;
+    liftY = 0;
     scaleX = 1;
     scaleY = 1;
     tiltRad = 0;
@@ -909,7 +1038,7 @@ export function drawAnimatedAttackSprite(
       : null;
 
   ctx.save();
-  ctx.translate(x + (facingLeft ? -lungeX : lungeX), footY);
+  ctx.translate(x + (facingLeft ? -lungeX : lungeX), footY - liftY);
   if (facingLeft) ctx.scale(-1, 1);
   ctx.rotate(tiltRad);
   ctx.scale(scaleX, scaleY);

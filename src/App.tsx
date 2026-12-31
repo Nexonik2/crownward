@@ -9,6 +9,8 @@ import {
   prewarmCastleBaseShadowsAsync,
 } from './game/castleScene';
 import {
+  canAwakenCard,
+  CARD_AWAKENING_COST,
   CARD_DEFS,
   CASTLE_BUILDINGS,
   COMMANDER_DEFS,
@@ -20,6 +22,7 @@ import {
   getExpeditionMilestoneUnlocks,
   getNewBuildingsUnlockedAtKeepLevel,
   isBuildingUnlocked,
+  isCardAwakened,
   isWorldUnlocked,
   PRESTIGE_HALL_CARDS,
   RELIC_DEFS,
@@ -599,6 +602,7 @@ const GameApp: React.FC = () => {
         });
       },
       onRelicFound: (relicId, level, _isNew, nextPityCounter) => {
+        soundEngine.playRelicDrop();
         persistSave((prev) => ({
           ...prev,
           ownedRelics: {
@@ -800,8 +804,14 @@ const GameApp: React.FC = () => {
               commanders: [...acc.commanders],
               cards: [...acc.cards],
             });
+            const hasMilestoneUnlock =
+              acc.worlds.length > 0 || acc.factions.length > 0 || acc.commanders.length > 0;
             runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
-            soundEngine.playCardUnlock();
+            if (hasMilestoneUnlock) {
+              soundEngine.playMilestoneUnlock();
+            } else {
+              soundEngine.playCardUnlock();
+            }
           }
         },
     };
@@ -997,6 +1007,12 @@ const GameApp: React.FC = () => {
       if (def.spellSpriteKey) keys.push(def.spellSpriteKey);
       if (def.buildingSpriteKey) keys.push(def.buildingSpriteKey);
     }
+    for (const cardId of cur.awakenedCards ?? []) {
+      const asc = CARD_DEFS[cardId]?.ascended;
+      if (asc) {
+        keys.push(asc.walkSpriteKey, asc.attackSpriteKey);
+      }
+    }
     for (const cmdId of cur.unlockedCommanders) {
       const cmd = COMMANDER_DEFS[cmdId];
       if (cmd?.portraitSpriteKey) keys.push(cmd.portraitSpriteKey);
@@ -1182,7 +1198,7 @@ const GameApp: React.FC = () => {
       soundEngine.playDeny();
       return;
     }
-    soundEngine.playCardUpgrade(lv + 1);
+    soundEngine.playCardUpgrade(lv + 1, CARD_DEFS[cardId].faction);
     persistSave((prev) => {
       const prevLv = prev.cardLevels[cardId] ?? 1;
       const prevMaxByWC = Math.min(5, prev.castleLevels.warCollege + 1);
@@ -1209,6 +1225,67 @@ const GameApp: React.FC = () => {
       };
     });
   };
+
+  const handleAwakenCard = useCallback(
+    (cardId: CardId) => {
+      const cur = saveRef.current;
+      const check = canAwakenCard(cardId, cur);
+      const def = CARD_DEFS[cardId];
+      const asc = def?.ascended;
+      if (!check.eligible || !asc) {
+        soundEngine.playDeny();
+        return;
+      }
+      soundEngine.playAscendedAwaken();
+      void spriteRegistry.preloadKeys([asc.walkSpriteKey, asc.attackSpriteKey]);
+      persistSave((prev) => {
+        if (!canAwakenCard(cardId, prev).eligible) return prev;
+        return {
+          ...prev,
+          resources: {
+            coins: prev.resources.coins - CARD_AWAKENING_COST.coins,
+            wood: prev.resources.wood - CARD_AWAKENING_COST.wood,
+            stone: prev.resources.stone - CARD_AWAKENING_COST.stone,
+            gems: prev.resources.gems - CARD_AWAKENING_COST.gems,
+          },
+          awakenedCards: prev.awakenedCards.includes(cardId)
+            ? prev.awakenedCards
+            : [...prev.awakenedCards, cardId],
+          cardAspectChoice: {
+            ...prev.cardAspectChoice,
+            [cardId]: prev.cardAspectChoice[cardId] ?? 'A',
+          },
+        };
+      });
+    },
+    [persistSave]
+  );
+
+  const handleSwitchCardAspect = useCallback(
+    (cardId: CardId, aspect: 'A' | 'B') => {
+      const cur = saveRef.current;
+      if (!isCardAwakened(cardId, cur)) {
+        soundEngine.playDeny();
+        return;
+      }
+      if ((cur.cardAspectChoice[cardId] ?? 'A') === aspect) {
+        soundEngine.playUiTap('tab');
+        return;
+      }
+      soundEngine.playArmoryEquip('blessing');
+      persistSave((prev) => {
+        if (!isCardAwakened(cardId, prev)) return prev;
+        return {
+          ...prev,
+          cardAspectChoice: {
+            ...prev.cardAspectChoice,
+            [cardId]: aspect,
+          },
+        };
+      });
+    },
+    [persistSave]
+  );
 
   const handleToggleDeckCard = (cardId: CardId) => {
     if (!save.unlockedCards.includes(cardId)) {
@@ -1374,7 +1451,7 @@ const GameApp: React.FC = () => {
         soundEngine.playDeny();
         return;
       }
-      soundEngine.playClick();
+      soundEngine.playTradeSuccess();
       persistSave((prev) => {
         if (!isBuildingUnlocked('treasury', prev)) return prev;
         if (prev.resources[offer.costKey] < offer.costAmount * multiplier) return prev;
@@ -1438,7 +1515,7 @@ const GameApp: React.FC = () => {
         soundEngine.playDeny();
         return;
       }
-      soundEngine.previewSfxSample('jingle_upgrade', 0.74);
+      soundEngine.playRelicUpgrade(lv + 1);
       persistSave((prev) => {
         const curLv = prev.ownedRelics[relicId] ?? 0;
         if (curLv < 1 || curLv >= 3) return prev;
@@ -1553,8 +1630,16 @@ const GameApp: React.FC = () => {
         commanders: [...pendingUnlocks.commanders],
         cards: [...pendingUnlocks.cards],
       });
+      const hasMilestoneUnlock =
+        pendingUnlocks.worlds.length > 0 ||
+        pendingUnlocks.factions.length > 0 ||
+        pendingUnlocks.commanders.length > 0;
       runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
-      soundEngine.playCardUnlock();
+      if (hasMilestoneUnlock) {
+        soundEngine.playMilestoneUnlock();
+      } else {
+        soundEngine.playCardUnlock();
+      }
     }
   };
 
@@ -1620,6 +1705,8 @@ const GameApp: React.FC = () => {
             onSelectCommander={handleSelectCommander}
             onUnlockCard={handleUnlockCard}
             onUpgradeCard={handleUpgradeCard}
+            onAwakenCard={handleAwakenCard}
+            onSwitchCardAspect={handleSwitchCardAspect}
             onToggleDeckCard={handleToggleDeckCard}
             onAutoFillDeck={handleAutoFillDeck}
             onStartExpedition={handleStartExpedition}

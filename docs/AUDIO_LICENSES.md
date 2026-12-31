@@ -1,80 +1,99 @@
 # Crownward Audio Licenses & Provenance
 
-All bundled sound effects in `public/audio/` are genuine open-source assets dedicated to the public domain under **Creative Commons CC0 1.0 Universal** (`https://creativecommons.org/publicdomain/zero/1.0/`), allowing free commercial and non-commercial use, modification, and redistribution without mandatory attribution.
+All bundled sound effects in `public/audio/` (aside from the two Project Asset Gemini TTS villager greetings) are original assets dedicated to the public domain under **Creative Commons CC0 1.0 Universal** (`https://creativecommons.org/publicdomain/zero/1.0/`), allowing free commercial and non-commercial use, modification, and redistribution without mandatory attribution.
 
-All bundled `.wav` clips were trimmed of excess leading/trailing silence and standardized to **16-bit PCM, mono, 22050 Hz** so `AudioContext.decodeAudioData()` works reliably across desktop browsers and iOS Safari / WKWebView (YouTube Playables) within a compact `~785 KiB` footprint (51 `.wav` files).
-
----
-
-## Upstream CC0 1.0 Packs Used
-
-| Pack Name | Author | License | Upstream Source URL | Mirror / Archive Reference |
-|---|---|---|---|---|
-| **Impact Sounds** | Kenney | CC0 1.0 Universal | `https://kenney.nl/assets/impact-sounds` | `Mcamento8/open-game-sfx-index` (`audio/impact-sounds/`) |
-| **RPG Audio** | Kenney | CC0 1.0 Universal | `https://kenney.nl/assets/rpg-audio` | `Mcamento8/open-game-sfx-index` (`audio/rpg-audio/`) |
-| **Casino Audio** | Kenney | CC0 1.0 Universal | `https://kenney.nl/assets/casino-audio` | `Mcamento8/open-game-sfx-index` (`audio/casino-audio/`) |
-| **Interface Sounds** | Kenney | CC0 1.0 Universal | `https://kenney.nl/assets/interface-sounds` | `Mcamento8/open-game-sfx-index` (`audio/interface-sounds/`) |
-| **Music Jingles** | Kenney | CC0 1.0 Universal | `https://kenney.nl/assets/music-jingles` | `Mcamento8/open-game-sfx-index` (`audio/music-jingles/`) |
-| **RPG Sound Pack** | artisticdude | CC0 1.0 Universal | `https://opengameart.org/content/rpg-sound-pack` (`rpg_sound_pack.zip`) | `Mcamento8/open-game-sfx-index` (`audio/oga-rpg-pack/`) |
-| **Battle Sound Effects** | Ogrebane | CC0 1.0 Universal | `https://opengameart.org/content/battle-sound-effects` (`battle_sound_effects_0.zip`) | `Mcamento8/open-game-sfx-index` (`audio/oga-battle/`) |
+All **68 `.wav` files** in `public/audio/` are standardized to **22,050 Hz, mono, 16-bit PCM** (RIFF/WAVE, DC-removed, silence-trimmed with `4 ms` padding, click-free fade-in/fade-out, and peak-normalized to `-1.5 dBFS` / `0.84` for all Track 2–4 procedural DSP assets) so `AudioContext.decodeAudioData()` works reliably across desktop browsers and iOS Safari / WKWebView (YouTube Playables) within a compact **`~1.4 MiB`** `.wav` footprint (`68` `.wav` files, plus `~11.23 MiB` across `5` `.mp3` music tracks / `6` `BUNDLED_MUSIC_FILES` catalog entries).
 
 ---
 
-## Bundled File Mapping (`public/audio/`)
+## Procedural DSP & Synthesis Generators (Project Original)
 
-| Bundled File | `SfxSampleKey` | Category | Source Pack | Original Filename | License |
-|---|---|---|---|---|---|
-| `public/audio/sfx_hit.wav` | `hit` | Impact / Get-Hit | Impact Sounds | `impactPunch_medium_001.ogg` | CC0 1.0 |
-| `public/audio/sfx_hit_heavy.wav` | `hit_heavy` | Impact / Get-Hit | Impact Sounds | `impactPunch_heavy_002.ogg` | CC0 1.0 |
-| `public/audio/sfx_hit_slash.wav` | `hit_slash` | Impact (Blade) | RPG Audio | `knifeSlice.ogg` | CC0 1.0 |
-| `public/audio/sfx_hit_pierce.wav` | `hit_pierce` | Impact (Arrow / Spear) | Impact Sounds | `impactWood_light_002.ogg` | CC0 1.0 |
-| `public/audio/sfx_hit_blunt.wav` | `hit_blunt` | Impact (Blunt / Crush) | Impact Sounds | `impactPunch_heavy_004.ogg` | CC0 1.0 |
-| `public/audio/sfx_hit_fire.wav` | `hit_fire` | Impact (Fire / Ignite) | Impact Sounds | `impactSoft_heavy_001.ogg` | CC0 1.0 |
-| `public/audio/sfx_hit_arcane.wav` | `hit_arcane` | Impact (Arcane / Frost) | Interface Sounds | `glass_004.ogg` | CC0 1.0 |
-| `public/audio/sfx_hit_armor.wav` | `hit_armor` | Impact (Armor / Block) | Impact Sounds | `impactPlate_heavy_001.ogg` | CC0 1.0 |
-| `public/audio/sfx_hit_stone.wav` | `hit_stone` | Impact (Masonry) | Impact Sounds | `impactMining_001.ogg` | CC0 1.0 |
-| `public/audio/sfx_hit_wood.wav` | `hit_wood` | Impact (Timber) | Impact Sounds | `impactPlank_medium_002.ogg` | CC0 1.0 |
-| `public/audio/sfx_shield_break.wav` | `shield_break` | Impact / Shield | RPG Sound Pack | `RPG Sound Pack/inventory/metal-ringing.wav` | CC0 1.0 |
-| `public/audio/sfx_heavy_slam.wav` | `heavy_slam` | Impact / Slam | Impact Sounds | `impactMining_004.ogg` | CC0 1.0 |
-| `public/audio/sfx_attack_sword.wav` | `attack_sword` | Attack | Battle Sound Effects | `battle_sound_effects/swish_2.wav` | CC0 1.0 |
-| `public/audio/sfx_attack_heavy_slash.wav` | `attack_heavy_slash` | Attack (Heavy Melee) | Battle Sound Effects | `battle_sound_effects/swish_4.wav` | CC0 1.0 |
-| `public/audio/sfx_attack_spear.wav` | `attack_spear` | Attack (Thrust / Jab) | RPG Sound Pack | `RPG Sound Pack/battle/swing2.wav` | CC0 1.0 |
-| `public/audio/sfx_attack_blunt.wav` | `attack_blunt` | Attack (Blunt Swing) | RPG Audio | `chop.ogg` | CC0 1.0 |
-| `public/audio/sfx_attack_arrow.wav` | `attack_arrow` | Attack | Battle Sound Effects | `battle_sound_effects/Bow.wav` | CC0 1.0 |
-| `public/audio/sfx_attack_crossbow.wav` | `attack_crossbow` | Attack (Bolt Snap) | RPG Audio | `metalLatch.ogg` | CC0 1.0 |
-| `public/audio/sfx_attack_fire.wav` | `attack_fire` | Attack (Fire Cast) | RPG Sound Pack | `RPG Sound Pack/battle/spell.wav` | CC0 1.0 |
-| `public/audio/sfx_attack_arcane.wav` | `attack_arcane` | Attack | RPG Sound Pack | `RPG Sound Pack/battle/magic1.wav` | CC0 1.0 |
-| `public/audio/sfx_attack_bombard.wav` | `attack_bombard` | Attack | Impact Sounds | `impactBell_heavy_000.ogg` | CC0 1.0 |
-| `public/audio/sfx_deploy_spell.wav` | `deploy_spell` | Spell | Interface Sounds | `open_003.ogg` | CC0 1.0 |
-| `public/audio/sfx_frost.wav` | `frost` | Spell | Impact Sounds | `impactGlass_heavy_001.ogg` | CC0 1.0 |
-| `public/audio/sfx_fireball.wav` | `fireball` | Spell | Impact Sounds | `impactSoft_heavy_004.ogg` | CC0 1.0 |
-| `public/audio/sfx_heal.wav` | `heal` | Spell | Interface Sounds | `confirmation_002.ogg` | CC0 1.0 |
-| `public/audio/sfx_crit.wav` | `crit` | Spell / Crit | Impact Sounds | `impactBell_heavy_003.ogg` | CC0 1.0 |
-| `public/audio/sfx_death_enemy.wav` | `death_enemy` | Death (Slapstick KO) | Impact Sounds | `impactSoft_medium_002.ogg` | CC0 1.0 |
-| `public/audio/sfx_death_boss.wav` | `death_boss` | Death (Boss KO) | RPG Sound Pack | `RPG Sound Pack/NPC/giant/giant2.wav` | CC0 1.0 |
-| `public/audio/sfx_ko_goblin.wav` | `ko_goblin` | Death (Goblin / Swarm KO) | RPG Sound Pack | `RPG Sound Pack/NPC/beetle/bite-small.wav` | CC0 1.0 |
-| `public/audio/sfx_ko_brute.wav` | `ko_brute` | Death (Orc Brute KO) | RPG Sound Pack | `RPG Sound Pack/NPC/ogre/ogre1.wav` | CC0 1.0 |
-| `public/audio/sfx_deploy_crownward.wav` | `deploy_crownward` | Deploy (Humans) | RPG Sound Pack | `RPG Sound Pack/battle/sword-unsheathe.wav` | CC0 1.0 |
-| `public/audio/sfx_deploy_orcs.wav` | `deploy_orcs` | Deploy (Orcs) | Impact Sounds | `impactWood_heavy_002.ogg` | CC0 1.0 |
-| `public/audio/sfx_deploy_sylvan.wav` | `deploy_sylvan` | Deploy (Elves) | Interface Sounds | `pluck_002.ogg` | CC0 1.0 |
-| `public/audio/sfx_deploy_solar.wav` | `deploy_solar` | Deploy (Spartans) | RPG Sound Pack | `RPG Sound Pack/inventory/armor-light.wav` | CC0 1.0 |
-| `public/audio/sfx_deploy_pyre.wav` | `deploy_pyre` | Deploy (Wizards) | Interface Sounds | `glass_001.ogg` | CC0 1.0 |
-| `public/audio/sfx_deploy_building.wav` | `deploy_building` | Deploy (Building) | RPG Sound Pack | `RPG Sound Pack/world/door.wav` | CC0 1.0 |
-| `public/audio/sfx_summon_armor.wav` | `summon_armor` | Summon Layer (Tank) | RPG Sound Pack | `RPG Sound Pack/inventory/chainmail1.wav` | CC0 1.0 |
-| `public/audio/sfx_summon_cloth.wav` | `summon_cloth` | Summon / Card Layer | Casino Audio | `card-slide-2.ogg` | CC0 1.0 |
-| `public/audio/sfx_card_place.wav` | `card_place` | Card / Summon Snap | Casino Audio | `card-place-2.ogg` | CC0 1.0 |
-| `public/audio/sfx_cache_mana.wav` | `cache_mana` | Cache Break (Mana) | RPG Sound Pack | `RPG Sound Pack/inventory/coin.wav` | CC0 1.0 |
-| `public/audio/sfx_cache_crate.wav` | `cache_crate` | Cache Break (Crate) | RPG Sound Pack | `RPG Sound Pack/inventory/wood-small.wav` | CC0 1.0 |
-| `public/audio/sfx_cache_drum.wav` | `cache_drum` | Cache Break (Drum) | Music Jingles | `jingles_HIT01.ogg` | CC0 1.0 |
-| `public/audio/sfx_ui_click.wav` | `ui_click` | UI Tap | Interface Sounds | `click_003.ogg` | CC0 1.0 |
-| `public/audio/sfx_ui_deny.wav` | `ui_deny` | UI Deny | Interface Sounds | `error_005.ogg` | CC0 1.0 |
-| `public/audio/sfx_scroll_open.wav` | `scroll_open` | UI / Draft Scroll | RPG Audio | `bookFlip2.ogg` | CC0 1.0 |
-| `public/audio/sfx_jingle_boon.wav` | `jingle_boon` | Progression Chime | Interface Sounds | `confirmation_003.ogg` | CC0 1.0 |
-| `public/audio/sfx_jingle_upgrade.wav` | `jingle_upgrade` | Progression Fanfare | Music Jingles | `jingles_PIZZI10.ogg` | CC0 1.0 |
-| `public/audio/sfx_coin_plunder.wav` | `coin_plunder` | Loot / Plunder | RPG Audio | `handleCoins.ogg` | CC0 1.0 |
-| `public/audio/sfx_sheep_baa.wav` | `sheep_baa` | Critters & Villagers (Sheep Poke) | Project-Original Web Audio Synthesis | `OfflineAudioContext` glottal-formant sheep bleat | CC0 1.0 (Project Original) |
-| `public/audio/sfx_chicken_cluck.wav` | `chicken_cluck` | Critters & Villagers (Chicken Poke) | Project-Original Web Audio Synthesis | `OfflineAudioContext` glottal-formant chicken cluck | CC0 1.0 (Project Original) |
-| `public/audio/sfx_villager_poke.wav` | `villager_poke` | Critters & Villagers (Villager Poke) | Project-Original Gemini TTS (`Puck`) | `gemini-3.8-flash-tts` normalized via `OfflineAudioContext` | Project Asset |
+All 51 Track 2–4 `.wav` files are synthesized offline through `scripts/audio-dsp-lib.mjs` (replacing earlier third-party placeholder packs) alongside the **17 locked `.wav` files** (13 approved stingers + 4 critters/villagers) and **5 `lyria-4` `.mp3` music loops**.
+
+| Generator / Origin | Count | License | Scope & Notes |
+|---|---|---|---|
+| **`scripts/audio-dsp-lib.mjs`** | Shared DSP Core | CC0 1.0 (Project Original) | Biquad/1-pole filters, modal synthesis, Karplus-Strong plucked strings, filtered noise, crackle bursts, room/hall reverb, soft saturation, `-1.5 dBFS` normalization, and strict WAV header/peak validation (`22,050 Hz mono 16-bit PCM`). |
+| **`scripts/build-spell-sfx.mjs`** | 12 `.wav` files | CC0 1.0 (Project Original) | Track 2: 5 replaced spell effects, 1 refined non-melodic arcane attack (`sfx_attack_arcane.wav`), and 6 new impact-synced spell trajectory/burst effects (`--only` filter supported). |
+| **`scripts/build-combat-sfx.mjs`** | 20 `.wav` files | CC0 1.0 (Project Original) | Track 3: 8 weapon attack swings/releases and 12 on-hit material/shield/slam impacts (`--only` filter supported). |
+| **`scripts/build-world-sfx.mjs`** | 19 `.wav` files | CC0 1.0 (Project Original) | Track 4: 9 faction/building deploys & card summons, 4 E-rated cartoon slapstick KOs, 3 arena cache breaks, and 3 compact (`5–9 KiB`) core UI taps (`--only` filter supported). |
+| **`scripts/build-reward-stingers.mjs`** | 13 `.wav` files (Locked) | CC0 1.0 (Project Original) | Track 1 (SHA-256 locked, untouched): approved victory/defeat fanfares, wave/boss/overtime horns, boon/upgrade jingles, relic chest, trade coins, mana ready, and tower collapse. |
+| **`OfflineAudioContext` Glottal-Formant Synth** | 2 `.wav` files (Locked) | CC0 1.0 (Project Original) | SHA-256 locked, untouched: `sfx_sheep_baa.wav` and `sfx_chicken_cluck.wav`. |
+| **Google Gemini TTS (`gemini-3.8-flash-tts`)** | 2 `.wav` files (Locked) | Project Asset | SHA-256 locked, untouched: `sfx_villager_poke.wav` (`Puck`) and `sfx_villager_poke_f.wav` (`Achernar`), trimmed/normalized to `22,050 Hz mono 16-bit PCM`. |
+
+---
+
+## Bundled File Mapping (`public/audio/` — 68 `.wav` Files)
+
+| Bundled File | `SfxSampleKey` | Category | Source Generator / Origin | Role & Sound Design | Format | License |
+|---|---|---|---|---|---|---|
+| `public/audio/sfx_hit.wav` | `hit` | Impact / Get-Hit | `scripts/build-combat-sfx.mjs` (Track 3) | Light punchy slapstick thud | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_hit_heavy.wav` | `hit_heavy` | Impact / Get-Hit | `scripts/build-combat-sfx.mjs` (Track 3) | Heavy meaty impact thump | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_hit_slash.wav` | `hit_slash` | Impact (Blade) | `scripts/build-combat-sfx.mjs` (Track 3) | Crisp steel-on-target slice transient | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_hit_pierce.wav` | `hit_pierce` | Impact (Arrow / Spear) | `scripts/build-combat-sfx.mjs` (Track 3) | Snappy arrow/spear stick thwack | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_hit_blunt.wav` | `hit_blunt` | Impact (Blunt / Crush) | `scripts/build-combat-sfx.mjs` (Track 3) | Dense crushing mallet thud | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_hit_fire.wav` | `hit_fire` | Impact (Fire / Ignite) | `scripts/build-combat-sfx.mjs` (Track 3) | Searing flame pop + short ember crackle | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_hit_arcane.wav` | `hit_arcane` | Impact (Arcane / Frost) | `scripts/build-combat-sfx.mjs` (Track 3) | Glassy crystalline arcane/frost impact | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_hit_armor.wav` | `hit_armor` | Impact (Armor / Block) | `scripts/build-combat-sfx.mjs` (Track 3) | Short resonant steel plate clang (`<= 0.34s`, dry/short-room decay) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_hit_stone.wav` | `hit_stone` | Impact (Masonry) | `scripts/build-combat-sfx.mjs` (Track 3) | Tight masonry rock crunch/knock (`<= 0.34s`, dry/short-room decay) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_hit_wood.wav` | `hit_wood` | Impact (Timber) | `scripts/build-combat-sfx.mjs` (Track 3) | Tight oak plank knock/splinter (`<= 0.34s`, dry/short-room decay) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_shield_break.wav` | `shield_break` | Impact / Shield | `scripts/build-combat-sfx.mjs` (Track 3) | Resonant shattered dome/glassy-metal burst | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_heavy_slam.wav` | `heavy_slam` | Impact / Slam | `scripts/build-combat-sfx.mjs` (Track 3) | Tight sub-thump shockwave slam (`<= 0.34s`, dry/short-room decay) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_attack_sword.wav` | `attack_sword` | Attack | `scripts/build-combat-sfx.mjs` (Track 3) | Crisp steel blade swish | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_attack_heavy_slash.wav` | `attack_heavy_slash` | Attack (Heavy Melee) | `scripts/build-combat-sfx.mjs` (Track 3) | Deep weighty greatsword cleave swish | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_attack_spear.wav` | `attack_spear` | Attack (Thrust / Jab) | `scripts/build-combat-sfx.mjs` (Track 3) | Sharp aerodynamic shaft thrust (clean at `1.06x` spear & `1.24x` javelin) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_attack_blunt.wav` | `attack_blunt` | Attack (Blunt Swing) | `scripts/build-combat-sfx.mjs` (Track 3) | Heavy woody/iron club whoosh (`<= 0.34s`, clean at `0.64x` Orc upgrade) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_attack_arrow.wav` | `attack_arrow` | Attack | `scripts/build-combat-sfx.mjs` (Track 3) | Karplus-Strong bowstring twang + arrow fletching zip | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_attack_crossbow.wav` | `attack_crossbow` | Attack (Bolt Snap) | `scripts/build-combat-sfx.mjs` (Track 3) | Mechanical latch snap + taut bolt release | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_attack_fire.wav` | `attack_fire` | Attack (Fire Cast) | `scripts/build-combat-sfx.mjs` (Track 3) | Whooshing flame bolt ignition + crackle | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_attack_arcane.wav` | `attack_arcane` | Attack (Arcane Cast) | `scripts/build-spell-sfx.mjs` (Track 2, refined) | Non-melodic swirling arcane energy + crystalline spark (zero celesta arpeggio notes) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_attack_bombard.wav` | `attack_bombard` | Attack (Siege) | `scripts/build-combat-sfx.mjs` (Track 3) | Cartoon siege cannon/boulder thoomp | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_deploy_spell.wav` | `deploy_spell` | Spell | `scripts/build-spell-sfx.mjs` (Track 2, replaced) | Clean parchment-to-spark arcane release swoosh | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_frost.wav` | `frost` | Spell (Frost Nova) | `scripts/build-spell-sfx.mjs` (Track 2, replaced) | Crystalline frost shatter + icy high-frequency ring + cold wind puff | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_fireball.wav` | `fireball` | Spell (Comet Impact) | `scripts/build-spell-sfx.mjs` (Track 2, replaced) | Punchy meteor impact sub-thump + roaring fire crackle burst | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_heal.wav` | `heal` | Spell (Heal) | `scripts/build-spell-sfx.mjs` (Track 2, replaced) | Warm radiant harmonic chime + gentle shimmer breath | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_crit.wav` | `crit` | Spell / Crit | `scripts/build-spell-sfx.mjs` (Track 2, replaced) | Crisp incisive metallic/crystal precision ding (high mobile clarity) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_spell_comet_incoming.wav` | `spell_comet_incoming` | Spell (Comet Windup) | `scripts/build-spell-sfx.mjs` (Track 2, new) | Descending whistling fiery comet streak sized for ~1.20s flight (`~1.05–1.20s`) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_spell_arrow_rain.wav` | `spell_arrow_rain` | Spell (Arrow Rain Impact) | `scripts/build-spell-sfx.mjs` (Track 2, new) | 7 irregularly spaced impactful ground thuds + feathered arrow impacts | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_spell_volley_whoosh.wav` | `spell_volley_whoosh` | Spell (Volley Windup) | `scripts/build-spell-sfx.mjs` (Track 2, new) | Crisp multi-arrow / starlight volley release whoosh (`~0.28–0.35s`) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_spell_starfall.wav` | `spell_starfall` | Spell (Starfall Impact) | `scripts/build-spell-sfx.mjs` (Track 2, new) | Celestial whoosh + 7 firecracker-like starry bursts | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_spell_solar_flare.wav` | `spell_solar_flare` | Spell (Solar Flare) | `scripts/build-spell-sfx.mjs` (Track 2, new) | ~55ms glowing swell into radiant sunburst boom + metallic bronze shimmer | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_spell_barrel_roll.wav` | `spell_barrel_roll` | Spell (Barrel Roll Windup) | `scripts/build-spell-sfx.mjs` (Track 2, new) | Weighty tumbling oak cask thuds + sizzling powder fuse (`~0.52s`) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_death_enemy.wav` | `death_enemy` | Death (Slapstick KO) | `scripts/build-world-sfx.mjs` (Track 4) | Bouncy cartoon pop + comical pitch-drop whoop | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_death_boss.wav` | `death_boss` | Death (Boss KO) | `scripts/build-world-sfx.mjs` (Track 4) | Dramatic multi-thud giant topple + dusty boom | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_ko_goblin.wav` | `ko_goblin` | Death (Goblin / Swarm KO) | `scripts/build-world-sfx.mjs` (Track 4) | High-pitched slapstick squeak-pop | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_ko_brute.wav` | `ko_brute` | Death (Orc Brute KO) | `scripts/build-world-sfx.mjs` (Track 4) | Heavy comical timber-fall thud + low grunt-puff | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_deploy_crownward.wav` | `deploy_crownward` | Deploy (Humans) | `scripts/build-world-sfx.mjs` (Track 4) | Royal steel unsheathe + crisp brass-steel ring | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_deploy_orcs.wav` | `deploy_orcs` | Deploy (Orcs) | `scripts/build-world-sfx.mjs` (Track 4) | Punchy war-drum skin thump + wooden rim knock | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_deploy_sylvan.wav` | `deploy_sylvan` | Deploy (Elves) | `scripts/build-world-sfx.mjs` (Track 4) | Leaf-breeze whoosh + warm Karplus-Strong harp pluck | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_deploy_solar.wav` | `deploy_solar` | Deploy (Spartans) | `scripts/build-world-sfx.mjs` (Track 4) | Spartan bronze shield-and-spear clack | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_deploy_pyre.wav` | `deploy_pyre` | Deploy (Wizards) | `scripts/build-world-sfx.mjs` (Track 4) | Ember spark + resonant arcane crystal chime (non-melodic) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_deploy_building.wav` | `deploy_building` | Deploy (Building) | `scripts/build-world-sfx.mjs` (Track 4) | Heavy timber-and-masonry placement thud | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_summon_armor.wav` | `summon_armor` | Summon Layer (Tank) | `scripts/build-world-sfx.mjs` (Track 4) | Layered chainmail/plate clink | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_summon_cloth.wav` | `summon_cloth` | Summon / Card Layer | `scripts/build-world-sfx.mjs` (Track 4) | Crisp card/cloak fabric slide whoosh | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_card_place.wav` | `card_place` | Card / Summon Snap | `scripts/build-world-sfx.mjs` (Track 4) | Tactile tabletop card snap | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_cache_mana.wav` | `cache_mana` | Cache Break (Mana) | `scripts/build-world-sfx.mjs` (Track 4) | Sparkling mana crystal shatter + bright chime | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_cache_crate.wav` | `cache_crate` | Cache Break (Crate) | `scripts/build-world-sfx.mjs` (Track 4) | Splintering supply crate pop + coin clink | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_cache_drum.wav` | `cache_drum` | Cache Break (Drum) | `scripts/build-world-sfx.mjs` (Track 4) | Resonant rallying war-drum burst | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_ui_click.wav` | `ui_click` | UI Tap (Compact) | `scripts/build-world-sfx.mjs` (Track 4) | Crisp tactile wood-and-click button tap (`5–9 KiB`) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_ui_deny.wav` | `ui_deny` | UI Deny (Compact) | `scripts/build-world-sfx.mjs` (Track 4) | Short warm two-tone buzz-bonk deny (`5–9 KiB`) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_scroll_open.wav` | `scroll_open` | UI / Draft Scroll (Compact) | `scripts/build-world-sfx.mjs` (Track 4) | Short parchment flip rustle (`5–9 KiB`) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_jingle_boon.wav` | `jingle_boon` | Progression Chime (Common/Uncommon Boon & Card Upgrade) | `scripts/build-reward-stingers.mjs` (Locked 6/13) | Warm crisp G-major 2-note harp + crystal bell flourish | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_jingle_upgrade.wav` | `jingle_upgrade` | Progression Fanfare (Building Upgrade Base) | `scripts/build-reward-stingers.mjs` (Locked 9/13) | Warm masonry hammer tap + uplifting G-major 3-note chime | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_sheep_baa.wav` | `sheep_baa` | Critters & Villagers (Sheep Poke) | Project-Original Web Audio Synthesis (Locked 1/4) | `OfflineAudioContext` glottal-formant sheep bleat | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_chicken_cluck.wav` | `chicken_cluck` | Critters & Villagers (Chicken Poke) | Project-Original Web Audio Synthesis (Locked 2/4) | `OfflineAudioContext` glottal-formant chicken cluck | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_villager_poke.wav` | `villager_poke` | Critters & Villagers (Villager Poke — Male) | Project-Original Gemini TTS (`Puck`, Locked 3/4) | `gemini-3.8-flash-tts` normalized via `OfflineAudioContext` | `22,050 Hz mono 16-bit PCM` | Project Asset |
+| `public/audio/sfx_villager_poke_f.wav` | `villager_poke_f` | Critters & Villagers (Villager Poke — Female) | Project-Original Gemini TTS (`Achernar`, Locked 4/4) | `gemini-3.8-flash-tts` `"Hello!"` trimmed/normalized (`-1.5 dBFS`) | `22,050 Hz mono 16-bit PCM` | Project Asset |
+| `public/audio/sfx_fanfare_victory.wav` | `fanfare_victory` | Fanfare (Victory) | `scripts/build-reward-stingers.mjs` (Locked 1/13) | Warm orchestral brass/chime major fanfare | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_fanfare_defeat.wav` | `fanfare_defeat` | Fanfare (Defeat) | `scripts/build-reward-stingers.mjs` (Locked 2/13) | 3-note cartoon slapstick brass womp-womp-wooooomp (`Ab3->G3->Gb3`) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_horn_wave.wav` | `horn_wave` | Horn (Wave Start) | `scripts/build-reward-stingers.mjs` (Locked 3/13) | Brisk warm battle horn call | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_horn_boss.wav` | `horn_boss` | Horn (Boss Entrance) | `scripts/build-reward-stingers.mjs` (Locked 4/13) | Warm unison chorus war-horn + resonant timpani + hall reverb | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_overtime_horn.wav` | `overtime_horn` | Horn (Overtime Frenzy) | `scripts/build-reward-stingers.mjs` (Locked 5/13) | Urgent brass/timpani frenzy stinger | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_jingle_boon_rare.wav` | `jingle_boon_rare` | Progression Chime (Rare Boon / Unlock / Relic Base) | `scripts/build-reward-stingers.mjs` (Locked 7/13) | Warm G-major 4-note ascending harp + crystal bell arpeggio | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_jingle_boon_heroic.wav` | `jingle_boon_heroic` | Progression Fanfare (Unified Heroic Reward) | `scripts/build-reward-stingers.mjs` (Locked 8/13) | Unified G-major harp sweep + horn swell + celestial bell (Heroic Boon, Ambush 10/10, Ascended Discovery/Awaken, Milestones) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_chest_relic.wav` | `chest_relic` | Loot / Relic Chest | `scripts/build-reward-stingers.mjs` (Locked 10/13) | Heavy chest latch + luminous G-major relic bell reveal | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_trade_coins.wav` | `trade_coins` | Loot / Royal Trader & Plunder | `scripts/build-reward-stingers.mjs` (Locked 11/13) | Crisp pouch clink + bright coin shimmer with 0.84s natural ring-out | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_mana_ready.wav` | `mana_ready` | Battle Cue (Max Mana & Blessing) | `scripts/build-reward-stingers.mjs` (Locked 12/13) | Gentle crystalline G-major bell ping (`G5 -> D6`) | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
+| `public/audio/sfx_tower_collapse.wav` | `tower_collapse` | Combat (Tower Destroy) | `scripts/build-reward-stingers.mjs` (Locked 13/13) | Heavy stone tower collapse boom + crumbling boulder bursts + rubble dust | `22,050 Hz mono 16-bit PCM` | CC0 1.0 (Project Original) |
 
 ---
 
