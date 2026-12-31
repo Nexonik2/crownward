@@ -431,15 +431,31 @@ function getOutlinedSpriteSheet(
   return entry;
 }
 
+export interface StaticOutlineOptions {
+  rimRadius?: number;
+  inkRadius?: number;
+  rimAlpha?: number;
+  inkAlpha?: number;
+  highlightAlpha?: number;
+}
+
 export function getOutlinedStaticSprite(
   img: HTMLImageElement,
   cacheKey: string,
-  rimColor = '#ffd54f'
+  rimColor = '#ffd54f',
+  opts?: StaticOutlineOptions
 ): OutlinedSheetEntry | null {
   if (typeof document === 'undefined' || !img.complete || img.width <= 0 || img.height <= 0) {
     return null;
   }
-  const fullKey = `static:${cacheKey}:${rimColor}`;
+  const rimR = opts?.rimRadius ?? 5.5;
+  const inkR = opts?.inkRadius ?? 3.5;
+  const rimAlpha = opts?.rimAlpha ?? 0.55;
+  const inkAlpha = opts?.inkAlpha ?? 0.92;
+  const highlightAlpha = opts?.highlightAlpha ?? 0.28;
+  const fullKey = opts
+    ? `static:${cacheKey}:${rimColor}:${rimR}:${inkR}:${rimAlpha}`
+    : `static:${cacheKey}:${rimColor}`;
   const existing = outlinedSheetCache.get(fullKey);
   if (existing && existing.srcW === img.width && existing.srcH === img.height) {
     outlinedSheetCache.delete(fullKey);
@@ -466,8 +482,6 @@ export function getOutlinedStaticSprite(
   const hCtx = scratchHighlightCanvas.getContext('2d');
 
   const inkColor = '#1a110e';
-  const rimR = 5.5;
-  const inkR = 3.5;
   const dstX = OUTLINE_PAD;
   const dstY = OUTLINE_PAD;
 
@@ -475,7 +489,7 @@ export function getOutlinedStaticSprite(
   bakeSolidMask(scratchInkCanvas, img, 0, srcW, srcH, inkColor);
 
   outCtx.globalCompositeOperation = 'source-over';
-  outCtx.globalAlpha = 0.55;
+  outCtx.globalAlpha = rimAlpha;
   for (let i = 0; i < 8; i++) {
     const ang = (i * Math.PI) / 4;
     outCtx.drawImage(
@@ -491,7 +505,7 @@ export function getOutlinedStaticSprite(
     );
   }
 
-  outCtx.globalAlpha = 0.92;
+  outCtx.globalAlpha = inkAlpha;
   for (let i = 0; i < 8; i++) {
     const ang = (i * Math.PI) / 4;
     outCtx.drawImage(
@@ -524,7 +538,7 @@ export function getOutlinedStaticSprite(
     hCtx.drawImage(img, 0, 0, srcW, srcH, 2.5, 2.5, srcW, srcH);
     hCtx.globalCompositeOperation = 'source-over';
 
-    outCtx.globalAlpha = 0.28;
+    outCtx.globalAlpha = highlightAlpha;
     outCtx.drawImage(scratchHighlightCanvas, 0, 0, srcW, srcH, dstX, dstY, srcW, srcH);
   }
 

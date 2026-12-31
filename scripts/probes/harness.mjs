@@ -345,6 +345,7 @@ export async function createProbeContext() {
       BOOT_CORE_SFX_KEYS: audioMod.BOOT_CORE_SFX_KEYS,
       BUNDLED_SFX_FILES: audioMod.BUNDLED_SFX_FILES,
       BUNDLED_MUSIC_FILES: audioMod.BUNDLED_MUSIC_FILES,
+      MUSIC_LOOP_POINTS: audioMod.MUSIC_LOOP_POINTS,
       CastleDioramaEngine: castleSceneMod.CastleDioramaEngine,
       getGroundShadowStamp: animMod.getGroundShadowStamp,
       getTeamRingStamp: animMod.getTeamRingStamp,

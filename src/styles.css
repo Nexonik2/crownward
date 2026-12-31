@@ -8610,3 +8610,92 @@ table.stats-table tbody tr.is-awakened {
     font-size: 11.5px;
   }
 }
+
+/* Larger mana cost badges & faction icons on higher-resolution viewports (keeps compact mobile/landscape-dock untouched) */
+@media (min-width: 720px) and (min-height: 541px) {
+  .battle-card-cost {
+    width: 29px;
+    height: 29px;
+    top: -6px;
+    left: -5px;
+  }
+
+  .shop-card-mana {
+    width: 29px;
+    height: 29px;
+    top: -5px;
+    left: -5px;
+  }
+
+  .card-detail-mana-badge {
+    width: 33px;
+    height: 33px;
+  }
+
+  .mini-deck-mana {
+    min-width: 19px;
+    height: 19px;
+    font-size: 11.5px;
+  }
+
+  .mini-deck-slot.filled .faction-crest-micro {
+    width: 18px;
+    height: 18px;
+  }
+
+  .mini-deck-slot.filled .faction-crest-micro .game-icon {
+    width: 12px !important;
+    height: 12px !important;
+  }
+
+  .faction-crest-micro {
+    width: 21px;
+    height: 21px;
+  }
+
+  .faction-crest-micro .game-icon {
+    width: 14px !important;
+    height: 14px !important;
+  }
+
+  .mana-orb {
+    font-size: 15px;
+    min-width: 58px;
+    gap: 4px;
+    padding: 3px 10px;
+  }
+
+  .mana-orb .game-icon {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  .synergy-hud-pill {
+    font-size: 12.5px;
+    padding: 5px 11px;
+    gap: 5px;
+  }
+
+  .synergy-hud-pill .game-icon,
+  .synergy-pill .game-icon {
+    width: 18px !important;
+    height: 18px !important;
+  }
+
+  .perk-faction-chip .game-icon,
+  .card-detail-faction-chip .game-icon {
+    width: 15px !important;
+    height: 15px !important;
+  }
+
+  .deck-filter-tabs .faction-tab .game-icon,
+  .faction-tab .game-icon {
+    width: 18px !important;
+    height: 18px !important;
+  }
+
+  .mini-deck-avg-pill .game-icon {
+    width: 16px !important;
+    height: 16px !important;
+  }
+}

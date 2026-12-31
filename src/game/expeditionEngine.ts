@@ -8,6 +8,7 @@ import {
   drawCompositeFlashMask,
   drawKOUnitSprite,
   ENEMY_WALK_ANIM,
+  getOutlinedStaticSprite,
   getShieldBubbleStamp,
   getTeamRingStamp,
   isOutlinedSheetCached,
@@ -218,6 +219,11 @@ export const SPELL_TRAVEL_DELAYS: Record<string, number> = {
   spartan_flare: 0.00,
 };
 
+export const SPELL_IMPACT_SFX_LEAD: Record<string, number> = {
+  arrow_rain: 0.13, // impact SFX fires at t=0.17s right as first arrows land
+  elf_volley: 0.13, // impact SFX fires at t=0.22s right as first star-bolts land
+};
+
 interface PendingSpellImpact {
   cardId: CardId;
   x: number;
@@ -228,6 +234,8 @@ interface PendingSpellImpact {
   powerMult: number;
   delay: number;
   totalDelay: number;
+  impactSfxLead: number;
+  impactSfxPlayed: boolean;
   isEcho: boolean;
   freezeDuration: number;
   slowDuration: number;
@@ -704,6 +712,7 @@ interface LaneWarning {
   color: string;
   life: number;
   maxLife: number;
+  priority?: number;
 }
 
 interface BannerZone {
@@ -1820,10 +1829,13 @@ export class ExpeditionEngine {
       this.spawnRing(420, ENEMY_GATE_Y, isBoss ? 220 : 165, isBoss ? '#ff5a52' : '#ffb74d', 6);
       const warnLabel = isBoss ? '⚠ BOSS' : '⚠ MINIBOSS';
       const warnColor = isBoss ? '#ff5a52' : '#ffb74d';
-      this.laneWarnings.push(
-        { lane: 0, label: warnLabel, color: warnColor, life: 2.2, maxLife: 2.2 },
-        { lane: 1, label: warnLabel, color: warnColor, life: 2.2, maxLife: 2.2 }
-      );
+      const warnPriority = isBoss ? 3 : 0;
+      if (this.currentWave.lockedLane !== 0) {
+        this.pushLaneWarning(0, warnLabel, warnColor, 2.2, warnPriority);
+      }
+      if (this.currentWave.lockedLane !== 1) {
+        this.pushLaneWarning(1, warnLabel, warnColor, 2.2, warnPriority);
+      }
       soundEngine.playBossWaveStart(isBoss);
     } else {
       soundEngine.playWaveStart();
@@ -2354,6 +2366,8 @@ export class ExpeditionEngine {
       powerMult,
       delay,
       totalDelay: delay,
+      impactSfxLead: SPELL_IMPACT_SFX_LEAD[cardId] ?? 0,
+      impactSfxPlayed: false,
       isEcho,
       freezeDuration: stats.freezeDuration,
       slowDuration: def.spellSlowDuration ?? (cardId === 'arrow_rain' ? 3.5 : 3),
@@ -2388,18 +2402,22 @@ export class ExpeditionEngine {
         const r = Math.random() * radius * 0.85;
         const tx = x + Math.cos(ang) * r;
         const ty = y + Math.sin(ang) * r;
+        const dur = 0.22 + (i / 11) * 0.30 + Math.random() * 0.04;
+        const dropH = Math.round(1250 * dur);
+        const startX = tx - Math.round(dropH * 0.16);
+        const startY = ty - dropH;
         this.projectiles.push({
           team: 'player',
-          x: tx - 40,
-          y: ty - 280,
-          startX: tx - 40,
-          startY: ty - 280,
+          x: startX,
+          y: startY,
+          startX,
+          startY,
           targetX: tx,
           targetY: ty,
           kind: 'arrow',
           style: 'star_bolt',
           progress: 0,
-          duration: delay * (0.72 + Math.random() * 0.24),
+          duration: dur,
           damage: 0,
           slowFactor: 0,
           slowDuration: 0,
@@ -2412,18 +2430,22 @@ export class ExpeditionEngine {
         const r = Math.random() * radius * 0.85;
         const tx = x + Math.cos(ang) * r;
         const ty = y + Math.sin(ang) * r;
+        const dur = 0.17 + (i / 11) * 0.28 + Math.random() * 0.04;
+        const dropH = Math.round(1450 * dur);
+        const startX = tx;
+        const startY = ty - dropH;
         this.projectiles.push({
           team: 'player',
-          x: tx,
-          y: ty - 260,
-          startX: tx,
-          startY: ty - 260,
+          x: startX,
+          y: startY,
+          startX,
+          startY,
           targetX: tx,
           targetY: ty,
           kind: 'arrow',
           style: 'arrow',
           progress: 0,
-          duration: delay * (0.72 + Math.random() * 0.24),
+          duration: dur,
           damage: 0,
           slowFactor: 0,
           slowDuration: 0,
@@ -2448,7 +2470,10 @@ export class ExpeditionEngine {
       lensLv,
     } = impact;
 
-    soundEngine.playSpellImpact(cardId);
+    if (!impact.impactSfxPlayed) {
+      impact.impactSfxPlayed = true;
+      soundEngine.playSpellImpact(cardId);
+    }
     if (cardId === 'frost_nova') {
       this.spawnRing(x, y, radius, '#6ce2ff', 6);
       this.spawnStarburst(x, y, radius * 0.72, '#c8f6ff', 10);
@@ -3952,6 +3977,15 @@ export class ExpeditionEngine {
     for (let i = this.pendingSpellImpacts.length - 1; i >= 0; i--) {
       const impact = this.pendingSpellImpacts[i];
       impact.delay -= dt;
+      if (
+        !impact.impactSfxPlayed &&
+        impact.impactSfxLead > 0 &&
+        impact.delay <= impact.impactSfxLead + 1e-6 &&
+        impact.delay > 1e-6
+      ) {
+        impact.impactSfxPlayed = true;
+        soundEngine.playSpellImpact(impact.cardId);
+      }
       if (impact.delay <= 1e-6) {
         this.pendingSpellImpacts.splice(i, 1);
         this.resolveSpellImpact(impact);
@@ -4045,18 +4079,17 @@ export class ExpeditionEngine {
       if (!ps.warned && ps.spawnAt - this.waveElapsed <= 1.6) {
         ps.warned = true;
         if (ps.enemyType === 'boss' || ps.enemyType === 'orc' || ps.enemyType === 'sapper') {
-          this.laneWarnings.push({
-            lane: ps.lane,
-            label:
-              ps.enemyType === 'boss'
-                ? '⚠ BOSS'
-                : ps.enemyType === 'orc'
-                ? '⚠ BRUTE'
-                : '⚠ SAPPER',
-            color: ps.enemyType === 'boss' ? '#ff5a52' : '#ffb74d',
-            life: 2.0,
-            maxLife: 2.0,
-          });
+          this.pushLaneWarning(
+            ps.lane,
+            ps.enemyType === 'boss'
+              ? '⚠ BOSS'
+              : ps.enemyType === 'orc'
+              ? '⚠ BRUTE'
+              : '⚠ SAPPER',
+            ps.enemyType === 'boss' ? '#ff5a52' : '#ffb74d',
+            2.0,
+            ps.enemyType === 'boss' ? 3 : ps.enemyType === 'sapper' ? 2 : 1
+          );
         }
       }
     }
@@ -9543,37 +9576,65 @@ export class ExpeditionEngine {
 
   private drawCaches(ctx: CanvasRenderingContext2D): void {
     for (const c of this.caches) {
+      const isCrate = c.kind === 'supply_crate';
       ctx.save();
-      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillStyle = isCrate ? 'rgba(0,0,0,0.32)' : 'rgba(0,0,0,0.28)';
       ctx.beginPath();
-      ctx.ellipse(c.x, c.y + 12, 26, 11, 0, 0, Math.PI * 2);
+      if (isCrate) {
+        ctx.ellipse(c.x + 1, c.y + 13, 27, 9.5, 0, 0, Math.PI * 2);
+      } else {
+        ctx.ellipse(c.x, c.y + 12, 24, 9, 0, 0, Math.PI * 2);
+      }
       ctx.fill();
 
       const spriteKey =
         c.kind === 'mana_crystal'
           ? 'prop_cache_mana'
-          : c.kind === 'supply_crate'
+          : isCrate
           ? 'prop_cache_crate'
           : 'prop_cache_drum';
       const img = spriteRegistry.get(spriteKey);
 
       if (img && img.width > 0) {
-        ctx.drawImage(img, c.x - 32, c.y - 50, 64, 64);
+        const drawW = 64;
+        const drawH = 64;
+        const drawX = c.x - 32;
+        const drawY = isCrate ? c.y - 42 : c.y - 46;
+        const outlined = isCrate
+          ? getOutlinedStaticSprite(img, spriteKey, '#ffe082', {
+              rimRadius: 2.8,
+              inkRadius: 1.8,
+              rimAlpha: 0.72,
+            })
+          : null;
+        if (outlined) {
+          const padX = outlined.pad * (drawW / Math.max(1, outlined.srcW));
+          const padY = outlined.pad * (drawH / Math.max(1, outlined.srcH));
+          ctx.drawImage(
+            outlined.canvas,
+            drawX - padX,
+            drawY - padY,
+            drawW + padX * 2,
+            drawH + padY * 2
+          );
+        } else {
+          ctx.drawImage(img, drawX, drawY, drawW, drawH);
+        }
         if (c.hitFlash > 0) {
           drawCompositeFlashMask(
             ctx,
             img,
-            c.x - 32,
-            c.y - 50,
-            64,
-            64,
+            drawX,
+            drawY,
+            drawW,
+            drawH,
             '#ffffff',
             0.6,
             'lighter',
             spriteKey
           );
         }
-        this.drawHpBar(ctx, c.x, c.y - 56, 46, Math.max(0, c.hp / c.maxHp), '#ffd54f');
+        this.drawHpBar(ctx, c.x, drawY - 6, 46, Math.max(0, c.hp / c.maxHp), '#ffd54f');
       } else {
         const flash = c.hitFlash > 0;
         ctx.strokeStyle = '#2a1b14';
@@ -11966,6 +12027,27 @@ export class ExpeditionEngine {
       }
       ctx.restore();
     }
+  }
+
+  private pushLaneWarning(
+    lane: 0 | 1,
+    label: string,
+    color: string,
+    life: number,
+    priority: number
+  ): void {
+    const existing = this.laneWarnings.find((w) => w.lane === lane);
+    if (existing) {
+      if (priority >= (existing.priority ?? 0)) {
+        existing.label = label;
+        existing.color = color;
+        existing.life = life;
+        existing.maxLife = life;
+        existing.priority = priority;
+      }
+      return;
+    }
+    this.laneWarnings.push({ lane, label, color, life, maxLife: life, priority });
   }
 
   private drawLaneWarnings(ctx: CanvasRenderingContext2D): void {

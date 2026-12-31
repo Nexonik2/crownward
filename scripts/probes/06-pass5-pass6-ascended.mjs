@@ -28,6 +28,7 @@ export async function runPass5Pass6AscendedProbes(ctx) {
     engineMod,
     soundEngine,
     BUNDLED_SFX_FILES,
+    MUSIC_LOOP_POINTS,
     computeMobileStructureVisualScale,
     getRampageSpeedPerStack,
     getBattleKeepDrawBox,
@@ -1679,7 +1680,7 @@ export async function runPass5Pass6AscendedProbes(ctx) {
         }
 
         // Mid-flight check (~50% of travel delay)
-        const midExtra = Math.max(0.05, Math.floor((tc.delay * 0.45) / 0.05) * 0.05);
+        const midExtra = Number(Math.max(0.05, Math.floor((tc.delay * 0.45) / 0.05) * 0.05).toFixed(2));
         if (0.05 + midExtra < tc.delay - 0.02) {
           stepSim(engine, midExtra, 0.05);
           check(
@@ -1704,9 +1705,9 @@ export async function runPass5Pass6AscendedProbes(ctx) {
             : dmgDealt === stats.damage;
         check(
           dmgOk &&
-            impacts.includes(tc.cardId) &&
+            impacts.filter((id) => id === tc.cardId).length === 1 &&
             engine.pendingSpellImpacts.length === 0,
-          `${tc.cardId}: expected ${stats.damage} delayed damage & playSpellImpact after ${tc.delay}s (dmg=${dmgDealt}, impacts=${JSON.stringify(impacts)})`
+          `${tc.cardId}: expected ${stats.damage} delayed damage & exactly 1 playSpellImpact after ${tc.delay}s (dmg=${dmgDealt}, impacts=${JSON.stringify(impacts)})`
         );
         tc.verifyEffect(foe);
       }
@@ -1995,6 +1996,202 @@ export async function runPass5Pass6AscendedProbes(ctx) {
           `Tight combat/impact WAV ${file} expected duration <= 0.34s, got ${durationSec.toFixed(4)}s`
         );
       }
+    }
+  });
+
+  // =======================================================================
+  // Probe R63: Beat-Locked Music Loop Points, Arrow/Starfall Early Sync & Lane Warning Dedup
+  // =======================================================================
+  await runProbe('Probe R63: Beat-Locked Music Loop Points, Arrow/Starfall Early Sync & Lane Warning Dedup', async () => {
+    const modes = ['castle', 'crownward', 'sylvan', 'solar', 'orcs', 'pyre'];
+    check(MUSIC_LOOP_POINTS && typeof MUSIC_LOOP_POINTS === 'object', 'MUSIC_LOOP_POINTS must be exported from audio.ts');
+    for (const m of modes) {
+      const cfg = MUSIC_LOOP_POINTS[m];
+      check(
+        Boolean(cfg) &&
+          cfg.fadeSec > 0 &&
+          cfg.startOffsetSec >= cfg.fadeSec &&
+          cfg.endOffsetSec - cfg.startOffsetSec >= 35,
+        `Invalid MUSIC_LOOP_POINTS[${m}]: ${JSON.stringify(cfg)}`
+      );
+    }
+
+    // 1. Test prepareSeamlessMusicEntry(mock100s, 'sylvan')
+    const sr = 22050;
+    const totalSamples = sr * 100;
+    const leadPad = Math.round(sr * 0.1);
+    const tailPad = Math.round(sr * 0.1);
+    const ch0 = new Float32Array(totalSamples);
+    const ch1 = new Float32Array(totalSamples);
+    for (let i = leadPad; i < totalSamples - tailPad; i++) {
+      // Constant-phase sinusoid so loop seam correlation is ~+1.0 and RMS is flat
+      const s = 0.2 * Math.sin((2 * Math.PI * 220 * i) / sr);
+      ch0[i] = s;
+      ch1[i] = s;
+    }
+    const syl = MUSIC_LOOP_POINTS.sylvan;
+    const startIdx = Math.ceil(leadPad / 64) * 64;
+    const loopStartIdx = startIdx + Math.round(sr * syl.startOffsetSec);
+    const loopEndIdx = startIdx + Math.round(sr * syl.endOffsetSec);
+    const fadeLen = Math.floor(sr * syl.fadeSec);
+    const snapIntroSample = ch0[startIdx + 1000];
+    const snapPreLoopSample = ch0[loopStartIdx - 1];
+    const snapTailFadeStart = ch0[loopEndIdx - fadeLen - 1];
+
+    const mock100s = {
+      numberOfChannels: 2,
+      length: totalSamples,
+      sampleRate: sr,
+      duration: totalSamples / sr,
+      getChannelData: (c) => (c === 0 ? ch0 : ch1),
+    };
+    let createBufferCalls = 0;
+    const prevCtx = soundEngine.ctx;
+    soundEngine.ctx = {
+      createBuffer: () => {
+        createBufferCalls++;
+        throw new Error('createBuffer must NOT be called');
+      },
+    };
+    try {
+      const entry = soundEngine.prepareSeamlessMusicEntry(mock100s, 'sylvan');
+      check(createBufferCalls === 0, `Expected 0 createBuffer calls, got ${createBufferCalls}`);
+      check(entry.buffer === mock100s, 'Must reuse raw AudioBuffer reference zero-copy');
+      check(
+        typeof entry.introStart === 'number' && entry.introStart >= 0 && entry.introStart < 0.2,
+        `Expected introStart < 0.2s, got ${entry.introStart}`
+      );
+      const loopLen = entry.loopEnd - entry.loopStart;
+      check(
+        Math.abs(loopLen - (syl.endOffsetSec - syl.startOffsetSec)) < 0.01,
+        `Expected loopLen ~${(syl.endOffsetSec - syl.startOffsetSec).toFixed(3)}s, got ${loopLen.toFixed(4)}s`
+      );
+      check(
+        ch0[startIdx + 1000] === snapIntroSample && ch0[loopStartIdx - 1] === snapPreLoopSample,
+        'First-pass region [introStart .. loopStart] must remain 100% untouched'
+      );
+      // Sample-exact continuity into loopStart and smooth start of tail fade
+      const seamStep = Math.abs(ch0[loopEndIdx - 1] - ch0[loopStartIdx]);
+      const fadeEntryStep = Math.abs(ch0[loopEndIdx - fadeLen] - snapTailFadeStart);
+      check(
+        seamStep < 0.05 && fadeEntryStep < 0.05,
+        `Expected smooth seam/fade continuity (seamStep=${seamStep.toFixed(4)}, fadeEntryStep=${fadeEntryStep.toFixed(4)})`
+      );
+      // Flat RMS across crossfade vs before crossfade
+      let preSq = 0;
+      let fadeSq = 0;
+      for (let i = 0; i < fadeLen; i += 8) {
+        const p = ch0[loopStartIdx - fadeLen + i];
+        const f = ch0[loopEndIdx - fadeLen + i];
+        preSq += p * p;
+        fadeSq += f * f;
+      }
+      const preRms = Math.sqrt(preSq / (fadeLen / 8));
+      const fadeRms = Math.sqrt(fadeSq / (fadeLen / 8));
+      check(
+        Math.abs(fadeRms - preRms) / Math.max(1e-6, preRms) < 0.12,
+        `Expected flat RMS across crossfade (pre=${preRms.toFixed(4)}, fade=${fadeRms.toFixed(4)})`
+      );
+    } finally {
+      soundEngine.ctx = prevCtx;
+    }
+
+    // 2. Verify SPELL_IMPACT_SFX_LEAD, staggered volley durations, single impact SFX, and wave-clear cancel
+    const leadMap = engineMod.SPELL_IMPACT_SFX_LEAD;
+    check(
+      Boolean(leadMap) && leadMap.arrow_rain === 0.13 && leadMap.elf_volley === 0.13,
+      `SPELL_IMPACT_SFX_LEAD mismatch: ${JSON.stringify(leadMap)}`
+    );
+
+    const impacts = [];
+    const savedImpact = soundEngine.playSpellImpact;
+    const savedWindup = soundEngine.playSpellWindup;
+    soundEngine.playSpellImpact = (cardId) => impacts.push(cardId);
+    soundEngine.playSpellWindup = () => {};
+
+    const sv = createDefaultSave();
+    sv.equippedDeck = ['arrow_rain', 'elf_volley', 'guard', 'squire_trio', 'royal_cleric', 'frost_nova', 'barrel_roll', 'wiz_fireball'];
+    const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 1);
+    try {
+      for (const tc of [
+        { cardId: 'arrow_rain', minDur: 0.16, maxDur: 0.42, beforeSfx: 0.15, afterSfx: 0.20, totalDelay: 0.30 },
+        { cardId: 'elf_volley', minDur: 0.21, maxDur: 0.48, beforeSfx: 0.20, afterSfx: 0.25, totalDelay: 0.35 },
+      ]) {
+        engine.phase = 'wave';
+        engine.pendingSpawns = [];
+        engine.projectiles = [];
+        engine.pendingSpellImpacts = [];
+        engine.units = [];
+        engine.spawnEnemyUnit(0, 'orc');
+        const foe = engine.units[0];
+        foe.x = 210;
+        foe.y = 620;
+        foe.maxHp = 5000;
+        foe.hp = 5000;
+        foe.stunTimer = 999;
+        engine.rebuildUnitCaches();
+        impacts.length = 0;
+
+        engine.castSpellCard(tc.cardId, 210, 620, getCardStatsAtLevel(tc.cardId, 1));
+        const durs = engine.projectiles.map((p) => p.duration);
+        const minD = Math.min(...durs);
+        const maxD = Math.max(...durs);
+        check(
+          engine.projectiles.length === 12 && minD >= tc.minDur && maxD >= tc.maxDur,
+          `${tc.cardId}: expected 12 staggered projectiles spanning [${tc.minDur}, ${tc.maxDur}+], got n=${durs.length} [${minD.toFixed(3)}, ${maxD.toFixed(3)}]`
+        );
+
+        stepSim(engine, tc.beforeSfx, 0.05);
+        check(
+          impacts.length === 0 && foe.hp === 5000,
+          `${tc.cardId}: impact SFX & damage must not fire by t=${tc.beforeSfx}s (impacts=${JSON.stringify(impacts)}, hp=${foe.hp})`
+        );
+
+        stepSim(engine, Number((tc.afterSfx - tc.beforeSfx).toFixed(2)), 0.05);
+        check(
+          impacts.filter((id) => id === tc.cardId).length === 1 && foe.hp === 5000,
+          `${tc.cardId}: early impact SFX must fire once by t=${tc.afterSfx}s while damage still waits for t=${tc.totalDelay}s (impacts=${JSON.stringify(impacts)}, hp=${foe.hp})`
+        );
+
+        stepSim(engine, Number((tc.totalDelay - tc.afterSfx + 0.08).toFixed(2)), 0.05);
+        check(
+          impacts.filter((id) => id === tc.cardId).length === 1 && foe.hp < 5000,
+          `${tc.cardId}: impact SFX must NOT double-fire when damage resolves (impacts=${JSON.stringify(impacts)}, hp=${foe.hp})`
+        );
+
+        // Cancelled before onset via onWaveCleared -> 0 impact SFX calls
+        engine.pendingSpellImpacts = [];
+        impacts.length = 0;
+        engine.castSpellCard(tc.cardId, 210, 620, getCardStatsAtLevel(tc.cardId, 1));
+        engine.onWaveCleared();
+        stepSim(engine, 0.5, 0.05);
+        check(
+          impacts.length === 0,
+          `${tc.cardId}: onWaveCleared must cancel pending early impact SFX (impacts=${JSON.stringify(impacts)})`
+        );
+      }
+
+      // 3. Lane warning deduplication & priority retention
+      engine.laneWarnings = [];
+      engine.pushLaneWarning(0, '⚠ MINIBOSS', '#ffb74d', 2.2, 0);
+      engine.pushLaneWarning(1, '⚠ MINIBOSS', '#ffb74d', 2.2, 0);
+      engine.pushLaneWarning(0, '⚠ BOSS', '#ff5a52', 2.0, 3);
+      engine.pushLaneWarning(1, '⚠ BRUTE', '#ffb74d', 2.0, 1);
+      engine.pushLaneWarning(0, '⚠ BRUTE', '#ffb74d', 2.0, 1); // lower priority: must NOT overwrite BOSS
+      check(
+        engine.laneWarnings.length === 2,
+        `Expected 2 deduplicated laneWarnings, got ${engine.laneWarnings.length}`
+      );
+      const l0 = engine.laneWarnings.find((w) => w.lane === 0);
+      const l1 = engine.laneWarnings.find((w) => w.lane === 1);
+      check(
+        Boolean(l0 && l0.label === '⚠ BOSS') && Boolean(l1 && l1.label === '⚠ BRUTE'),
+        `Expected lane0='⚠ BOSS', lane1='⚠ BRUTE', got ${JSON.stringify(engine.laneWarnings)}`
+      );
+    } finally {
+      soundEngine.playSpellImpact = savedImpact;
+      soundEngine.playSpellWindup = savedWindup;
+      engine.destroy();
     }
   });
 }

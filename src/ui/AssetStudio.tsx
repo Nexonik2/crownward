@@ -2911,10 +2911,10 @@ const AssetStudio: React.FC = () => {
                 </div>
                 {renderButtons(
                   [
-                    ['Arrow Rain (0.30s)', () => soundEngine.playSpellCast('arrow_rain')],
+                    ['Arrow Rain (0.17s→0.30s)', () => soundEngine.playSpellCast('arrow_rain')],
                     ['Frost Nova (Instant)', () => soundEngine.playSpellCast('frost_nova')],
                     ['Barrel Roll (0.55s)', () => soundEngine.playSpellCast('barrel_roll')],
-                    ['Starfall (0.35s)', () => soundEngine.playSpellCast('elf_volley')],
+                    ['Starfall (0.22s→0.35s)', () => soundEngine.playSpellCast('elf_volley')],
                     ['Solar Flare (Instant)', () => soundEngine.playSpellCast('spartan_flare')],
                     ['Comet Strike (1.20s)', () => soundEngine.playSpellCast('wiz_fireball')],
                   ],

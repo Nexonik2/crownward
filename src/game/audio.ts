@@ -127,6 +127,7 @@ export type ArmoryEquipKind = 'weapon' | 'blessing' | 'commander' | 'monarch';
 
 export interface PreparedMusicEntry {
   buffer: AudioBuffer;
+  introStart?: number;
   loopStart: number;
   loopEnd: number;
   gain: number;
@@ -190,6 +191,22 @@ export const BUNDLED_MUSIC_FILES: Partial<Record<ResolvedMusicMode, string>> = {
   solar: './audio/music_solar.mp3',
   orcs: './audio/music_orcs.mp3',
   pyre: './audio/music_pyre.mp3',
+};
+
+/**
+ * Beat-locked loop points measured relative to `audioStart` (first sample >= 0.008, stride 64)
+ * so cross-browser MP3 encoder-delay differences cancel out automatically.
+ */
+export const MUSIC_LOOP_POINTS: Record<
+  ResolvedMusicMode,
+  { startOffsetSec: number; endOffsetSec: number; fadeSec: number }
+> = {
+  castle: { startOffsetSec: 36.9158, endOffsetSec: 76.9158, fadeSec: 1.5 },
+  crownward: { startOffsetSec: 36.9158, endOffsetSec: 76.9158, fadeSec: 1.5 },
+  sylvan: { startOffsetSec: 32.9805, endOffsetSec: 90.2936, fadeSec: 1.5 },
+  solar: { startOffsetSec: 43.4521, endOffsetSec: 91.4521, fadeSec: 1.5 },
+  orcs: { startOffsetSec: 12.9042, endOffsetSec: 83.4923, fadeSec: 1.5 },
+  pyre: { startOffsetSec: 15.7758, endOffsetSec: 95.7758, fadeSec: 1.5 },
 };
 
 export const BUNDLED_SFX_FILES: Partial<Record<SfxSampleKey, string>> = {
@@ -873,7 +890,7 @@ class SoundEngine {
           try {
             const decodedMusic = await offlineCtx.decodeAudioData(rawMusic.slice(0));
             if (!this.disposed && decodedMusic) {
-              const entry = this.prepareSeamlessMusicEntry(decodedMusic);
+              const entry = this.prepareSeamlessMusicEntry(decodedMusic, 'castle');
               this.musicBuffers.set('castle', entry);
               this.rawAudioBuffers.delete('music:castle');
             }
@@ -1250,10 +1267,16 @@ class SoundEngine {
   /**
    * Zero-copy in-place music preparation:
    * - 64-sample strided silence scan for leading/trailing MP3 padding
-   * - In-place equal-power crossfade only on [start, start + fadeLen)
+   * - When `mode` matches `MUSIC_LOOP_POINTS` and bounds fit inside [start, end], leaves
+   *   [start, loopEnd - fadeLen) untouched and applies a raised-cosine constant-RMS
+   *   crossfade into [loopEnd - fadeLen, loopEnd) for sample-exact hardware loop wrap.
+   * - Otherwise falls back to equal-power crossfade on [start, start + fadeLen).
    * - 16-sample strided RMS & peak leveling applied via the music GainNode
    */
-  private prepareSeamlessMusicEntry(raw: AudioBuffer): PreparedMusicEntry {
+  private prepareSeamlessMusicEntry(
+    raw: AudioBuffer,
+    mode?: ResolvedMusicMode
+  ): PreparedMusicEntry {
     const chCount = raw.numberOfChannels;
     const totalLen = raw.length;
     const sr = raw.sampleRate;
@@ -1291,6 +1314,84 @@ class SoundEngine {
     const trimmedLen = end - start;
     if (trimmedLen < sr * 6) {
       return { buffer: raw, loopStart: 0, loopEnd: raw.duration, gain: 1.0 };
+    }
+
+    const loopCfg = mode ? MUSIC_LOOP_POINTS[mode] : undefined;
+    if (loopCfg) {
+      const fadeLen = Math.max(1, Math.floor(sr * loopCfg.fadeSec));
+      const loopStartIdx = start + Math.round(sr * loopCfg.startOffsetSec);
+      const loopEndIdx = start + Math.round(sr * loopCfg.endOffsetSec);
+      if (
+        loopStartIdx >= start + fadeLen &&
+        loopEndIdx <= end &&
+        loopEndIdx - loopStartIdx >= sr * 10
+      ) {
+        let dot = 0;
+        let sqA = 0;
+        let sqB = 0;
+        const CORR_STEP = 8;
+        for (let c = 0; c < chCount; c++) {
+          const data = raw.getChannelData(c);
+          for (let i = 0; i < fadeLen; i += CORR_STEP) {
+            const a = data[loopStartIdx - fadeLen + i];
+            const b = data[loopEndIdx - fadeLen + i];
+            dot += a * b;
+            sqA += a * a;
+            sqB += b * b;
+          }
+        }
+        const denom = Math.sqrt(sqA * sqB);
+        const rawCorr = denom > 1e-9 ? dot / denom : 0;
+        const corr = Math.max(0, Math.min(0.95, rawCorr));
+
+        for (let c = 0; c < chCount; c++) {
+          const data = raw.getChannelData(c);
+          for (let i = 0; i < fadeLen; i++) {
+            const t = (i + 1) / (fadeLen + 1);
+            const u = 0.5 * (1 - Math.cos(t * Math.PI));
+            const wOut = 1 - u;
+            const wIn = u;
+            const norm =
+              1 / Math.sqrt(Math.max(1e-6, wOut * wOut + wIn * wIn + 2 * wOut * wIn * corr));
+            data[loopEndIdx - fadeLen + i] =
+              (data[loopEndIdx - fadeLen + i] * wOut + data[loopStartIdx - fadeLen + i] * wIn) *
+              norm;
+          }
+        }
+
+        const RMS_STEP = 16;
+        let sumSq = 0;
+        let peak = 0;
+        let sampleCount = 0;
+        for (let c = 0; c < chCount; c++) {
+          const data = raw.getChannelData(c);
+          for (let i = start; i < loopEndIdx; i += RMS_STEP) {
+            const sample = data[i];
+            sumSq += sample * sample;
+            const a = Math.abs(sample);
+            if (a > peak) peak = a;
+            sampleCount++;
+          }
+        }
+
+        const rms = Math.sqrt(sumSq / Math.max(1, sampleCount));
+        let gain = 1.0;
+        if (rms >= 1e-5) {
+          const targetRms = 0.17;
+          gain = Math.max(0.55, Math.min(1.85, targetRms / rms));
+          if (peak * gain > 0.94) {
+            gain = 0.94 / peak;
+          }
+        }
+
+        return {
+          buffer: raw,
+          introStart: start / sr,
+          loopStart: loopStartIdx / sr,
+          loopEnd: loopEndIdx / sr,
+          gain,
+        };
+      }
     }
 
     const fadeLen = Math.max(1, Math.min(Math.floor(sr * 2.0), Math.floor(trimmedLen * 0.08)));
@@ -1334,6 +1435,7 @@ class SoundEngine {
 
     return {
       buffer: raw,
+      introStart: start / sr,
       loopStart: start / sr,
       loopEnd: (start + outLen) / sr,
       gain,
@@ -1385,7 +1487,7 @@ class SoundEngine {
         if (!this.isStudioContext() && this.musicMode !== mode) {
           return null;
         }
-        const entry = this.prepareSeamlessMusicEntry(buf);
+        const entry = this.prepareSeamlessMusicEntry(buf, mode);
         if (!this.isStudioContext()) {
           this.evictOtherMusicBuffers(mode);
         }
@@ -1494,7 +1596,10 @@ class SoundEngine {
     g.gain.linearRampToValueAtTime(entry.gain, now + 0.8);
     src.connect(g);
     g.connect(this.musicBus);
-    const startOffset = Math.max(0, Math.min(entry.buffer.duration - 0.01, entry.loopStart));
+    const startOffset = Math.max(
+      0,
+      Math.min(entry.buffer.duration - 0.01, entry.introStart ?? entry.loopStart)
+    );
     src.start(now, startOffset);
 
     this.activeMusicSrc = src;
@@ -2617,8 +2722,8 @@ class SoundEngine {
 
   public playSpellCast(cardId: string): void {
     const STUDIO_SPELL_DELAY_MS: Record<string, number> = {
-      arrow_rain: 300,
-      elf_volley: 350,
+      arrow_rain: 170,
+      elf_volley: 220,
       barrel_roll: 550,
       wiz_fireball: 1200,
       frost_nova: 0,
