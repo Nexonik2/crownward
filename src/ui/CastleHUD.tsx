@@ -32,7 +32,7 @@ import {
   ROYAL_TRADER_OFFERS,
   WORLD_ORDER,
 } from '../game/data';
-import { drawMonarchWithWeapon } from '../game/monarchRenderer';
+import { drawMonarchWithWeapon, drawReadyCommanderSprite } from '../game/monarchRenderer';
 import {
   ALL_CARD_IDS,
   ALL_COMMANDER_IDS,
@@ -47,6 +47,7 @@ import {
   getRequiredDeckSize,
   MAX_DECK_SIZE,
   MonarchGender,
+  RelicId,
   ResourceKey,
   Resources,
   RoyalKitId,
@@ -55,7 +56,7 @@ import {
 } from '../game/saveSchema';
 import { spriteRegistry, WORLD_THUMB_KEYS } from '../game/sprites';
 import { renderHighlightedDecreeDesc } from './decreeKeywords';
-import { CardPortrait, CommanderPortrait } from './ExpeditionHUD';
+import { CardPortrait, CommanderPortrait } from './Portraits';
 import { FactionManaBadge } from './FactionManaBadge';
 import { GameIcon, WebpGameIconId } from './GameIcon';
 
@@ -82,31 +83,68 @@ const KIT_SWAP_MOTE_SPECS = [
   { angle: Math.PI * 0.96, dist: 39, size: 2.2, color: '#fff3b0' },
 ];
 
-const MonarchArmoryPreview: React.FC<{ gender: MonarchGender; kitId: RoyalKitId }> = ({
-  gender,
-  kitId,
-}) => {
+const CommanderSpotlightPreview: React.FC<{
+  commanderId: CommanderId;
+  gender: MonarchGender;
+  kitId: RoyalKitId;
+}> = ({ commanderId, gender, kitId }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const prevCommanderRef = useRef<CommanderId>(commanderId);
   const prevGenderRef = useRef<MonarchGender>(gender);
   const prevKitRef = useRef<RoyalKitId>(kitId);
-  const genderSwapTimerRef = useRef(0);
+  const dropSwapTimerRef = useRef(0);
   const kitSwapTimerRef = useRef(0);
+  const cmdDef = COMMANDER_DEFS[commanderId];
+  const readyKey = commanderId === 'monarch' ? `${gender}_${kitId}_ready` : cmdDef.readySpriteKey;
+  const [readyLoaded, setReadyLoaded] = useState<boolean>(() => {
+    if (commanderId === 'monarch') return true;
+    const img = readyKey ? spriteRegistry.get(readyKey) : undefined;
+    return Boolean(img && img.width > 0 && img.height > 0);
+  });
 
   useEffect(() => {
+    if (commanderId === 'monarch') {
+      setReadyLoaded(true);
+      return;
+    }
+    const img = readyKey ? spriteRegistry.get(readyKey) : undefined;
+    if (img && img.width > 0 && img.height > 0) {
+      setReadyLoaded(true);
+      return;
+    }
+    setReadyLoaded(false);
+    if (!readyKey) return;
+    let cancelled = false;
+    void spriteRegistry.preloadKeys([readyKey]).then(() => {
+      if (cancelled) return;
+      const loaded = spriteRegistry.get(readyKey);
+      if (loaded && loaded.width > 0 && loaded.height > 0) {
+        setReadyLoaded(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [commanderId, readyKey]);
+
+  useEffect(() => {
+    const cmdChanged = prevCommanderRef.current !== commanderId;
     const genderChanged = prevGenderRef.current !== gender;
     const kitChanged = prevKitRef.current !== kitId;
+    prevCommanderRef.current = commanderId;
     prevGenderRef.current = gender;
     prevKitRef.current = kitId;
 
-    if (genderChanged) {
-      genderSwapTimerRef.current = 0.28;
+    if (cmdChanged || (commanderId === 'monarch' && genderChanged)) {
+      dropSwapTimerRef.current = 0.28;
       kitSwapTimerRef.current = 0;
-    } else if (kitChanged) {
+    } else if (commanderId === 'monarch' && kitChanged) {
       kitSwapTimerRef.current = 0.32;
     }
-  }, [gender, kitId]);
+  }, [commanderId, gender, kitId]);
 
   useEffect(() => {
+    if (commanderId !== 'monarch' && !readyLoaded) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -115,13 +153,17 @@ const MonarchArmoryPreview: React.FC<{ gender: MonarchGender; kitId: RoyalKitId 
     let rafId = 0;
     let lastTime = performance.now();
     let elapsed = 0;
+    const accentGlow =
+      commanderId === 'monarch'
+        ? 'rgba(255, 213, 79, 0.22)'
+        : `${FACTION_DEFS[cmdDef.factionId].accentColor}38`;
 
     const frame = (now: number) => {
       const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
       lastTime = now;
       elapsed += dt;
-      if (genderSwapTimerRef.current > 0) {
-        genderSwapTimerRef.current = Math.max(0, genderSwapTimerRef.current - dt);
+      if (dropSwapTimerRef.current > 0) {
+        dropSwapTimerRef.current = Math.max(0, dropSwapTimerRef.current - dt);
       }
       if (kitSwapTimerRef.current > 0) {
         kitSwapTimerRef.current = Math.max(0, kitSwapTimerRef.current - dt);
@@ -129,12 +171,12 @@ const MonarchArmoryPreview: React.FC<{ gender: MonarchGender; kitId: RoyalKitId 
 
       const w = canvas.width;
       const h = canvas.height;
-      const anchorX = w * 0.45;
+      const anchorX = w * 0.48;
       const footY = h * 0.87;
       ctx.clearRect(0, 0, w, h);
 
       const bgGrad = ctx.createRadialGradient(w / 2, h * 0.65, 8, w / 2, h * 0.55, w * 0.55);
-      bgGrad.addColorStop(0, 'rgba(255, 213, 79, 0.22)');
+      bgGrad.addColorStop(0, accentGlow);
       bgGrad.addColorStop(1, 'rgba(22, 18, 22, 0)');
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
@@ -144,7 +186,7 @@ const MonarchArmoryPreview: React.FC<{ gender: MonarchGender; kitId: RoyalKitId 
       let squashY = 1;
       let shimmerProgress = 0;
 
-      const gTimer = genderSwapTimerRef.current;
+      const gTimer = dropSwapTimerRef.current;
       const kTimer = kitSwapTimerRef.current;
 
       if (gTimer > 0) {
@@ -170,22 +212,50 @@ const MonarchArmoryPreview: React.FC<{ gender: MonarchGender; kitId: RoyalKitId 
         shimmerProgress = p;
       }
 
-      drawMonarchWithWeapon(ctx, {
-        gender,
-        kitId,
-        x: anchorX,
-        footY,
-        drawSize: 84,
-        facingLeft: false,
-        anim: { phase: 0, isMoving: false },
-        elapsed,
-        attackProgress: 0,
-        shadowScale: 1.35,
-        dropOffsetY,
-        squashX,
-        squashY,
-        shimmerProgress,
-      });
+      if (commanderId === 'monarch') {
+        drawMonarchWithWeapon(ctx, {
+          gender,
+          kitId,
+          x: anchorX,
+          footY,
+          drawSize: 84,
+          facingLeft: false,
+          anim: { phase: 0, isMoving: false },
+          elapsed,
+          attackProgress: 0,
+          shadowScale: 1.35,
+          dropOffsetY,
+          squashX,
+          squashY,
+          shimmerProgress,
+        });
+      } else if (readyKey) {
+        const readySprite = spriteRegistry.get(readyKey);
+        if (readySprite && readySprite.width > 0 && readySprite.height > 0) {
+          const sfx = cmdDef.keepAttack?.sfx;
+          const recoilStyle =
+            sfx === 'heavy_slash' || sfx === 'boulder'
+              ? 'heavy'
+              : sfx === 'arcane' || sfx === 'fire'
+              ? 'caster'
+              : 'crossbow';
+          drawReadyCommanderSprite(ctx, readySprite, {
+            cacheKey: readyKey,
+            x: anchorX,
+            footY,
+            drawSize: 84,
+            facingLeft: false,
+            elapsed,
+            attackProgress: 0,
+            shadowScale: 1.35,
+            dropOffsetY,
+            squashX,
+            squashY,
+            shimmerProgress,
+            recoilStyle,
+          });
+        }
+      }
 
       if (gTimer > 0) {
         const p = 1 - gTimer / 0.28;
@@ -230,15 +300,27 @@ const MonarchArmoryPreview: React.FC<{ gender: MonarchGender; kitId: RoyalKitId 
 
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [gender, kitId]);
+  }, [commanderId, gender, kitId, readyLoaded, readyKey, cmdDef]);
+
+  if (commanderId !== 'monarch' && !readyLoaded) {
+    return (
+      <div className="hero-spotlight-portrait-box">
+        <CommanderPortrait commanderId={commanderId} size={84} />
+      </div>
+    );
+  }
 
   return (
     <canvas
       ref={canvasRef}
       width={160}
       height={128}
-      className="armory-preview-canvas"
-      aria-label={`${gender} holding ${ROYAL_KITS[kitId].name}`}
+      className="commander-spotlight-canvas"
+      aria-label={
+        commanderId === 'monarch'
+          ? `${gender} holding ${ROYAL_KITS[kitId].name}`
+          : cmdDef.name
+      }
     />
   );
 };
@@ -306,13 +388,6 @@ function canAfford(res: Resources, cost: Resources): boolean {
 }
 
 const WAVE_START_OPTIONS = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90];
-
-const BLESSING_CARD_PREVIEWS: Record<string, string> = {
-  royal_purse: '+1.5 Starting Mana every wave',
-  windstride_crest: '+15% Commander Attack Speed · -15% Skill Cooldown',
-  masonry_ward: '+20% Keep Max HP · 15% Damage Reduction',
-  crown_tithe: '+20% Castle Loot on runs',
-};
 
 const WORLD_BIOME_THEME: Record<
   ExpeditionId,
@@ -616,7 +691,6 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   const [modal, setModal] = useState<'none' | 'armory' | 'cards' | 'expeditions' | 'museum'>('none');
   const [museumTab, setMuseumTab] = useState<'relics' | 'codex'>('relics');
   const [treasuryTab, setTreasuryTab] = useState<'upgrade' | 'trader'>('upgrade');
-  const [heroesSubView, setHeroesSubView] = useState<'heroes' | 'armory'>('heroes');
   const [openDockSynergyFaction, setOpenDockSynergyFaction] = useState<FactionId | null>(null);
   const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
   const audioWrapRef = useRef<HTMLDivElement | null>(null);
@@ -630,9 +704,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   const [compareIds, setCompareIds] = useState<CardId[]>([]);
   const [cardInfoId, setCardInfoId] = useState<CardId | null>(null);
   const [selectedWorldId, setSelectedWorldId] = useState<ExpeditionId | null>(null);
-  const [armoryInfo, setArmoryInfo] = useState<
-    { kind: 'kit'; id: RoyalKitId } | { kind: 'blessing'; id: string } | null
-  >(null);
+  const [selectedMuseumRelicId, setSelectedMuseumRelicId] = useState<RelicId | null>(null);
+  const [selectedCodexPerkId, setSelectedCodexPerkId] = useState<string | null>(null);
   const [showWaveStarsInfo, setShowWaveStarsInfo] = useState(false);
   const [showIncompleteDeckPrompt, setShowIncompleteDeckPrompt] = useState(false);
   const [showAllLevels, setShowAllLevels] = useState(false);
@@ -655,10 +728,6 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   }, [selectedBuilding, selectedFactionHall]);
 
   useEffect(() => {
-    if (modal !== 'armory') {
-      setArmoryInfo(null);
-      setHeroesSubView('heroes');
-    }
     if (modal !== 'cards') {
       setCompareMode(false);
       setCompareIds([]);
@@ -668,6 +737,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
     }
     if (modal !== 'expeditions' || selectedWorldId === null) {
       setShowWaveStarsInfo(false);
+    }
+    if (modal !== 'museum') {
+      setSelectedMuseumRelicId(null);
+      setSelectedCodexPerkId(null);
     }
   }, [modal, selectedWorldId]);
 
@@ -687,10 +760,6 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
     if (modal === 'none') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (armoryInfo !== null) {
-        setArmoryInfo(null);
-        return;
-      }
       if (cardInfoId !== null) {
         setCardInfoId(null);
         return;
@@ -703,12 +772,27 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         setShowWaveStarsInfo(false);
         return;
       }
+      if (selectedMuseumRelicId !== null) {
+        setSelectedMuseumRelicId(null);
+        return;
+      }
+      if (selectedCodexPerkId !== null) {
+        setSelectedCodexPerkId(null);
+        return;
+      }
       setSelectedWorldId(null);
       setModal('none');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modal, armoryInfo, cardInfoId, openDockSynergyFaction, showWaveStarsInfo]);
+  }, [
+    modal,
+    cardInfoId,
+    openDockSynergyFaction,
+    showWaveStarsInfo,
+    selectedMuseumRelicId,
+    selectedCodexPerkId,
+  ]);
 
   useEffect(() => {
     if (!audioPopoverOpen) return;
@@ -1283,6 +1367,39 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       </button>
                     )}
 
+                    {selectedBuilding === 'spire' && (
+                      <div className="spire-blessings-box">
+                        <div className="spire-blessings-count">
+                          <GameIcon id="spark" size={14} />
+                          <span>
+                            Equipped Blessings:{' '}
+                            <strong>
+                              {save.equippedBlessings.length}/{maxBlessingSlots}
+                            </strong>
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-primary spire-blessings-cta"
+                          onClick={() => {
+                            soundEngine.playUiTap('modal_open');
+                            onOpenArmoryModal?.();
+                            setModal('armory');
+                            requestAnimationFrame(() => {
+                              requestAnimationFrame(() => {
+                                document
+                                  .getElementById('commanders-blessings-section')
+                                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                              });
+                            });
+                          }}
+                        >
+                          <GameIcon id="spark" size={15} />
+                          <span>Manage Arcane Blessings</span>
+                        </button>
+                      </div>
+                    )}
+
                     <button
                       type="button"
                       className="building-tiers-toggle"
@@ -1672,7 +1789,6 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
               onDismissLockedFaction?.();
               onSelectFactionHall?.(null);
               onOpenArmoryModal?.();
-              setHeroesSubView('heroes');
               setModal('armory');
             }}
           >
@@ -1719,7 +1835,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         </div>
       </div>
 
-      {/* Heroes & Royal Armory Modal */}
+      {/* Unified Commanders & Arcane Blessings Modal */}
       {modal === 'armory' && (() => {
         const activeCmd = COMMANDER_DEFS[save.equippedCommander];
         const activeFaction = FACTION_DEFS[activeCmd.factionId];
@@ -1731,6 +1847,38 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         const activeSkillDesc =
           activeCmd.id === 'monarch' ? equippedKit.skillDesc : activeCmd.activeDesc;
 
+        const effectiveForgeLv = forgeUnlocked ? save.castleLevels.forge : 1;
+        const forgeDmgMult =
+          effectiveForgeLv >= 5
+            ? 1.55
+            : effectiveForgeLv === 4
+            ? 1.38
+            : effectiveForgeLv === 3
+            ? 1.24
+            : effectiveForgeLv === 2
+            ? 1.12
+            : 1;
+        const forgeRateMult = effectiveForgeLv >= 5 ? 1.18 : 1;
+        const blessingRateMult = save.equippedBlessings.includes('windstride_crest') ? 1.15 : 1;
+        const totalRateMult = forgeRateMult * blessingRateMult;
+        const keepAttackName =
+          activeCmd.id === 'monarch'
+            ? equippedKit.name
+            : activeCmd.keepAttack?.name ?? equippedKit.name;
+        const baseKeepDmg =
+          activeCmd.id === 'monarch'
+            ? equippedKit.attackDamage
+            : activeCmd.keepAttack?.damage ?? equippedKit.attackDamage;
+        const baseKeepCd =
+          activeCmd.id === 'monarch'
+            ? equippedKit.attackCooldown
+            : activeCmd.keepAttack?.cooldown ?? equippedKit.attackCooldown;
+        const scaledKeepDmg = Math.round(baseKeepDmg * forgeDmgMult);
+        const scaledKeepCd = Math.max(0.28, baseKeepCd / totalRateMult);
+        const scaledKeepRate = (1 / scaledKeepCd).toFixed(2);
+        const keepAttackAccent =
+          activeCmd.id === 'monarch' ? equippedKit.accentColor : activeFaction.textColor;
+
         return (
           <div
             className="modal-backdrop"
@@ -1741,108 +1889,69 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           >
             <div
               className="modal-card"
-              style={heroesSubView === 'heroes' ? { maxWidth: 880 } : undefined}
+              style={{ maxWidth: 880 }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="modal-header">
-                {heroesSubView === 'armory' ? (
-                  <div className="heroes-armory-header-left">
-                    <button
-                      type="button"
-                      className="btn btn-back-heroes"
-                      onClick={() => {
-                        soundEngine.playUiTap('tab');
-                        setHeroesSubView('heroes');
-                      }}
-                    >
-                      ‹ Back to Heroes
-                    </button>
-                    <h2 className="title-serif">Royal Armory</h2>
-                  </div>
-                ) : (
-                  <h2 className="title-serif">Commanders</h2>
-                )}
+                <h2 className="title-serif">Commanders</h2>
                 <button
                   className="btn btn-icon btn-close"
                   onClick={() => {
                     soundEngine.playUiTap('modal_close');
                     setModal('none');
                   }}
-                  aria-label={heroesSubView === 'armory' ? 'Close Royal Armory' : 'Close Commanders'}
+                  aria-label="Close Commanders"
                 >
                   ✕
                 </button>
               </div>
 
               <div className="modal-scroll-body">
-                {heroesSubView === 'heroes' ? (
-                  <div className="heroes-view-stack">
-                    {/* Active Hero Spotlight */}
-                    <div className={`hero-spotlight-card faction-frame-${activeCmd.factionId}`}>
-                      <div className="hero-spotlight-visual">
-                        {save.equippedCommander === 'monarch' ? (
-                          <MonarchArmoryPreview
-                            gender={save.monarchGender}
-                            kitId={save.equippedKit}
-                          />
-                        ) : (
-                          <div className="hero-spotlight-portrait-box">
-                            <CommanderPortrait commanderId={save.equippedCommander} size={84} />
+                <div className="heroes-view-stack">
+                  {/* Active Commander Spotlight */}
+                  <div className={`hero-spotlight-card faction-frame-${activeCmd.factionId}`}>
+                    <div className="hero-spotlight-visual">
+                      <CommanderSpotlightPreview
+                        commanderId={save.equippedCommander}
+                        gender={save.monarchGender}
+                        kitId={save.equippedKit}
+                      />
+                    </div>
+
+                    <div className="hero-spotlight-info">
+                      <div className="hero-spotlight-top">
+                        <div style={{ minWidth: 0 }}>
+                          <div className="hero-spotlight-badges">
+                            <span
+                              className="hero-faction-badge"
+                              style={{
+                                borderColor: activeFaction.accentColor,
+                                color: activeFaction.textColor,
+                              }}
+                            >
+                              <GameIcon id={activeFaction.icon} size={13} />
+                              <span>{activeFaction.name}</span>
+                            </span>
+                            <span className="hero-equipped-pill">Active Commander</span>
                           </div>
-                        )}
+                          <h3
+                            className="title-serif"
+                            style={{ color: activeFaction.textColor, marginTop: 4 }}
+                          >
+                            {activeCmd.id === 'monarch'
+                              ? save.monarchGender === 'queen'
+                                ? 'Queen'
+                                : 'King'
+                              : activeCmd.name}
+                          </h3>
+                          <div className="muted-text" style={{ fontSize: 12 }}>
+                            {activeCmd.subfactionName}
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="hero-spotlight-info">
-                        <div className="hero-spotlight-top">
-                          <div style={{ minWidth: 0 }}>
-                            <div className="hero-spotlight-badges">
-                              <span
-                                className="hero-faction-badge"
-                                style={{
-                                  borderColor: activeFaction.accentColor,
-                                  color: activeFaction.textColor,
-                                }}
-                              >
-                                <GameIcon id={activeFaction.icon} size={13} />
-                                <span>{activeFaction.name}</span>
-                              </span>
-                              <span className="hero-equipped-pill">Active Commander</span>
-                            </div>
-                            <h3
-                              className="title-serif"
-                              style={{ color: activeFaction.textColor, marginTop: 4 }}
-                            >
-                              {activeCmd.id === 'monarch'
-                                ? save.monarchGender === 'queen'
-                                  ? 'Queen'
-                                  : 'King'
-                                : activeCmd.name}
-                            </h3>
-                            <div className="muted-text" style={{ fontSize: 12 }}>
-                              {activeCmd.subfactionName}
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            className="btn btn-primary hero-armory-cta dock-btn-rel"
-                            onClick={() => {
-                              soundEngine.playUiTap('tab');
-                              setHeroesSubView('armory');
-                            }}
-                          >
-                            <GameIcon id="swords" size={16} />
-                            <span>Royal Armory</span>
-                            {hasActionableArmory && (
-                              <span
-                                className="dock-action-pip"
-                                aria-label="New armory gear available"
-                              />
-                            )}
-                          </button>
-                        </div>
-
-                        {save.equippedCommander === 'monarch' && (
+                      {save.equippedCommander === 'monarch' && (
+                        <>
                           <div className="hero-gender-row">
                             <button
                               type="button"
@@ -1859,245 +1968,214 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               <GameIcon id="crown" size={15} /> Queen
                             </button>
                           </div>
-                        )}
 
-                        <div className="hero-forge-summary">
-                          <span>
-                            Forge Weapon:{' '}
-                            <strong style={{ color: equippedKit.accentColor }}>
-                              {equippedKit.name}
-                            </strong>{' '}
-                            ({equippedKit.attackDamage} DMG · {equippedKit.attackRange} Range)
-                          </span>
-                          <span className="muted-text">
-                            · Blessings: <strong>{save.equippedBlessings.length}/{maxBlessingSlots}</strong>
-                          </span>
-                        </div>
-
-                        <div className="hero-skills-grid">
-                          <div className="hero-skill-box">
-                            <div className="hero-skill-box-head">
-                              <span>Passive · {activeCmd.passiveName}</span>
-                            </div>
-                            <div className="muted-text" style={{ fontSize: 12 }}>
-                              {renderHighlightedDecreeDesc(activeCmd.passiveDesc)}
-                            </div>
+                          <div className="hero-weapon-selector" role="group" aria-label="Royal Weapon">
+                            {(Object.keys(ROYAL_KITS) as RoyalKitId[]).map((kitId) => {
+                              const kit = ROYAL_KITS[kitId];
+                              const unlocked =
+                                (kit.unlockForgeLevel <= 1 || forgeUnlocked) &&
+                                save.castleLevels.forge >= kit.unlockForgeLevel;
+                              const equipped = save.equippedKit === kitId;
+                              const kitScaledDmg = Math.round(kit.attackDamage * forgeDmgMult);
+                              const kitScaledRate = (
+                                1 / Math.max(0.28, kit.attackCooldown / totalRateMult)
+                              ).toFixed(2);
+                              return (
+                                <button
+                                  key={kitId}
+                                  type="button"
+                                  className={`btn hero-weapon-btn ${
+                                    equipped ? 'btn-primary is-equipped' : ''
+                                  } ${!unlocked ? 'is-locked' : ''}`}
+                                  disabled={!unlocked}
+                                  title={
+                                    unlocked
+                                      ? `${kit.name} · ${kit.subtitle} (${kitScaledDmg} DMG · ${kitScaledRate}/s)`
+                                      : !forgeUnlocked
+                                      ? `Unlocks at Keep Lv.${CASTLE_BUILDINGS.forge.requiredKeepLevel}`
+                                      : `Requires Royal Forge Lv.${kit.unlockForgeLevel}`
+                                  }
+                                  onClick={() => onSelectKit(kitId)}
+                                >
+                                  <span
+                                    className="hero-weapon-btn-name"
+                                    style={{ color: equipped ? '#fff9e6' : kit.accentColor }}
+                                  >
+                                    {kit.name}
+                                  </span>
+                                  <span className="hero-weapon-btn-meta">
+                                    {unlocked ? (
+                                      `${kit.skillShortLabel} · ${kitScaledDmg} DMG`
+                                    ) : (
+                                      <>
+                                        <GameIcon id="lock" size={11} />{' '}
+                                        {!forgeUnlocked
+                                          ? `Keep Lv.${CASTLE_BUILDINGS.forge.requiredKeepLevel}`
+                                          : `Forge Lv.${kit.unlockForgeLevel}`}
+                                      </>
+                                    )}
+                                  </span>
+                                </button>
+                              );
+                            })}
                           </div>
-                          <div className="hero-skill-box is-active">
-                            <div className="hero-skill-box-head">
-                              <span>Active · {activeSkillName}</span>
-                              <span className="armory-info-cd-chip">{activeSkillCd}s</span>
-                            </div>
-                            <div className="muted-text" style={{ fontSize: 12 }}>
-                              {renderHighlightedDecreeDesc(activeSkillDesc)}
-                            </div>
+                        </>
+                      )}
+
+                      <div className="hero-forge-summary hero-keep-attack-summary">
+                        <span>
+                          Keep Auto-Attack:{' '}
+                          <strong style={{ color: keepAttackAccent }}>{keepAttackName}</strong>
+                        </span>
+                        <span className="hero-keep-attack-stats">
+                          <strong>{scaledKeepDmg}</strong> DMG · <strong>{scaledKeepRate}/s</strong>
+                          {effectiveForgeLv > 1 && (
+                            <span className="muted-text"> · Forge Lv.{effectiveForgeLv}</span>
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="hero-skills-grid">
+                        <div className="hero-skill-box">
+                          <div className="hero-skill-box-head">
+                            <span>Passive · {activeCmd.passiveName}</span>
+                          </div>
+                          <div className="muted-text" style={{ fontSize: 12 }}>
+                            {renderHighlightedDecreeDesc(activeCmd.passiveDesc)}
+                          </div>
+                        </div>
+                        <div className="hero-skill-box is-active">
+                          <div className="hero-skill-box-head">
+                            <span>Active · {activeSkillName}</span>
+                            <span className="armory-info-cd-chip">{activeSkillCd}s</span>
+                          </div>
+                          <div className="muted-text" style={{ fontSize: 12 }}>
+                            {renderHighlightedDecreeDesc(activeSkillDesc)}
                           </div>
                         </div>
                       </div>
                     </div>
+                  </div>
 
-                    {/* All 10 Commanders Roster */}
+                  {/* All 10 Commanders Roster */}
+                  <div className="heroes-roster-head">
+                    <h4 style={{ margin: 0 }}>
+                      All Commanders ({save.unlockedCommanders.length}/{ALL_COMMANDER_IDS.length})
+                    </h4>
+                    <span className="muted-text" style={{ fontSize: 11.5 }}>
+                      Commanders grant 0 trait count toward 2/4/6 synergies
+                    </span>
+                  </div>
+
+                  <div className="grid-2 heroes-roster-grid">
+                    {ALL_COMMANDER_IDS.map((cmdId) => {
+                      const cmd = COMMANDER_DEFS[cmdId];
+                      const cmdFaction = FACTION_DEFS[cmd.factionId];
+                      const unlocked =
+                        cmd.implemented && save.unlockedCommanders.includes(cmd.id);
+                      const equipped = save.equippedCommander === cmd.id;
+                      const cmdCooldown =
+                        cmd.id === 'monarch' ? equippedKit.skillCooldown : cmd.activeCooldown;
+                      const cmdActiveName =
+                        cmd.id === 'monarch' ? equippedKit.skillName : cmd.activeName;
+                      const cmdActiveDesc =
+                        cmd.id === 'monarch' ? equippedKit.skillDesc : cmd.activeDesc;
+
+                      return (
+                        <div
+                          key={cmd.id}
+                          className={`commander-card faction-frame-${cmd.factionId} ${
+                            equipped ? 'active' : ''
+                          } ${!unlocked ? 'locked-commander' : ''}`}
+                        >
+                          <div className="commander-card-head">
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 9,
+                                minWidth: 0,
+                              }}
+                            >
+                              <CommanderPortrait commanderId={cmd.id} size={44} />
+                              <div style={{ minWidth: 0 }}>
+                                <strong
+                                  style={{
+                                    color: cmdFaction.textColor,
+                                    fontSize: 13.5,
+                                    display: 'block',
+                                  }}
+                                >
+                                  {cmd.name}
+                                </strong>
+                                <div className="commander-card-sub">
+                                  <span
+                                    className="commander-faction-chip"
+                                    style={{ color: cmdFaction.textColor }}
+                                  >
+                                    <GameIcon id={cmdFaction.icon} size={11} />{' '}
+                                    {cmdFaction.name}
+                                  </span>
+                                  <span>· {cmd.subfactionName}</span>
+                                </div>
+                              </div>
+                            </div>
+                            {unlocked ? (
+                              <button
+                                type="button"
+                                className={`btn ${equipped ? 'btn-primary' : ''}`}
+                                style={{
+                                  padding: '6px 12px',
+                                  fontSize: 12,
+                                  minHeight: 36,
+                                  flexShrink: 0,
+                                }}
+                                onClick={() => onSelectCommander(cmd.id)}
+                              >
+                                {equipped ? 'Equipped' : 'Equip'}
+                              </button>
+                            ) : (
+                              <span className="cost-chip" style={{ fontSize: 10.5, flexShrink: 0 }}>
+                                <GameIcon id="lock" size={11} /> Locked
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="muted-text" style={{ fontSize: 11.5 }}>
+                            <strong style={{ color: '#f3e5c7' }}>
+                              Passive ({cmd.passiveName}):
+                            </strong>{' '}
+                            {renderHighlightedDecreeDesc(cmd.passiveDesc)}
+                          </div>
+                          <div className="muted-text" style={{ fontSize: 11.5 }}>
+                            <strong style={{ color: '#ffe082' }}>
+                              Active ({cmdActiveName}, {cmdCooldown}s):
+                            </strong>{' '}
+                            {renderHighlightedDecreeDesc(cmdActiveDesc)}
+                          </div>
+                          {!unlocked && (
+                            <div className="muted-text" style={{ fontSize: 11, color: '#ffab91' }}>
+                              Unlock: {cmd.unlockHint}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Arcane Blessings Section */}
+                  <div id="commanders-blessings-section" className="blessings-section-panel">
                     <div className="heroes-roster-head">
                       <h4 style={{ margin: 0 }}>
-                        All Commanders ({save.unlockedCommanders.length}/{ALL_COMMANDER_IDS.length})
+                        Arcane Blessings ({save.equippedBlessings.length}/{maxBlessingSlots})
                       </h4>
                       <span className="muted-text" style={{ fontSize: 11.5 }}>
-                        Commanders grant 0 trait count toward 2/4/6 synergies
+                        {!spireUnlocked
+                          ? `Arcane Spire unlocks at Keep Lv.${CASTLE_BUILDINGS.spire.requiredKeepLevel}`
+                          : `Spire Lv.${save.castleLevels.spire} · Passive Keep & Commander buffs`}
                       </span>
                     </div>
 
-                    <div className="grid-2 heroes-roster-grid">
-                      {ALL_COMMANDER_IDS.map((cmdId) => {
-                        const cmd = COMMANDER_DEFS[cmdId];
-                        const cmdFaction = FACTION_DEFS[cmd.factionId];
-                        const unlocked =
-                          cmd.implemented && save.unlockedCommanders.includes(cmd.id);
-                        const equipped = save.equippedCommander === cmd.id;
-                        const cmdCooldown =
-                          cmd.id === 'monarch' ? equippedKit.skillCooldown : cmd.activeCooldown;
-                        const cmdActiveName =
-                          cmd.id === 'monarch' ? equippedKit.skillName : cmd.activeName;
-                        const cmdActiveDesc =
-                          cmd.id === 'monarch' ? equippedKit.skillDesc : cmd.activeDesc;
-
-                        return (
-                          <div
-                            key={cmd.id}
-                            className={`commander-card faction-frame-${cmd.factionId} ${
-                              equipped ? 'active' : ''
-                            } ${!unlocked ? 'locked-commander' : ''}`}
-                          >
-                            <div className="commander-card-head">
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 9,
-                                  minWidth: 0,
-                                }}
-                              >
-                                <CommanderPortrait commanderId={cmd.id} size={44} />
-                                <div style={{ minWidth: 0 }}>
-                                  <strong
-                                    style={{
-                                      color: cmdFaction.textColor,
-                                      fontSize: 13.5,
-                                      display: 'block',
-                                    }}
-                                  >
-                                    {cmd.name}
-                                  </strong>
-                                  <div className="commander-card-sub">
-                                    <span
-                                      className="commander-faction-chip"
-                                      style={{ color: cmdFaction.textColor }}
-                                    >
-                                      <GameIcon id={cmdFaction.icon} size={11} />{' '}
-                                      {cmdFaction.name}
-                                    </span>
-                                    <span>· {cmd.subfactionName}</span>
-                                  </div>
-                                </div>
-                              </div>
-                              {unlocked ? (
-                                <button
-                                  type="button"
-                                  className={`btn ${equipped ? 'btn-primary' : ''}`}
-                                  style={{
-                                    padding: '6px 12px',
-                                    fontSize: 12,
-                                    minHeight: 36,
-                                    flexShrink: 0,
-                                  }}
-                                  onClick={() => onSelectCommander(cmd.id)}
-                                >
-                                  {equipped ? 'Equipped' : 'Equip'}
-                                </button>
-                              ) : (
-                                <span className="cost-chip" style={{ fontSize: 10.5, flexShrink: 0 }}>
-                                  <GameIcon id="lock" size={11} /> Locked
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="muted-text" style={{ fontSize: 11.5 }}>
-                              <strong style={{ color: '#f3e5c7' }}>
-                                Passive ({cmd.passiveName}):
-                              </strong>{' '}
-                              {renderHighlightedDecreeDesc(cmd.passiveDesc)}
-                            </div>
-                            <div className="muted-text" style={{ fontSize: 11.5 }}>
-                              <strong style={{ color: '#ffe082' }}>
-                                Active ({cmdActiveName}, {cmdCooldown}s):
-                              </strong>{' '}
-                              {renderHighlightedDecreeDesc(cmdActiveDesc)}
-                            </div>
-                            {!unlocked && (
-                              <div className="muted-text" style={{ fontSize: 11, color: '#ffab91' }}>
-                                Unlock: {cmd.unlockHint}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="armory-preview-row">
-                      <MonarchArmoryPreview
-                        gender={save.monarchGender}
-                        kitId={save.equippedKit}
-                      />
-                      <div className="armory-preview-meta">
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          <button
-                            className={`btn ${save.monarchGender === 'king' ? 'btn-primary' : ''}`}
-                            onClick={() => onToggleGender('king')}
-                          >
-                            <GameIcon id="crown" size={16} /> King
-                          </button>
-                          <button
-                            className={`btn ${save.monarchGender === 'queen' ? 'btn-primary' : ''}`}
-                            onClick={() => onToggleGender('queen')}
-                          >
-                            <GameIcon id="crown" size={16} /> Queen
-                          </button>
-                        </div>
-                        <div className="muted-text">
-                          Equipped:{' '}
-                          <strong style={{ color: ROYAL_KITS[save.equippedKit].accentColor }}>
-                            {ROYAL_KITS[save.equippedKit].name}
-                          </strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    <h4 style={{ margin: '0 0 4px' }}>Royal Weapon Kits</h4>
-                    <div className="muted-text" style={{ fontSize: 12, marginBottom: 8 }}>
-                      Kit Skill is used as your Active Skill when{' '}
-                      <strong style={{ color: 'var(--parchment)' }}>King / Queen</strong> is
-                      equipped. Other Commanders use their own Active Skill while still firing your
-                      Forge weapon from the Keep.
-                    </div>
-                    <div className="grid-3" style={{ marginBottom: 16 }}>
-                      {(Object.keys(ROYAL_KITS) as RoyalKitId[]).map((kitId) => {
-                        const kit = ROYAL_KITS[kitId];
-                        const unlocked =
-                          (kit.unlockForgeLevel <= 1 || forgeUnlocked) &&
-                          save.castleLevels.forge >= kit.unlockForgeLevel;
-                        const equipped = save.equippedKit === kitId;
-                        return (
-                          <div
-                            key={kitId}
-                            className={`select-card armory-item-card ${equipped ? 'active' : ''}`}
-                          >
-                            <div className="armory-item-header">
-                              <strong style={{ color: kit.accentColor }}>{kit.name}</strong>
-                              <button
-                                type="button"
-                                className="btn btn-icon btn-info-icon"
-                                onClick={() => setArmoryInfo({ kind: 'kit', id: kitId })}
-                                aria-label={`Details for ${kit.name}`}
-                              >
-                                i
-                              </button>
-                            </div>
-                            <div className="muted-text armory-item-sub">{kit.subtitle}</div>
-                            <div className="armory-stat-chips">
-                              <span className="armory-stat-chip">DMG {kit.attackDamage}</span>
-                              <span className="armory-stat-chip">Range {kit.attackRange}</span>
-                              <span className="armory-stat-chip">Keep +{kit.hpBonus} HP</span>
-                            </div>
-                            <div className="armory-skill-badge">
-                              Skill: <strong>{kit.skillName}</strong> · {kit.skillCooldown}s
-                            </div>
-                            <div className="armory-item-footer">
-                              {unlocked ? (
-                                <button
-                                  type="button"
-                                  className={`btn ${equipped ? 'btn-primary' : ''}`}
-                                  onClick={() => onSelectKit(kitId)}
-                                >
-                                  {equipped ? 'Equipped' : 'Equip'}
-                                </button>
-                              ) : (
-                                <div className="muted-text armory-lock-badge">
-                                  <GameIcon id="lock" size={13} />{' '}
-                                  {!forgeUnlocked
-                                    ? `Unlocks at Keep Lv.${CASTLE_BUILDINGS.forge.requiredKeepLevel}`
-                                    : `Forge Lv.${kit.unlockForgeLevel}`}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <h4 style={{ margin: '0 0 8px' }}>
-                      Arcane Blessings ({save.equippedBlessings.length}/{maxBlessingSlots})
-                    </h4>
                     <div className="grid-2">
                       {ROYAL_BLESSINGS.map((b) => {
                         const unlocked =
@@ -2106,9 +2184,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         return (
                           <div
                             key={b.id}
-                            className={`select-card armory-item-card ${active ? 'active' : ''}`}
+                            className={`select-card blessing-item-card ${active ? 'active' : ''}`}
                           >
-                            <div className="armory-item-header">
+                            <div className="blessing-item-head">
                               <strong
                                 style={{
                                   display: 'inline-flex',
@@ -2119,19 +2197,19 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               >
                                 <GameIcon id={b.icon} size={18} /> <span>{b.name}</span>
                               </strong>
-                              <button
-                                type="button"
-                                className="btn btn-icon btn-info-icon"
-                                onClick={() => setArmoryInfo({ kind: 'blessing', id: b.id })}
-                                aria-label={`Details for ${b.name}`}
-                              >
-                                i
-                              </button>
+                              {!unlocked && (
+                                <span className="blessing-lock-badge">
+                                  <GameIcon id="lock" size={12} />{' '}
+                                  {!spireUnlocked
+                                    ? `Keep Lv.${CASTLE_BUILDINGS.spire.requiredKeepLevel}`
+                                    : `Spire Lv.${b.unlockSpireLevel}`}
+                                </span>
+                              )}
                             </div>
-                            <div className="muted-text armory-blessing-preview">
-                              {BLESSING_CARD_PREVIEWS[b.id] ?? b.desc}
+                            <div className="muted-text blessing-item-desc">
+                              {renderHighlightedDecreeDesc(b.desc)}
                             </div>
-                            <div className="armory-item-footer">
+                            <div className="blessing-item-footer">
                               {unlocked ? (
                                 <button
                                   type="button"
@@ -2144,143 +2222,19 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                   {active ? 'Active' : 'Equip'}
                                 </button>
                               ) : (
-                                <div className="muted-text armory-lock-badge">
-                                  <GameIcon id="lock" size={13} />{' '}
-                                  {!spireUnlocked
-                                    ? `Unlocks at Keep Lv.${CASTLE_BUILDINGS.spire.requiredKeepLevel}`
-                                    : `Spire Lv.${b.unlockSpireLevel}`}
-                                </div>
+                                <span className="muted-text" style={{ fontSize: 11.5 }}>
+                                  Requires Arcane Spire Lv.{b.unlockSpireLevel}
+                                </span>
                               )}
                             </div>
                           </div>
                         );
                       })}
                     </div>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {armoryInfo && (
-              <div
-                className="armory-info-backdrop"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setArmoryInfo(null);
-                }}
-              >
-                <div
-                  className="armory-info-popup card-panel"
-                  onClick={(e) => e.stopPropagation()}
-                  role="dialog"
-                  aria-modal="true"
-                >
-                  {armoryInfo.kind === 'kit' ? (() => {
-                    const kit = ROYAL_KITS[armoryInfo.id];
-                    const unlocked =
-                      (kit.unlockForgeLevel <= 1 || forgeUnlocked) &&
-                      save.castleLevels.forge >= kit.unlockForgeLevel;
-                    return (
-                      <>
-                        <div className="modal-header" style={{ marginBottom: 0 }}>
-                          <h3 className="title-serif" style={{ color: kit.accentColor }}>
-                            {kit.name}
-                          </h3>
-                          <button
-                            type="button"
-                            className="btn btn-icon btn-close"
-                            onClick={() => setArmoryInfo(null)}
-                            aria-label="Close item details"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                        <div className="muted-text">{kit.subtitle}</div>
-                        {!unlocked && (
-                          <div className="armory-info-lock-badge">
-                            <GameIcon id="lock" size={14} />{' '}
-                            {!forgeUnlocked
-                              ? `Unlocks at Keep Lv.${CASTLE_BUILDINGS.forge.requiredKeepLevel} (Royal Forge)`
-                              : `Requires Royal Forge Lv.${kit.unlockForgeLevel}`}
-                          </div>
-                        )}
-                        <div className="armory-stat-grid">
-                          <div className="armory-stat-tile">
-                            <span className="armory-stat-label">Damage</span>
-                            <strong className="armory-stat-value">{kit.attackDamage}</strong>
-                          </div>
-                          <div className="armory-stat-tile">
-                            <span className="armory-stat-label">Range</span>
-                            <strong className="armory-stat-value">{kit.attackRange}</strong>
-                          </div>
-                          <div className="armory-stat-tile">
-                            <span className="armory-stat-label">Fire Rate</span>
-                            <strong className="armory-stat-value">
-                              {(1 / kit.attackCooldown).toFixed(2)}/s
-                            </strong>
-                          </div>
-                          <div className="armory-stat-tile">
-                            <span className="armory-stat-label">Keep HP</span>
-                            <strong className="armory-stat-value">+{kit.hpBonus}</strong>
-                          </div>
-                        </div>
-                        <div className="armory-info-skill">
-                          <div className="armory-info-skill-head">
-                            <strong style={{ color: '#ffe8a3' }}>
-                              Active Skill: {kit.skillName}
-                            </strong>
-                            <span className="armory-info-cd-chip">{kit.skillCooldown}s</span>
-                          </div>
-                          <div className="muted-text" style={{ color: '#f3e5c7' }}>
-                            {renderHighlightedDecreeDesc(kit.skillDesc)}
-                          </div>
-                        </div>
-                        <div className="muted-text armory-info-footnote">
-                          Equipped on Keep Commander; activates as Commander Skill when King / Queen
-                          leads.
-                        </div>
-                      </>
-                    );
-                  })() : (() => {
-                    const b = ROYAL_BLESSINGS.find((item) => item.id === armoryInfo.id);
-                    if (!b) return null;
-                    const unlocked =
-                      spireUnlocked && save.castleLevels.spire >= b.unlockSpireLevel;
-                    return (
-                      <>
-                        <div className="modal-header" style={{ marginBottom: 0 }}>
-                          <h3
-                            className="title-serif"
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}
-                          >
-                            <GameIcon id={b.icon} size={20} /> {b.name}
-                          </h3>
-                          <button
-                            type="button"
-                            className="btn btn-icon btn-close"
-                            onClick={() => setArmoryInfo(null)}
-                            aria-label="Close item details"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                        <div className="muted-text" style={{ color: '#f3e5c7' }}>
-                          {renderHighlightedDecreeDesc(b.desc)}
-                        </div>
-                        <div className="cost-row" style={{ margin: 0 }}>
-                          <span className="cost-chip">
-                            <GameIcon id={unlocked ? 'spark' : 'lock'} size={14} />{' '}
-                            {!spireUnlocked
-                              ? `Unlocks at Keep Lv.${CASTLE_BUILDINGS.spire.requiredKeepLevel} (Arcane Spire Lv.${b.unlockSpireLevel})`
-                              : `Unlocks at Arcane Spire Lv.${b.unlockSpireLevel}`}
-                          </span>
-                        </div>
-                      </>
-                    );
-                  })()}
+                  </div>
                 </div>
               </div>
-            )}
+            </div>
           </div>
         );
       })()}
@@ -2478,7 +2432,6 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       onClick={() => {
                         soundEngine.playUiTap('tab');
                         onOpenArmoryModal?.();
-                        setHeroesSubView('heroes');
                         setModal('armory');
                       }}
                     >
@@ -2488,6 +2441,22 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         Heroes ›
                       </span>
                     </button>
+                    <div className="deck-header-resources">
+                      <span
+                        className="deck-res-pill"
+                        title={`${RESOURCE_META.coins.label}: ${save.resources.coins.toLocaleString()}`}
+                      >
+                        <GameIcon id={RESOURCE_META.coins.icon} size={14} />
+                        <span>{formatCompactNumber(save.resources.coins)}</span>
+                      </span>
+                      <span
+                        className="deck-res-pill"
+                        title={`${RESOURCE_META.gems.label}: ${save.resources.gems.toLocaleString()}`}
+                      >
+                        <GameIcon id={RESOURCE_META.gems.icon} size={14} />
+                        <span>{formatCompactNumber(save.resources.gems)}</span>
+                      </span>
+                    </div>
                   </div>
                 </div>
                 <button
@@ -2535,12 +2504,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         aria-label={`Unequip ${eff.name}`}
                         onClick={() => onToggleDeckCard(cid)}
                       >
-                        <span className="mini-deck-mana">{cDef.manaCost}</span>
-                        <span
-                          className={`faction-crest-micro faction-${cDef.faction}`}
-                          aria-hidden="true"
-                        >
-                          <GameIcon id={cFaction.icon} size={9} />
+                        <span className="mini-deck-mana-badge" title={`Mana Cost: ${cDef.manaCost}`}>
+                          <FactionManaBadge faction={cDef.faction} cost={cDef.manaCost} size={20} />
                         </span>
                         <div className="mini-deck-portrait">
                           <CardPortrait cardId={cid} size={42} fluid awakened={eff.isAwakened} />
@@ -2928,7 +2893,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             <div className="compare-card-title">
                               <span className="compare-badge">A</span>
                               <strong>{effA.isAwakened ? `✦ ${effA.name}` : effA.name}</strong>
-                              <span className="muted-text" style={{ fontSize: 10.5 }}>Lv.{lvA}</span>
+                              <span className="muted-text" style={{ fontSize: 10.5 }}>{lvA}★</span>
                             </div>
                           </div>
                           <div className="compare-card-head">
@@ -2938,7 +2903,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                 <div className="compare-card-title">
                                   <span className="compare-badge b">B</span>
                                   <strong>{effB.isAwakened ? `✦ ${effB.name}` : effB.name}</strong>
-                                  <span className="muted-text" style={{ fontSize: 10.5 }}>Lv.{lvB}</span>
+                                  <span className="muted-text" style={{ fontSize: 10.5 }}>{lvB}★</span>
                                 </div>
                               </>
                             ) : (
@@ -2961,16 +2926,16 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         ))}
 
                         <div className="compare-traits-row">
-                          <div className="compare-stat-lbl">Lv.3 / Lv.5</div>
+                          <div className="compare-stat-lbl">★★★ / ★★★★★</div>
                           <div className="compare-trait-cell">
-                            <div className={`trait-line ${lvA >= 3 ? 'active' : ''}`}>Lv.3: {defA.lv3Trait}</div>
-                            <div className={`trait-line ${lvA >= 5 ? 'active' : ''}`}>Lv.5: {defA.lv5Trait}</div>
+                            <div className={`trait-line ${lvA >= 3 ? 'active' : ''}`}>★★★: {defA.lv3Trait}</div>
+                            <div className={`trait-line ${lvA >= 5 ? 'active' : ''}`}>★★★★★: {defA.lv5Trait}</div>
                           </div>
                           <div className="compare-trait-cell">
                             {defB ? (
                               <>
-                                <div className={`trait-line ${lvB >= 3 ? 'active' : ''}`}>Lv.3: {defB.lv3Trait}</div>
-                                <div className={`trait-line ${lvB >= 5 ? 'active' : ''}`}>Lv.5: {defB.lv5Trait}</div>
+                                <div className={`trait-line ${lvB >= 3 ? 'active' : ''}`}>★★★: {defB.lv3Trait}</div>
+                                <div className={`trait-line ${lvB >= 5 ? 'active' : ''}`}>★★★★★: {defB.lv5Trait}</div>
                               </>
                             ) : (
                               <span className="muted-text" style={{ fontSize: 11 }}>—</span>
@@ -3041,20 +3006,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         onClick={() => setCardInfoId(cardId)}
                       >
                         <div className="shop-card-top">
-                          {inDeck && (
-                            <span
-                              className="shop-card-equipped-badge"
-                              title="Equipped in Deck"
-                              aria-label="Equipped in Deck"
-                            >
-                              ✓
-                            </span>
-                          )}
+                          <span className="shop-card-mana" title={`Mana Cost: ${def.manaCost}`}>
+                            <FactionManaBadge faction={def.faction} cost={def.manaCost} size={28} />
+                          </span>
 
                           <div className="shop-card-portrait-wrap">
-                            <span className="shop-card-mana" title={`Mana Cost: ${def.manaCost}`}>
-                              <FactionManaBadge faction={def.faction} cost={def.manaCost} size={23} />
-                            </span>
                             {stats.spawnCount > 1 && (
                               <span className="shop-card-count-badge" title={`Spawns ${stats.spawnCount}`}>
                                 ×{stats.spawnCount}
@@ -3069,7 +3025,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               }}
                               aria-label={`Inspect ${eff.name}`}
                             >
-                              <CardPortrait cardId={cardId} size={84} fluid awakened={eff.isAwakened} />
+                              <CardPortrait cardId={cardId} size={110} fluid awakened={eff.isAwakened} />
                             </button>
                           </div>
 
@@ -3618,10 +3574,10 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
 
                           <div className="stats-mobile-traits">
                             <span className={`trait-line ${level >= 3 ? 'active' : ''}`}>
-                              Lv.3: {def.lv3Trait}
+                              ★★★: {def.lv3Trait}
                             </span>
                             <span className={`trait-line ${level >= 5 ? 'active' : ''}`}>
-                              Lv.5: {def.lv5Trait}
+                              ★★★★★: {def.lv5Trait}
                             </span>
                           </div>
 
@@ -3971,9 +3927,14 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                 {'☆'.repeat(5 - level)}
                               </span>
                             ) : (
-                              <span className="shop-card-level is-locked">
-                                <GameIcon id="lock" size={11} /> Locked
-                              </span>
+                              <>
+                                <span className="card-star-pips is-locked-dim" aria-hidden="true">
+                                  {'☆☆☆☆☆'}
+                                </span>
+                                <span className="shop-card-level is-locked">
+                                  <GameIcon id="lock" size={11} /> Locked
+                                </span>
+                              </>
                             )}
                           </div>
                         </div>
@@ -3994,15 +3955,15 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       </div>
 
                       {isMaxLevel && (
-                        <div className="card-max-level-badge">★★★★★ MAX LEVEL</div>
+                        <div className="card-max-level-badge">★★★★★ MAX</div>
                       )}
 
                       <table className={`card-upgrade-table ${isMaxLevel ? 'is-max-single' : ''}`}>
                         <thead>
                           <tr>
                             <th>Stat</th>
-                            <th>Lv.{level}</th>
-                            {!isMaxLevel && <th>Lv.{level + 1}</th>}
+                            <th>{level}★</th>
+                            {!isMaxLevel && <th>{level + 1}★</th>}
                           </tr>
                         </thead>
                         <tbody>
@@ -4035,7 +3996,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             level === 2 ? 'is-unlocks-next' : ''
                           }`}
                         >
-                          <span>Lv.3: {def.lv3Trait}</span>
+                          <span>★★★: {def.lv3Trait}</span>
                           {level === 2 && (
                             <span className="trait-unlocks-next">Unlocks Next!</span>
                           )}
@@ -4045,7 +4006,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             level === 4 ? 'is-unlocks-next' : ''
                           }`}
                         >
-                          <span>Lv.5: {def.lv5Trait}</span>
+                          <span>★★★★★: {def.lv5Trait}</span>
                           {level === 4 && (
                             <span className="trait-unlocks-next">Unlocks Next!</span>
                           )}
@@ -4129,7 +4090,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                   }`}
                                 >
                                   <span>
-                                    {level >= 5 ? 'Card Lv.5 ✓' : `Requires Lv.5 (Now Lv.${level})`}
+                                    {level >= 5 ? '5★ ✓' : `Requires 5★ (Now ${level}★)`}
                                   </span>
                                 </span>
                               </div>
@@ -4210,7 +4171,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               onClick={() => onUpgradeCard(cardInfoId)}
                             >
                               {wcLocked ? (
-                                `War College Lv.${level}`
+                                `Needs War College Lv.${level}`
                               ) : (
                                 <>
                                   <span>Upgrade</span>
@@ -4601,149 +4562,78 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         const discoveredList = save.discoveredAscendedIds ?? [];
         const discoveredSet = new Set(discoveredList);
         const ownedRelicCount = RELIC_DEFS.filter((r) => (ownedRelicsMap[r.id] ?? 0) > 0).length;
-        const pityCount = save.relicPityCounter ?? 0;
         const pureAscended = ASCENDED_PERK_DEFS.filter((p) => !p.secondaryFactionId && p.factionId);
         const mixedAscended = ASCENDED_PERK_DEFS.filter((p) => p.secondaryFactionId || p.category === 'role');
 
         const universalRelics = RELIC_DEFS.filter((r) => r.worldId === 'any');
-        const renderRelicCard = (relic: RelicDef) => {
+        const renderRelicTile = (relic: RelicDef) => {
           const lv = ownedRelicsMap[relic.id] ?? 0;
           const owned = lv > 0;
           const equipped = equippedRelicsList.includes(relic.id);
-          const slotsFull = equippedRelicsList.length >= maxEquippedRelics;
-          const nextCost =
-            owned && lv < relic.maxLevel ? relic.upgradeCosts[lv - 1] : null;
-          const canAffordUpgrade = nextCost
-            ? canAfford(save.resources, nextCost)
-            : false;
           const catalyst = RELIC_CATALYST_MAP.get(relic.id);
           const catalystAwakened = catalyst
             ? isCardAwakened(catalyst.cardId, save)
             : false;
 
           return (
-            <div
+            <button
               key={relic.id}
-              className={`select-card museum-relic-card perk-rarity-${relic.rarity} ${
+              type="button"
+              className={`select-card museum-relic-tile perk-rarity-${relic.rarity} ${
                 equipped ? 'active is-equipped' : ''
               } ${owned ? 'is-owned' : 'is-locked'}`}
+              onClick={() => {
+                soundEngine.playUiTap('tab');
+                setSelectedMuseumRelicId(relic.id as RelicId);
+              }}
             >
-              <div className="museum-relic-head">
-                <div className={`relic-medallion perk-rarity-${relic.rarity}`}>
-                  <GameIcon id={relic.icon} size={30} />
-                </div>
-                <div className="museum-relic-title-block">
-                  <div className="museum-relic-title-row">
-                    <strong>{relic.name}</strong>
-                    {owned ? (
-                      <span className="museum-relic-lv-badge">
-                        Lv.{lv}/{relic.maxLevel}
-                      </span>
-                    ) : (
-                      <span className="museum-relic-lock-badge">
-                        <GameIcon id="lock" size={11} /> Unfound
-                      </span>
-                    )}
-                  </div>
-                  <div className="museum-relic-meta-row">
-                    <span className={`museum-rarity-tag rarity-${relic.rarity}`}>
-                      {relic.rarity}
-                    </span>
-                    {equipped && (
-                      <span className="museum-equipped-tag">✓ Equipped</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
+              {equipped && (
+                <span className="museum-tile-equipped-badge" title="Equipped" aria-label="Equipped">
+                  ✓
+                </span>
+              )}
               {catalyst && (
-                <div
-                  className={`museum-catalyst-badge ${
-                    catalystAwakened ? 'is-awakened' : owned ? 'is-owned' : 'is-unfound'
+                <span
+                  className={`museum-tile-catalyst-dot ${
+                    catalystAwakened ? 'is-awakened' : owned ? 'is-owned' : ''
                   }`}
+                  title={`Catalyst: ${catalyst.baseName} → ${catalyst.ascendedName}`}
+                  aria-label="Awakening Catalyst"
                 >
-                  <span className="museum-catalyst-text">
-                    Catalyst: {catalyst.baseName} → {catalyst.ascendedName}
-                  </span>
-                  <span className="museum-catalyst-status">
-                    {catalystAwakened
-                      ? '✦ Awakened'
-                      : owned
-                      ? 'Owned'
-                      : 'Unfound'}
-                  </span>
-                </div>
+                  ✦
+                </span>
               )}
-
+              <div className={`relic-medallion perk-rarity-${relic.rarity}`}>
+                <GameIcon id={relic.icon} size={36} />
+              </div>
+              <strong className="museum-tile-name">{relic.name}</strong>
               {owned ? (
-                <>
-                  <div className="muted-text museum-relic-desc">
-                    {renderHighlightedDecreeDesc(relic.levelDescs[lv - 1])}
-                  </div>
-                  {nextCost && (
-                    <div className="muted-text museum-relic-next">
-                      <strong>Lv.{lv + 1}:</strong> {relic.levelDescs[lv]}
-                    </div>
-                  )}
-                  <div className="museum-relic-actions">
-                    <button
-                      type="button"
-                      className={`btn ${equipped ? 'btn-primary' : ''}`}
-                      disabled={!equipped && slotsFull}
-                      onClick={() => onEquipRelic?.(relic.id)}
-                    >
-                      {equipped
-                        ? 'Unequip'
-                        : slotsFull
-                        ? `Slots Full (${maxEquippedRelics}/${maxEquippedRelics})`
-                        : 'Equip'}
-                    </button>
-                    {nextCost ? (
-                      <button
-                        type="button"
-                        className="btn btn-green museum-relic-upgrade-btn"
-                        disabled={!canAffordUpgrade}
-                        title={(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
-                          .filter((k) => nextCost[k] > 0)
-                          .map((k) => `${nextCost[k].toLocaleString()} ${RESOURCE_META[k].label}`)
-                          .join(' · ')}
-                        onClick={() => onUpgradeRelic?.(relic.id)}
-                      >
-                        <span>Upgrade</span>
-                        {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
-                          .filter((k) => nextCost[k] > 0)
-                          .map((k) => (
-                            <span key={k} className="relic-cost-inline">
-                              <GameIcon id={RESOURCE_META[k].icon} size={12} />
-                              <span>{nextCost[k].toLocaleString()}</span>
-                            </span>
-                          ))}
-                      </button>
-                    ) : (
-                      <span className="cost-chip shop-card-max-chip">★ MAX</span>
-                    )}
-                  </div>
-                </>
+                <span className="museum-relic-lv-badge">
+                  Lv.{lv}/{relic.maxLevel}
+                </span>
               ) : (
-                <>
-                  <div className="muted-text museum-relic-desc" style={{ opacity: 0.85 }}>
-                    {relic.levelDescs[0]}
-                  </div>
-                  <div className="museum-relic-hint">
-                    <GameIcon id="lock" size={12} />
-                    <span>{relic.unlockHint}</span>
-                  </div>
-                </>
+                <span className="museum-relic-lock-badge">
+                  <GameIcon id="lock" size={11} /> Lock
+                </span>
               )}
-            </div>
+            </button>
           );
         };
+
+        const detailRelic = selectedMuseumRelicId
+          ? getRelicDefById(selectedMuseumRelicId) ?? null
+          : null;
+        const detailCodexPerk = selectedCodexPerkId
+          ? ASCENDED_PERK_DEFS.find((p) => p.id === selectedCodexPerkId) ?? null
+          : null;
 
         return (
           <div
             className="modal-backdrop"
             onClick={() => {
               soundEngine.playUiTap('modal_close');
+              setSelectedMuseumRelicId(null);
+              setSelectedCodexPerkId(null);
               setModal('none');
             }}
           >
@@ -4770,40 +4660,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                   className="btn btn-icon btn-close"
                   onClick={() => {
                     soundEngine.playUiTap('modal_close');
+                    setSelectedMuseumRelicId(null);
+                    setSelectedCodexPerkId(null);
                     setModal('none');
                   }}
                   aria-label="Close Royal Museum"
                 >
                   ✕
-                </button>
-              </div>
-
-              <div className="museum-tabs-bar" role="tablist" aria-label="Royal Museum sections">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={museumTab === 'relics'}
-                  className={`btn ${museumTab === 'relics' ? 'btn-primary' : ''}`}
-                  onClick={() => {
-                    soundEngine.playUiTap('tab');
-                    setMuseumTab('relics');
-                  }}
-                >
-                  <GameIcon id="chest" size={16} />
-                  <span>Boss Relics ({ownedRelicCount}/{RELIC_DEFS.length})</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={museumTab === 'codex'}
-                  className={`btn ${museumTab === 'codex' ? 'btn-primary' : ''}`}
-                  onClick={() => {
-                    soundEngine.playUiTap('tab');
-                    setMuseumTab('codex');
-                  }}
-                >
-                  <GameIcon id="scroll" size={16} />
-                  <span>Ascended Codex ({discoveredList.length}/{ASCENDED_PERK_DEFS.length})</span>
                 </button>
               </div>
 
@@ -4814,24 +4677,11 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       <div className="museum-slots-pill">
                         <GameIcon id="crown" size={15} />
                         <span>
-                          Equipped Slots: <strong>{equippedRelicsList.length}/{maxEquippedRelics}</strong>
+                          Slots: <strong>{equippedRelicsList.length}/{maxEquippedRelics}</strong>
                         </span>
-                        <span className="museum-slot-note">
-                          {save.castleLevels.keep >= 4
-                            ? 'Keep Lv.4+ 3-Slot Bonus Active'
-                            : 'Keep Lv.4 expands slots 2 → 3'}
-                        </span>
-                      </div>
-                      <div
-                        className="museum-pity-pill"
-                        title="Boss War Chests (Wave 30+) drop unowned Relics; 4 dry Wave 50+ Boss clears guarantee an unowned Relic on the next Wave 50+ Boss clear."
-                      >
-                        <GameIcon id="spark" size={14} />
-                        <span>
-                          {pityCount >= 4
-                            ? 'Next Wave 50+ Boss: Guaranteed Relic!'
-                            : `Wave 50+ Boss Pity: ${pityCount}/4`}
-                        </span>
+                        {save.castleLevels.keep < 4 && (
+                          <span className="museum-slot-note">(+1 at Keep Lv.4)</span>
+                        )}
                       </div>
                     </div>
 
@@ -4855,7 +4705,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             </span>
                           </div>
                           <div className="museum-relics-grid">
-                            {worldRelics.map((relic) => renderRelicCard(relic))}
+                            {worldRelics.map((relic) => renderRelicTile(relic))}
                           </div>
                         </div>
                       );
@@ -4875,7 +4725,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           </span>
                         </div>
                         <div className="museum-relics-grid">
-                          {universalRelics.map((relic) => renderRelicCard(relic))}
+                          {universalRelics.map((relic) => renderRelicTile(relic))}
                         </div>
                       </div>
                     )}
@@ -4889,48 +4739,48 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                           Discovered: <strong>{discoveredList.length}/{ASCENDED_PERK_DEFS.length}</strong>
                         </span>
                       </div>
-                      <span className="muted-text" style={{ fontSize: 11.5 }}>
-                        Reach Royal Decree tree point thresholds in battle to unlock Ascended drafts.
-                      </span>
                     </div>
 
                     <div className="museum-codex-section-head">
                       Pure Faction Ascended ({pureAscended.filter((p) => discoveredSet.has(p.id)).length}/{pureAscended.length})
                     </div>
-                    <div className="grid-2 museum-codex-grid">
+                    <div className="museum-codex-grid">
                       {pureAscended.map((perk) => {
                         const discovered = discoveredSet.has(perk.id);
                         const fDefCodex = perk.factionId ? FACTION_DEFS[perk.factionId] : null;
                         return (
-                          <div
+                          <button
                             key={perk.id}
-                            className={`select-card museum-codex-card ${
+                            type="button"
+                            className={`select-card museum-codex-tile ${
                               fDefCodex ? `faction-frame-${fDefCodex.id}` : ''
                             } ${discovered ? 'is-discovered' : 'is-undiscovered'}`}
+                            onClick={() => {
+                              soundEngine.playUiTap('tab');
+                              setSelectedCodexPerkId(perk.id);
+                            }}
                           >
-                            <div className="museum-codex-card-head">
-                              <GameIcon id={perk.icon} size={22} />
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <strong style={{ color: fDefCodex ? fDefCodex.textColor : 'var(--gold)' }}>
-                                  {perk.name}
-                                </strong>
-                                <div className="museum-codex-tags">
-                                  <span className="perk-combo-chip">{perk.comboLabel}</span>
-                                  {fDefCodex && (
-                                    <span className="muted-text" style={{ fontSize: 11 }}>
-                                      {fDefCodex.name}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                              <span className={`museum-codex-badge ${discovered ? 'is-done' : ''}`}>
-                                {discovered ? '✓ Discovered' : 'Undiscovered'}
-                              </span>
+                            <div
+                              className="museum-codex-emblem"
+                              style={
+                                fDefCodex
+                                  ? { borderColor: fDefCodex.accentColor }
+                                  : undefined
+                              }
+                            >
+                              <GameIcon id={perk.icon} size={26} />
                             </div>
-                            <div className="muted-text" style={{ fontSize: 12 }}>
-                              {renderHighlightedDecreeDesc(perk.desc)}
-                            </div>
-                          </div>
+                            <strong
+                              className="museum-tile-name"
+                              style={{ color: fDefCodex ? fDefCodex.textColor : 'var(--gold)' }}
+                            >
+                              {perk.name}
+                            </strong>
+                            <span className="perk-combo-chip">{perk.comboLabel}</span>
+                            <span className={`museum-codex-badge ${discovered ? 'is-done' : ''}`}>
+                              {discovered ? '✓ Discovered' : 'Undiscovered'}
+                            </span>
+                          </button>
                         );
                       })}
                     </div>
@@ -4938,46 +4788,366 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     <div className="museum-codex-section-head" style={{ marginTop: 14 }}>
                       Mixed &amp; Role Ascended ({mixedAscended.filter((p) => discoveredSet.has(p.id)).length}/{mixedAscended.length})
                     </div>
-                    <div className="grid-2 museum-codex-grid">
+                    <div className="museum-codex-grid">
                       {mixedAscended.map((perk) => {
                         const discovered = discoveredSet.has(perk.id);
-                        const f1 = perk.factionId ? FACTION_DEFS[perk.factionId] : null;
-                        const f2 = perk.secondaryFactionId ? FACTION_DEFS[perk.secondaryFactionId] : null;
                         return (
-                          <div
+                          <button
                             key={perk.id}
-                            className={`select-card museum-codex-card ${
+                            type="button"
+                            className={`select-card museum-codex-tile ${
                               discovered ? 'is-discovered' : 'is-undiscovered'
                             }`}
+                            onClick={() => {
+                              soundEngine.playUiTap('tab');
+                              setSelectedCodexPerkId(perk.id);
+                            }}
                           >
-                            <div className="museum-codex-card-head">
-                              <GameIcon id={perk.icon} size={22} />
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <strong style={{ color: 'var(--gold)' }}>{perk.name}</strong>
-                                <div className="museum-codex-tags">
-                                  <span className="perk-combo-chip">{perk.comboLabel}</span>
-                                  {f1 && f2 && (
-                                    <span className="muted-text" style={{ fontSize: 11 }}>
-                                      {f1.name} + {f2.name}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                              <span className={`museum-codex-badge ${discovered ? 'is-done' : ''}`}>
-                                {discovered ? '✓ Discovered' : 'Undiscovered'}
-                              </span>
+                            <div className="museum-codex-emblem">
+                              <GameIcon id={perk.icon} size={26} />
                             </div>
-                            <div className="muted-text" style={{ fontSize: 12 }}>
-                              {renderHighlightedDecreeDesc(perk.desc)}
-                            </div>
-                          </div>
+                            <strong className="museum-tile-name" style={{ color: 'var(--gold)' }}>
+                              {perk.name}
+                            </strong>
+                            <span className="perk-combo-chip">{perk.comboLabel}</span>
+                            <span className={`museum-codex-badge ${discovered ? 'is-done' : ''}`}>
+                              {discovered ? '✓ Discovered' : 'Undiscovered'}
+                            </span>
+                          </button>
                         );
                       })}
                     </div>
                   </div>
                 )}
               </div>
+
+              <div className="museum-tabs-bar" role="tablist" aria-label="Royal Museum sections">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={museumTab === 'relics'}
+                  className={`btn ${museumTab === 'relics' ? 'btn-primary' : ''}`}
+                  onClick={() => {
+                    soundEngine.playUiTap('tab');
+                    setSelectedMuseumRelicId(null);
+                    setSelectedCodexPerkId(null);
+                    setMuseumTab('relics');
+                  }}
+                >
+                  <GameIcon id="chest" size={16} />
+                  <span>Boss Relics ({ownedRelicCount}/{RELIC_DEFS.length})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={museumTab === 'codex'}
+                  className={`btn ${museumTab === 'codex' ? 'btn-primary' : ''}`}
+                  onClick={() => {
+                    soundEngine.playUiTap('tab');
+                    setSelectedMuseumRelicId(null);
+                    setSelectedCodexPerkId(null);
+                    setMuseumTab('codex');
+                  }}
+                >
+                  <GameIcon id="scroll" size={16} />
+                  <span>Ascended Codex ({discoveredList.length}/{ASCENDED_PERK_DEFS.length})</span>
+                </button>
+              </div>
             </div>
+
+            {detailRelic && (() => {
+              const lv = ownedRelicsMap[detailRelic.id] ?? 0;
+              const owned = lv > 0;
+              const equipped = equippedRelicsList.includes(detailRelic.id);
+              const slotsFull = equippedRelicsList.length >= maxEquippedRelics;
+              const nextCost =
+                owned && lv < detailRelic.maxLevel ? detailRelic.upgradeCosts[lv - 1] : null;
+              const canAffordUpgrade = nextCost
+                ? canAfford(save.resources, nextCost)
+                : false;
+              const catalyst = RELIC_CATALYST_MAP.get(detailRelic.id);
+              const catalystAwakened = catalyst
+                ? isCardAwakened(catalyst.cardId, save)
+                : false;
+
+              return (
+                <div
+                  className="armory-info-backdrop"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedMuseumRelicId(null);
+                  }}
+                >
+                  <div
+                    className={`armory-info-popup card-panel has-pinned-footer perk-rarity-${detailRelic.rarity}`}
+                    onClick={(e) => e.stopPropagation()}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={detailRelic.name}
+                  >
+                    <div className="popup-header">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                        <div className={`relic-medallion is-large perk-rarity-${detailRelic.rarity}`}>
+                          <GameIcon id={detailRelic.icon} size={40} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="title-serif" style={{ color: 'var(--gold)', margin: 0 }}>
+                            {detailRelic.name}
+                          </h3>
+                          <div className="museum-relic-meta-row">
+                            <span className={`museum-rarity-tag rarity-${detailRelic.rarity}`}>
+                              {detailRelic.rarity}
+                            </span>
+                            {owned ? (
+                              <span className="museum-relic-lv-badge">
+                                Lv.{lv}/{detailRelic.maxLevel}
+                              </span>
+                            ) : (
+                              <span className="museum-relic-lock-badge">
+                                <GameIcon id="lock" size={11} /> Unfound
+                              </span>
+                            )}
+                            {equipped && (
+                              <span className="museum-equipped-tag">✓ Equipped</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-icon btn-close"
+                        onClick={() => setSelectedMuseumRelicId(null)}
+                        aria-label="Close relic details"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    <div className="popup-scroll-body">
+                      {catalyst && (
+                        <div
+                          className={`museum-catalyst-badge ${
+                            catalystAwakened ? 'is-awakened' : owned ? 'is-owned' : 'is-unfound'
+                          }`}
+                          style={{ marginBottom: 10 }}
+                        >
+                          <span className="museum-catalyst-text">
+                            Catalyst: {catalyst.baseName} → {catalyst.ascendedName}
+                          </span>
+                          <span className="museum-catalyst-status">
+                            {catalystAwakened
+                              ? '✦ Awakened'
+                              : owned
+                              ? 'Owned'
+                              : 'Unfound'}
+                          </span>
+                        </div>
+                      )}
+
+                      {owned ? (
+                        <>
+                          <div className="museum-relic-desc">
+                            {renderHighlightedDecreeDesc(detailRelic.levelDescs[lv - 1])}
+                          </div>
+                          {nextCost && (
+                            <>
+                              <div className="museum-relic-next">
+                                <strong>Lv.{lv + 1}:</strong>{' '}
+                                {renderHighlightedDecreeDesc(detailRelic.levelDescs[lv])}
+                              </div>
+                              <div className="cost-row" style={{ marginTop: 10 }}>
+                                {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                                  .filter((k) => nextCost[k] > 0)
+                                  .map((k) => {
+                                    const enough = save.resources[k] >= nextCost[k];
+                                    return (
+                                      <span
+                                        key={k}
+                                        className={`cost-chip ${enough ? '' : 'missing'}`}
+                                        title={`${RESOURCE_META[k].label}: ${save.resources[k].toLocaleString()} / ${nextCost[k].toLocaleString()}`}
+                                      >
+                                        <GameIcon id={RESOURCE_META[k].icon} size={14} />{' '}
+                                        {nextCost[k].toLocaleString()}
+                                      </span>
+                                    );
+                                  })}
+                              </div>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <div className="museum-relic-desc" style={{ opacity: 0.9 }}>
+                            {renderHighlightedDecreeDesc(detailRelic.levelDescs[0])}
+                          </div>
+                          <div className="museum-relic-hint">
+                            <GameIcon id="lock" size={14} />
+                            <span>{detailRelic.unlockHint}</span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="popup-footer card-detail-footer">
+                      {owned ? (
+                        <>
+                          <button
+                            type="button"
+                            className={`btn ${equipped ? 'btn-primary' : ''}`}
+                            style={{ flex: 1, minHeight: 44 }}
+                            disabled={!equipped && slotsFull}
+                            onClick={() => onEquipRelic?.(detailRelic.id)}
+                          >
+                            {equipped
+                              ? 'Unequip'
+                              : slotsFull
+                              ? `Slots Full (${maxEquippedRelics}/${maxEquippedRelics})`
+                              : 'Equip'}
+                          </button>
+                          {nextCost ? (
+                            <button
+                              type="button"
+                              className="btn btn-green museum-relic-upgrade-btn"
+                              style={{ minHeight: 44 }}
+                              disabled={!canAffordUpgrade}
+                              onClick={() => onUpgradeRelic?.(detailRelic.id)}
+                            >
+                              <span>Upgrade</span>
+                              {(['coins', 'wood', 'stone', 'gems'] as ResourceKey[])
+                                .filter((k) => nextCost[k] > 0)
+                                .map((k) => (
+                                  <span key={k} className="relic-cost-inline">
+                                    <GameIcon id={RESOURCE_META[k].icon} size={12} />
+                                    <span>{nextCost[k].toLocaleString()}</span>
+                                  </span>
+                                ))}
+                            </button>
+                          ) : (
+                            <span className="cost-chip shop-card-max-chip">★ MAX</span>
+                          )}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ flex: 1, minHeight: 44 }}
+                          onClick={() => setSelectedMuseumRelicId(null)}
+                        >
+                          Close
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {detailCodexPerk && (() => {
+              const discovered = discoveredSet.has(detailCodexPerk.id);
+              const f1 = detailCodexPerk.factionId ? FACTION_DEFS[detailCodexPerk.factionId] : null;
+              const f2 = detailCodexPerk.secondaryFactionId
+                ? FACTION_DEFS[detailCodexPerk.secondaryFactionId]
+                : null;
+              const frameClass =
+                !detailCodexPerk.secondaryFactionId && f1 ? `faction-frame-${f1.id}` : '';
+              return (
+                <div
+                  className="armory-info-backdrop"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedCodexPerkId(null);
+                  }}
+                >
+                  <div
+                    className={`armory-info-popup card-panel has-pinned-footer ${frameClass}`}
+                    onClick={(e) => e.stopPropagation()}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={detailCodexPerk.name}
+                  >
+                    <div className="popup-header">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                        <div
+                          className="museum-codex-emblem is-large"
+                          style={
+                            !detailCodexPerk.secondaryFactionId && f1
+                              ? { borderColor: f1.accentColor }
+                              : undefined
+                          }
+                        >
+                          <GameIcon id={detailCodexPerk.icon} size={34} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <h3
+                            className="title-serif"
+                            style={{
+                              color:
+                                !detailCodexPerk.secondaryFactionId && f1
+                                  ? f1.textColor
+                                  : 'var(--gold)',
+                              margin: 0,
+                            }}
+                          >
+                            {detailCodexPerk.name}
+                          </h3>
+                          <div className="museum-relic-meta-row">
+                            <span className="perk-combo-chip">{detailCodexPerk.comboLabel}</span>
+                            {f1 && f2 ? (
+                              <span className="muted-text" style={{ fontSize: 11.5 }}>
+                                {f1.name} + {f2.name}
+                              </span>
+                            ) : f1 ? (
+                              <span className="muted-text" style={{ fontSize: 11.5 }}>
+                                {f1.name}
+                              </span>
+                            ) : (
+                              <span className="muted-text" style={{ fontSize: 11.5 }}>
+                                Role Capstone
+                              </span>
+                            )}
+                            <span className={`museum-codex-badge ${discovered ? 'is-done' : ''}`}>
+                              {discovered ? '✓ Discovered' : 'Undiscovered'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-icon btn-close"
+                        onClick={() => setSelectedCodexPerkId(null)}
+                        aria-label="Close ascended decree details"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    <div className="popup-scroll-body">
+                      <div className="museum-relic-desc">
+                        {renderHighlightedDecreeDesc(detailCodexPerk.desc)}
+                      </div>
+                      <div className="museum-relic-hint" style={{ marginTop: 12 }}>
+                        <GameIcon id="spark" size={14} />
+                        <span>
+                          Reach {detailCodexPerk.comboLabel} points from Royal Decrees in battle to
+                          unlock this Ascended draft.
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="popup-footer card-detail-footer">
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ flex: 1, minHeight: 44 }}
+                        onClick={() => setSelectedCodexPerkId(null)}
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         );
       })()}

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 
 const RAW_DIR = path.resolve('raw-spritesheets/static');
@@ -12,6 +13,18 @@ const MONARCH_READY_KEYS = [
   'queen_crossbow_ready',
   'queen_longbow_ready',
   'queen_warstaff_ready',
+];
+
+const COMMANDER_READY_KEYS = [
+  'cmd_aurelia_ready',
+  'cmd_lyra_ready',
+  'cmd_oakheart_ready',
+  'cmd_leos_ready',
+  'cmd_solon_ready',
+  'cmd_grimgut_ready',
+  'cmd_tinkerspark_ready',
+  'cmd_ignis_ready',
+  'cmd_vex_ready',
 ];
 
 const CANVAS_SIZE = 256;
@@ -165,6 +178,69 @@ function chromaKeyMagenta2px(buf, width, height, channels) {
   }
 }
 
+function cleanPostResizeFringe(buf, width, height, channels) {
+  for (let i = 0; i < width * height; i++) {
+    const p = i * channels;
+    const a = buf[p + 3];
+    if (a <= 12) {
+      buf[p] = 0;
+      buf[p + 1] = 0;
+      buf[p + 2] = 0;
+      buf[p + 3] = 0;
+      continue;
+    }
+    const r = buf[p];
+    const g = buf[p + 1];
+    const b = buf[p + 2];
+    if (r > 70 && b > 70 && g < Math.min(r, b) - 14) {
+      if (a <= 32 && r > 90 && b > 90 && g < Math.min(r, b) - 24) {
+        buf[p] = 0;
+        buf[p + 1] = 0;
+        buf[p + 2] = 0;
+        buf[p + 3] = 0;
+      } else {
+        const drop = Math.min(r - g, b - g) - 10;
+        buf[p] = Math.max(0, Math.round(r - drop));
+        buf[p + 2] = Math.max(0, Math.round(b - drop));
+      }
+    }
+  }
+  // 2px color-bleed into transparent pixels prevents YUV 4:2:0 smartSubsample chroma ringing
+  for (let pass = 0; pass < 2; pass++) {
+    const src = Buffer.from(buf);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const p = (y * width + x) * channels;
+        if (src[p + 3] > 0 || (src[p] | src[p + 1] | src[p + 2])) continue;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let cnt = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= width) continue;
+            const np = (ny * width + nx) * channels;
+            if (src[np + 3] > 0 || (src[np] | src[np + 1] | src[np + 2])) {
+              sr += src[np];
+              sg += src[np + 1];
+              sb += src[np + 2];
+              cnt++;
+            }
+          }
+        }
+        if (cnt > 0) {
+          buf[p] = Math.round(sr / cnt);
+          buf[p + 1] = Math.round(sg / cnt);
+          buf[p + 2] = Math.round(sb / cnt);
+        }
+      }
+    }
+  }
+}
+
 async function processMonarchReadySprite(key) {
   const srcPath = path.join(RAW_DIR, `${key}.png`);
   const outPath = path.join(OUT_DIR, `${key}.webp`);
@@ -231,7 +307,7 @@ async function processMonarchReadySprite(key) {
     .png()
     .toBuffer();
 
-  await sharp({
+  const composited = await sharp({
     create: {
       width: CANVAS_SIZE,
       height: CANVAS_SIZE,
@@ -240,7 +316,17 @@ async function processMonarchReadySprite(key) {
     },
   })
     .composite([{ input: croppedPng, left, top }])
-    .webp({ quality: 90 })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const cleanBuf = Buffer.from(composited.data);
+  cleanPostResizeFringe(cleanBuf, composited.info.width, composited.info.height, composited.info.channels);
+
+  await sharp(cleanBuf, {
+    raw: { width: composited.info.width, height: composited.info.height, channels: composited.info.channels },
+  })
+    .webp({ quality: 88, alphaQuality: 100, smartSubsample: true, effort: 6 })
     .toFile(outPath);
 
   const stat = await fs.stat(outPath);
@@ -251,12 +337,33 @@ async function processMonarchReadySprite(key) {
 
 async function main() {
   await fs.mkdir(OUT_DIR, { recursive: true });
-  for (const key of MONARCH_READY_KEYS) {
+  const args = process.argv.slice(2);
+  let keys;
+  if (args.length === 0) {
+    keys = MONARCH_READY_KEYS;
+  } else {
+    const resolved = [];
+    for (const arg of args) {
+      if (arg === '--commanders') {
+        resolved.push(...COMMANDER_READY_KEYS);
+      } else if (arg === '--monarchs') {
+        resolved.push(...MONARCH_READY_KEYS);
+      } else if (arg === '--all') {
+        resolved.push(...MONARCH_READY_KEYS, ...COMMANDER_READY_KEYS);
+      } else {
+        resolved.push(path.basename(arg, path.extname(arg)));
+      }
+    }
+    keys = [...new Set(resolved)];
+  }
+  for (const key of keys) {
     await processMonarchReadySprite(key);
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

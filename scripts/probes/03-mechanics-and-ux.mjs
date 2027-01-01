@@ -1649,15 +1649,21 @@ export async function runMechanicsUxProbes(ctx) {
     check(vp8lCount === 0, `Expected 0 lossless VP8L WebPs in public/sprites/, found ${vp8lCount}`);
     check(/asset-archive\/?/m.test(gitignoreSrc), '.gitignore must ignore asset-archive/');
 
-    const bootIcons = getBootCriticalKeys(createDefaultSave()).filter((k) => k.startsWith('icon_'));
+    const bootKeys = getBootCriticalKeys(createDefaultSave());
+    const bootIcons = bootKeys.filter((k) => k.startsWith('icon_'));
+    const tier1Icons = ctx.getTier1WarmupKeys(createDefaultSave()).filter((k) => k.startsWith('icon_'));
     const deferredIcons = spritesMod.getDeferredUiIconKeys();
     check(
-      bootIcons.length === 48 &&
+      bootKeys.length >= 24 &&
+        bootKeys.length <= 28 &&
+        bootIcons.length >= 16 &&
+        bootIcons.length <= 20 &&
         bootIcons.includes('icon_coins') &&
         bootIcons.includes('icon_gear') &&
-        bootIcons.includes('icon_dawn_cross') &&
+        tier1Icons.length === 48 &&
+        tier1Icons.includes('icon_dawn_cross') &&
         deferredIcons.length === 0,
-      `Expanded boot icon check mismatch: boot=${bootIcons.length} deferred=${deferredIcons.length}`
+      `Citadel boot & Tier 1 icon check mismatch: bootTotal=${bootKeys.length} bootIcons=${bootIcons.length} tier1Icons=${tier1Icons.length} deferred=${deferredIcons.length}`
     );
 
     check(

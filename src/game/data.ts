@@ -1,4 +1,5 @@
 import type { GameIconId } from '../ui/GameIcon';
+import type { DamageSoundType } from './audio';
 import type { SpriteKey } from './sprites';
 import {
   ALL_FACTION_IDS,
@@ -19,15 +20,51 @@ import {
 
 export type EnemyType = 'goblin' | 'orc' | 'sapper' | 'archer' | 'boss';
 
+export type ProjectileStyle =
+  | 'arrow'
+  | 'emerald_arrow'
+  | 'sunbolt'
+  | 'boulder'
+  | 'heal_orb'
+  | 'ember_bolt'
+  | 'arcane_bolt'
+  | 'enemy_bolt'
+  | 'piercing_bolt'
+  | 'star_bolt'
+  | 'axe';
+
+export type CommanderKeepSfx =
+  | 'crossbow'
+  | 'bow'
+  | 'javelin'
+  | 'arcane'
+  | 'fire'
+  | 'heavy_slash'
+  | 'boulder';
+
+export interface CommanderKeepAttackDef {
+  name: string;
+  damage: number;
+  cooldown: number; // base attack cooldown (s), scaled by Royal Forge Lv.5 (1.18x) & Windstride Crest (1.15x)
+  projectileStyle: ProjectileStyle;
+  damageType: DamageSoundType;
+  sfx: CommanderKeepSfx;
+  knockbackY?: number;
+  knockbackForce?: number;
+  splashRadius?: number;
+  slowFactor?: number;
+  slowDuration?: number;
+  burnDpsPct?: number;
+  burnDuration?: number;
+  appliesShatter?: boolean;
+}
+
 export interface RoyalKitDef {
   id: RoyalKitId;
   name: string;
   subtitle: string;
   unlockForgeLevel: number;
-  hpBonus: number;
-  moveSpeed: number;
   attackDamage: number;
-  attackRange: number;
   attackCooldown: number;
   projectileType: 'bolt' | 'arrow' | 'arcane';
   skillName: string;
@@ -43,10 +80,7 @@ export const ROYAL_KITS: Record<RoyalKitId, RoyalKitDef> = {
     name: 'Heavy Royal Crossbow',
     subtitle: 'Knockback Bolts & Siege Volley',
     unlockForgeLevel: 1,
-    hpBonus: 50,
-    moveSpeed: 220,
     attackDamage: 30,
-    attackRange: 250,
     attackCooldown: 0.64,
     projectileType: 'bolt',
     skillName: 'Siege Volley',
@@ -60,10 +94,7 @@ export const ROYAL_KITS: Record<RoyalKitId, RoyalKitDef> = {
     name: 'Sovereign Longbow',
     subtitle: 'Piercing Arrows & Arrow Rain',
     unlockForgeLevel: 2,
-    hpBonus: 20,
-    moveSpeed: 230,
     attackDamage: 24,
-    attackRange: 230,
     attackCooldown: 0.52,
     projectileType: 'arrow',
     skillName: 'Arrow Rain',
@@ -77,10 +108,7 @@ export const ROYAL_KITS: Record<RoyalKitId, RoyalKitDef> = {
     name: 'Astral Warstaff',
     subtitle: 'Homing Bolts & Frost Nova',
     unlockForgeLevel: 3,
-    hpBonus: 35,
-    moveSpeed: 222,
     attackDamage: 26,
-    attackRange: 205,
     attackCooldown: 0.6,
     projectileType: 'arcane',
     skillName: 'Frost Nova',
@@ -169,16 +197,16 @@ export const CASTLE_BUILDINGS: Record<CastleBuildingId, CastleBuildingDef> = {
     id: 'forge',
     name: 'Royal Forge',
     spriteKey: 'castle_forge',
-    shortRole: 'Commander Kits & Volley Power',
+    shortRole: 'Commander Damage & Royal Weapons',
     maxLevel: 5,
     requiredKeepLevel: 2,
     courtyardPos: { x: 625, y: 730 },
     levelDescriptions: [
-      'Arms your Keep Commander with the Heavy Royal Crossbow.',
-      'Lv 2: Unlocks Sovereign Longbow! +12% Commander volley damage.',
-      'Lv 3: Unlocks Astral Warstaff! +24% Commander volley damage.',
-      'Lv 4: Masterwork tempering — +38% Commander volley damage.',
-      'Lv 5: Mythic Armory — +55% Commander damage & +18% fire rate.',
+      'Empowers all Keep Commanders & arms King/Queen with Heavy Royal Crossbow.',
+      'Lv 2: Unlocks Sovereign Longbow for King/Queen! +12% Keep Commander damage.',
+      'Lv 3: Unlocks Astral Warstaff for King/Queen! +24% Keep Commander damage.',
+      'Lv 4: Masterwork tempering — +38% Keep Commander damage.',
+      'Lv 5: Mythic Forge — +55% Keep Commander damage & +18% fire rate.',
     ],
     upgradeCosts: [
       { coins: 40, wood: 25, stone: 25, gems: 0 },
@@ -2277,6 +2305,8 @@ export interface CommanderDef {
   subfactionName: string;
   icon: GameIconId;
   portraitSpriteKey?: string;
+  readySpriteKey?: SpriteKey;
+  keepAttack?: CommanderKeepAttackDef;
   accentColor: string;
   passiveName: string;
   passiveDesc: string;
@@ -2313,6 +2343,15 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     subfactionName: 'Order of the Dawn',
     icon: 'dawn_cross',
     portraitSpriteKey: 'cmd_aurelia',
+    readySpriteKey: 'cmd_aurelia_ready',
+    keepAttack: {
+      name: 'Radiant Bolt',
+      damage: 27,
+      cooldown: 0.58,
+      projectileStyle: 'sunbolt',
+      damageType: 'arcane',
+      sfx: 'arcane',
+    },
     accentColor: '#ffd54f',
     passiveName: 'Dawnbreak Fervor',
     passiveDesc: 'Allied Shields (On Break): Nearby allies gain +25% Attack Speed for 3s',
@@ -2330,6 +2369,15 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     subfactionName: 'Starleaf Wardens',
     icon: 'bow',
     portraitSpriteKey: 'cmd_lyra',
+    readySpriteKey: 'cmd_lyra_ready',
+    keepAttack: {
+      name: 'Starleaf Longbow',
+      damage: 24,
+      cooldown: 0.52,
+      projectileStyle: 'emerald_arrow',
+      damageType: 'pierce',
+      sfx: 'bow',
+    },
     accentColor: '#34d399',
     passiveName: 'Canopy Sight',
     passiveDesc: 'Ranged Units: +18% Attack Range to snipe across the river',
@@ -2347,6 +2395,17 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     subfactionName: 'Heartwood Grove',
     icon: 'leaf',
     portraitSpriteKey: 'cmd_oakheart',
+    readySpriteKey: 'cmd_oakheart_ready',
+    keepAttack: {
+      name: 'Thornwood Bolt',
+      damage: 26,
+      cooldown: 0.60,
+      projectileStyle: 'emerald_arrow',
+      damageType: 'pierce',
+      sfx: 'bow',
+      slowFactor: 0.25,
+      slowDuration: 1.8,
+    },
     accentColor: '#76c442',
     passiveName: 'Living Roots',
     passiveDesc: 'Busiest Lane (Every 12s): Summon a free Sapling Tank',
@@ -2364,6 +2423,16 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     subfactionName: 'Sun-Guard',
     icon: 'shield',
     portraitSpriteKey: 'cmd_leos',
+    readySpriteKey: 'cmd_leos_ready',
+    keepAttack: {
+      name: 'Bronze Javelin',
+      damage: 28,
+      cooldown: 0.62,
+      projectileStyle: 'sunbolt',
+      damageType: 'pierce',
+      sfx: 'javelin',
+      knockbackY: -95,
+    },
     accentColor: '#f5b942',
     passiveName: 'Unbroken Line',
     passiveDesc: 'Linked Spartans: +15% Attack Speed, 30% Damage Shared, and Knockback Resistance',
@@ -2381,6 +2450,16 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     subfactionName: 'Sunforge Artificers',
     icon: 'gear',
     portraitSpriteKey: 'cmd_solon',
+    readySpriteKey: 'cmd_solon_ready',
+    keepAttack: {
+      name: 'Sunforge Bolt',
+      damage: 29,
+      cooldown: 0.64,
+      projectileStyle: 'sunbolt',
+      damageType: 'fire',
+      sfx: 'arcane',
+      appliesShatter: true,
+    },
     accentColor: '#ffca63',
     passiveName: 'Shattering Bronze',
     passiveDesc: 'Siege & Keep Shots: +25% Enemy Gate Damage and Shatter Armor (+20% Damage Taken, 4s)',
@@ -2398,6 +2477,18 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     subfactionName: 'Ironjaw Warband',
     icon: 'axe',
     portraitSpriteKey: 'cmd_grimgut',
+    readySpriteKey: 'cmd_grimgut_ready',
+    keepAttack: {
+      name: 'Ironjaw Throwing Axe',
+      damage: 34,
+      cooldown: 0.74,
+      projectileStyle: 'axe',
+      damageType: 'slash',
+      sfx: 'heavy_slash',
+      splashRadius: 36,
+      knockbackY: -105,
+      knockbackForce: 105,
+    },
     accentColor: '#c8523b',
     passiveName: 'Brutal Cleave',
     passiveDesc: 'Brutes & Champions: +20% Splash Radius and Knockback',
@@ -2415,6 +2506,16 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     subfactionName: 'Boom-Scrap Mob',
     icon: 'bomb',
     portraitSpriteKey: 'cmd_tinkerspark',
+    readySpriteKey: 'cmd_tinkerspark_ready',
+    keepAttack: {
+      name: 'Scrap Shot',
+      damage: 28,
+      cooldown: 0.66,
+      projectileStyle: 'boulder',
+      damageType: 'explosive',
+      sfx: 'boulder',
+      splashRadius: 45,
+    },
     accentColor: '#f27830',
     passiveName: 'Scrap Discount',
     passiveDesc: 'Every 4th Card: Costs -1 Mana (minimum 1) · Defeated Goblins & Sappers: Stun nearby enemies 1.4s',
@@ -2432,6 +2533,17 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     subfactionName: 'Pyromancy',
     icon: 'flame',
     portraitSpriteKey: 'cmd_ignis',
+    readySpriteKey: 'cmd_ignis_ready',
+    keepAttack: {
+      name: 'Pyre Firebolt',
+      damage: 27,
+      cooldown: 0.60,
+      projectileStyle: 'ember_bolt',
+      damageType: 'fire',
+      sfx: 'fire',
+      burnDpsPct: 0.20,
+      burnDuration: 2.0,
+    },
     accentColor: '#b388ff',
     passiveName: 'Searing Sigils',
     passiveDesc: 'Spells: +20% Spell Damage and briefly ignite hit enemies',
@@ -2449,6 +2561,17 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     subfactionName: 'Temporal Conduit',
     icon: 'hourglass',
     portraitSpriteKey: 'cmd_vex',
+    readySpriteKey: 'cmd_vex_ready',
+    keepAttack: {
+      name: 'Chrono Bolt',
+      damage: 25,
+      cooldown: 0.58,
+      projectileStyle: 'arcane_bolt',
+      damageType: 'arcane',
+      sfx: 'arcane',
+      slowFactor: 0.35,
+      slowDuration: 2.0,
+    },
     accentColor: '#ffb74d',
     passiveName: 'Borrowed Seconds',
     passiveDesc: 'Spells (On Cast, 6s Cooldown): Discount your rightmost hand card by -1 Mana',
@@ -2606,8 +2729,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 150, gems: 2 },
       { coins: 240, gems: 4 },
     ],
-    lv3Trait: 'Blocks first incoming hit',
-    lv5Trait: '+25% Armor damage reduction',
+    lv3Trait: 'Blocks first hit',
+    lv5Trait: '+25% Armor',
     desc: 'Shielded pair of royal guards who anchor the lane front.',
   },
   squire_trio: {
@@ -2642,8 +2765,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 135, gems: 2 },
       { coins: 220, gems: 4 },
     ],
-    lv3Trait: 'Spawns 5 Squires',
-    lv5Trait: '+18% Move & Attack Speed',
+    lv3Trait: 'Count: ×4 → ×5',
+    lv5Trait: '+18% Move & Atk Speed',
     desc: 'Eager young footmen who soak early hits with Royal Shields.',
   },
   royal_cleric: {
@@ -2679,8 +2802,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 160, gems: 2 },
       { coins: 255, gems: 4 },
     ],
-    lv3Trait: 'Heals also grant small Shield',
-    lv5Trait: '+25% Healing power',
+    lv3Trait: 'Heals grant 12% Max HP Shield',
+    lv5Trait: '+25% Healing',
     desc: 'Tosses golden healing orbs to wounded allies in the lane.',
   },
   sun_knight: {
@@ -2718,7 +2841,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 300, gems: 5 },
     ],
     lv3Trait: 'Charge hit stuns 0.8s',
-    lv5Trait: '+25% Armor reduction',
+    lv5Trait: '+25% Armor',
     desc: 'Trio of solar lancers whose opening charge sends packs flying.',
     ascended: {
       name: 'Dawnlight Paladin',
@@ -2769,7 +2892,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 265, gems: 4 },
     ],
     lv3Trait: '+22% Volley radius',
-    lv5Trait: '+30% Volley damage',
+    lv5Trait: '+30% Damage',
     desc: 'Volley anywhere on the map, damaging and slowing foes.',
   },
   frost_nova: {
@@ -2804,7 +2927,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 290, gems: 5 },
     ],
     lv3Trait: '+0.8s Freeze duration',
-    lv5Trait: '+35% Frost damage',
+    lv5Trait: '+35% Damage',
     desc: 'Freezes enemies solid anywhere and shatters armor.',
   },
   human_shrine: {
@@ -2874,7 +2997,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 185, gems: 3 },
       { coins: 290, gems: 5 },
     ],
-    lv3Trait: '+25% Bolt damage',
+    lv3Trait: '+25% Damage',
     lv5Trait: '+25% Knockback & +20% Range',
     desc: 'Sallet-helmed sharpshooter whose piercing bolts knock foes backward.',
   },
@@ -2910,8 +3033,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 135, gems: 2 },
       { coins: 220, gems: 4 },
     ],
-    lv3Trait: 'Spawns 5 Sprites',
-    lv5Trait: '+20% Move speed',
+    lv3Trait: 'Count: ×4 → ×5',
+    lv5Trait: '+20% Move Speed',
     desc: 'Lightning-fast scouts that stack Hunter’s Marks rapidly.',
   },
   elf_archer: {
@@ -2945,8 +3068,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 160, gems: 2 },
       { coins: 260, gems: 4 },
     ],
-    lv3Trait: '+25% Arrow damage',
-    lv5Trait: '+20% Attack range',
+    lv3Trait: '+25% Damage',
+    lv5Trait: '+20% Range',
     desc: 'Long-range sharpshooter able to snipe across the central river.',
     ascended: {
       name: 'Starleaf Ranger',
@@ -2998,8 +3121,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 160, gems: 2 },
       { coins: 255, gems: 4 },
     ],
-    lv3Trait: '+18% Attack speed',
-    lv5Trait: '+18% Attack damage',
+    lv3Trait: '+18% Atk Speed',
+    lv5Trait: '+18% Damage',
     desc: 'Swift duelist who shreds marked brutes and bosses.',
   },
   elf_stag: {
@@ -3037,7 +3160,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 290, gems: 5 },
     ],
     lv3Trait: 'Charge stuns 0.7s',
-    lv5Trait: '+20% Move speed',
+    lv5Trait: '+20% Move Speed',
     desc: 'Leaps straight across the river to ambush enemy backlines!',
   },
   elf_treant: {
@@ -3075,7 +3198,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 330, gems: 5 },
     ],
     lv3Trait: 'Heavy slam stuns 0.6s',
-    lv5Trait: '+25% Armor reduction',
+    lv5Trait: '+25% Armor',
     desc: 'Ancient tree giant that tanks lanes and applies heavy cleave.',
   },
   elf_volley: {
@@ -3107,7 +3230,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 265, gems: 4 },
     ],
     lv3Trait: 'Applies full 3 Marks on hit',
-    lv5Trait: '+30% Volley damage',
+    lv5Trait: '+30% Damage',
     desc: 'Emerald arrow storm that marks every hit enemy for crits!',
   },
   elf_watchtower: {
@@ -3142,7 +3265,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 275, gems: 5 },
     ],
     lv3Trait: 'Applies +2 Hunter’s Marks per shot',
-    lv5Trait: '+25% Fire speed',
+    lv5Trait: '+25% Atk Speed',
     desc: 'Long-range sniper tower that marks foes across the river (26s).',
   },
   elf_shadow_archer: {
@@ -3178,7 +3301,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 290, gems: 5 },
     ],
     lv3Trait: "Piercing bolts apply +2 Hunter's Marks",
-    lv5Trait: '+22% Attack speed',
+    lv5Trait: '+22% Atk Speed',
     desc: 'Cloaked marksman whose piercing emerald arrows chill and mark lines.',
   },
   // ===== Spartans (8) =====
@@ -3213,8 +3336,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 155, gems: 2 },
       { coins: 250, gems: 4 },
     ],
-    lv3Trait: 'First hit blocked by Shield Wall',
-    lv5Trait: '+25% Armor reduction',
+    lv3Trait: 'Blocks first hit',
+    lv5Trait: '+25% Armor',
     desc: 'Instant-linked spear duo built to hold the bridge line.',
   },
   spartan_javelin: {
@@ -3248,7 +3371,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 165, gems: 2 },
       { coins: 260, gems: 4 },
     ],
-    lv3Trait: '+25% Javelin damage',
+    lv3Trait: '+25% Damage',
     lv5Trait: '+20% Range',
     desc: 'Pair of bronze skirmishers backing up the Shield Wall.',
   },
@@ -3285,7 +3408,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 180, gems: 3 },
       { coins: 280, gems: 5 },
     ],
-    lv3Trait: '+20% Attack speed',
+    lv3Trait: '+20% Atk Speed',
     lv5Trait: '+30% Cleave radius',
     desc: 'Plumed officer anchoring linked Spartans with heavy slashes.',
     ascended: {
@@ -3342,7 +3465,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 205, gems: 3 },
       { coins: 310, gems: 5 },
     ],
-    lv3Trait: '+35% Gate smash damage',
+    lv3Trait: '+35% Damage vs Gates',
     lv5Trait: 'Charge impact stuns 0.9s',
     desc: 'Plows straight toward the Enemy Gate scattering crowds.',
   },
@@ -3379,8 +3502,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 215, gems: 3 },
       { coins: 320, gems: 5 },
     ],
-    lv3Trait: '+25% Bolt damage',
-    lv5Trait: '+25% Gate damage',
+    lv3Trait: '+25% Damage',
+    lv5Trait: '+25% Damage vs Gates',
     desc: 'Heavy siege bolt pierces straight through up to 3 enemies.',
   },
   spartan_flare: {
@@ -3411,8 +3534,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 180, gems: 3 },
       { coins: 280, gems: 5 },
     ],
-    lv3Trait: '+0.8s Dazzle stun',
-    lv5Trait: '+30% Flare damage',
+    lv3Trait: '+0.8s Stun duration',
+    lv5Trait: '+30% Damage',
     desc: 'Dazzles foes with a golden flash and shatters their armor!',
   },
   spartan_turret: {
@@ -3484,7 +3607,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 290, gems: 5 },
     ],
     lv3Trait: 'Attacks pulse +15% Haste (2s) to nearby allies',
-    lv5Trait: '+25% Armor reduction',
+    lv5Trait: '+25% Armor',
     desc: 'Mid-range solar herald extending Shield Wall to 145px and shattering armor.',
   },
   // ===== Orcs (8) =====
@@ -3518,8 +3641,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 135, gems: 2 },
       { coins: 220, gems: 4 },
     ],
-    lv3Trait: 'Spawns 5 Goblins',
-    lv5Trait: '+18% Move & Attack Speed',
+    lv3Trait: 'Count: ×4 → ×5',
+    lv5Trait: '+18% Move & Atk Speed',
     desc: 'Cheap fast skirmishers that overwhelm lone targets.',
   },
   crossbow: {
@@ -3552,7 +3675,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 160, gems: 2 },
       { coins: 260, gems: 4 },
     ],
-    lv3Trait: 'Heavy Bolts (+25% dmg)',
+    lv3Trait: '+25% Damage',
     lv5Trait: '+20% Range',
     desc: 'Reliable backline shooter that shreds approaching waves.',
   },
@@ -3591,7 +3714,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 270, gems: 4 },
     ],
     lv3Trait: '+30% Blast radius',
-    lv5Trait: '+20% Sprint speed',
+    lv5Trait: '+20% Move Speed',
     desc: 'Sprints straight at the Enemy Gate for massive blast damage.',
   },
   orc_brute: {
@@ -3626,7 +3749,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 190, gems: 3 },
       { coins: 300, gems: 5 },
     ],
-    lv3Trait: 'Mega Knockback shove',
+    lv3Trait: '+45% Knockback',
     lv5Trait: '+25% Cleave radius',
     desc: 'Heavy axe-cleaver that shoves enemy swarms backward.',
     ascended: {
@@ -3682,7 +3805,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 350, gems: 6 },
     ],
     lv3Trait: 'Hammer shockwave stuns 0.7s',
-    lv5Trait: '+30% Gate smash damage',
+    lv5Trait: '+30% Damage vs Gates',
     desc: 'Armored juggernaut whose warhammer slams shake the lane.',
   },
   barrel_roll: {
@@ -3713,8 +3836,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 160, gems: 2 },
       { coins: 255, gems: 4 },
     ],
-    lv3Trait: 'Spawns 3 Goblins on impact',
-    lv5Trait: '+30% Blast damage',
+    lv3Trait: 'Goblin Count: ×2 → ×3',
+    lv5Trait: '+30% Damage',
     desc: 'Bowls foes back and pops 2 Goblin Raiders onto the spot!',
   },
   orc_hut: {
@@ -3747,7 +3870,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 175, gems: 3 },
       { coins: 275, gems: 5 },
     ],
-    lv3Trait: 'Spawns 3 Goblins on first pulse',
+    lv3Trait: 'First wave: ×2 → ×3 Goblins',
     lv5Trait: 'Pops 2 Goblins when destroyed',
     desc: 'Deploys 2 Goblin Raiders every 6.5s down its lane (28s).',
   },
@@ -3785,7 +3908,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 290, gems: 5 },
     ],
     lv3Trait: '+25% Blast radius',
-    lv5Trait: '+25% Mortar & Gate damage',
+    lv5Trait: '+25% Damage & +25% vs Gates',
     desc: 'Lobs heavy powder-keg mortar shells that blast and scatter enemy packs.',
   },
   // ===== Wizards (8) =====
@@ -3820,8 +3943,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 135, gems: 2 },
       { coins: 220, gems: 4 },
     ],
-    lv3Trait: 'Spawns 5 Fire Imps',
-    lv5Trait: '+15% Attack damage',
+    lv3Trait: 'Count: ×4 → ×5',
+    lv5Trait: '+15% Damage',
     desc: 'Cheap spell-charging imps that trigger Spellfire combos.',
   },
   wiz_pyro: {
@@ -3856,7 +3979,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 165, gems: 2 },
       { coins: 265, gems: 4 },
     ],
-    lv3Trait: '+25% Fireball damage',
+    lv3Trait: '+25% Damage',
     lv5Trait: '+25% Blast radius',
     desc: 'Hurls cartoon fireballs that super-charge at 3 Ember Orbs.',
     ascended: {
@@ -3910,8 +4033,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 170, gems: 2 },
       { coins: 270, gems: 4 },
     ],
-    lv3Trait: '+25% Zap damage',
-    lv5Trait: '+20% Attack speed',
+    lv3Trait: '+25% Damage',
+    lv5Trait: '+20% Atk Speed',
     desc: 'Floating crystal mage feeding Spellfire charges to your deck.',
   },
   wiz_golem: {
@@ -3948,7 +4071,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 315, gems: 5 },
     ],
     lv3Trait: 'Stuns foes 0.6s on slam',
-    lv5Trait: '+25% Armor reduction',
+    lv5Trait: '+25% Armor',
     desc: 'Runic furnace tank whose 3-Charge slam scorches nearby foes.',
   },
   wiz_phoenix: {
@@ -3987,7 +4110,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 350, gems: 6 },
     ],
     lv3Trait: 'Slam stuns 0.7s',
-    lv5Trait: '+30% Gate damage',
+    lv5Trait: '+30% Damage vs Gates',
     desc: 'Glides effortlessly over the river unleashing fiery slams.',
   },
   wiz_fireball: {
@@ -4018,8 +4141,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 185, gems: 3 },
       { coins: 290, gems: 5 },
     ],
-    lv3Trait: 'Leaves longer 5s Ember Patch',
-    lv5Trait: '+35% Impact damage',
+    lv3Trait: 'Ember patch: 3s → 5s',
+    lv5Trait: '+35% Damage',
     desc: 'Drops a cartoon comet that blasts foes and leaves glowing embers!',
   },
   wiz_manawell: {
@@ -4088,7 +4211,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 290, gems: 5 },
     ],
     lv3Trait: 'Chains to +1 extra enemy',
-    lv5Trait: '+22% Chain damage & +15% Range',
+    lv5Trait: 'Chain: 50%→61% DMG & +15% Range',
     desc: 'Astral mage whose bolts chain between foes and scorch burning targets.',
   },
 };
@@ -4122,7 +4245,7 @@ export function canAwakenCard(
     return { eligible: false, reason: 'Already Awakened.' };
   }
   if ((save.cardLevels?.[cardId] ?? 1) < 5) {
-    return { eligible: false, reason: 'Requires Card Lv.5.' };
+    return { eligible: false, reason: 'Requires 5★.' };
   }
   if (!(asc.pairedRelicId in (save.ownedRelics ?? {}))) {
     const relicName = getRelicDefById(asc.pairedRelicId)?.name ?? 'Paired Relic';

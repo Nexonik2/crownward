@@ -108,25 +108,59 @@ function cleanPostResizeFringe(buf, width, height, channels) {
   for (let i = 0; i < width * height; i++) {
     const p = i * channels;
     const a = buf[p + 3];
-    if (a === 0) {
+    if (a <= 12) {
       buf[p] = 0;
       buf[p + 1] = 0;
       buf[p + 2] = 0;
+      buf[p + 3] = 0;
       continue;
     }
     const r = buf[p];
     const g = buf[p + 1];
     const b = buf[p + 2];
-    if (r > 90 && b > 90 && g < Math.min(r, b) - 24) {
-      if (a <= 32) {
+    if (r > 70 && b > 70 && g < Math.min(r, b) - 14) {
+      if (a <= 32 && r > 90 && b > 90 && g < Math.min(r, b) - 24) {
         buf[p] = 0;
         buf[p + 1] = 0;
         buf[p + 2] = 0;
         buf[p + 3] = 0;
       } else {
-        const drop = Math.min(r - g, b - g) * 0.8;
+        const drop = Math.min(r - g, b - g) - 10;
         buf[p] = Math.max(0, Math.round(r - drop));
         buf[p + 2] = Math.max(0, Math.round(b - drop));
+      }
+    }
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    const src = Buffer.from(buf);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const p = (y * width + x) * channels;
+        if (src[p + 3] > 0 || (src[p] | src[p + 1] | src[p + 2])) continue;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let cnt = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= width) continue;
+            const np = (ny * width + nx) * channels;
+            if (src[np + 3] > 0 || (src[np] | src[np + 1] | src[np + 2])) {
+              sr += src[np];
+              sg += src[np + 1];
+              sb += src[np + 2];
+              cnt++;
+            }
+          }
+        }
+        if (cnt > 0) {
+          buf[p] = Math.round(sr / cnt);
+          buf[p + 1] = Math.round(sg / cnt);
+          buf[p + 2] = Math.round(sb / cnt);
+        }
       }
     }
   }
@@ -251,10 +285,15 @@ async function processBuilding(srcPath, outPath) {
   const cleanBuf = Buffer.from(resized.data);
   cleanPostResizeFringe(cleanBuf, resized.info.width, resized.info.height, resized.info.channels);
 
+  const outKey = path.basename(outPath, '.webp');
+  const webpOpts = outKey.startsWith('tower_turret_')
+    ? { quality: 88, alphaQuality: 100, smartSubsample: true, effort: 6 }
+    : { quality: 90, alphaQuality: 100 };
+
   await sharp(cleanBuf, {
     raw: { width: resized.info.width, height: resized.info.height, channels: resized.info.channels },
   })
-    .webp({ quality: 90, alphaQuality: 100 })
+    .webp(webpOpts)
     .toFile(outPath);
 
   const stat = await fs.stat(outPath);

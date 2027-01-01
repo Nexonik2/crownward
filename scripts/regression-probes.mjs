@@ -7,6 +7,7 @@ import { runMechanicsUxProbes } from './probes/03-mechanics-and-ux.mjs';
 import { runBalancePass1Pass2Probes } from './probes/04-balance-pass1-pass2.mjs';
 import { runPass3Pass4SystemsProbes } from './probes/05-pass3-pass4-systems.mjs';
 import { runPass5Pass6AscendedProbes } from './probes/06-pass5-pass6-ascended.mjs';
+import { runPass8Probes } from './probes/07-pass8.mjs';
 
 const MODULES = [
   { id: '01-core-combat', run: runCoreCombatProbes },
@@ -15,6 +16,7 @@ const MODULES = [
   { id: '04-balance-pass1-pass2', run: runBalancePass1Pass2Probes },
   { id: '05-pass3-pass4-systems', run: runPass3Pass4SystemsProbes },
   { id: '06-pass5-pass6-ascended', run: runPass5Pass6AscendedProbes },
+  { id: '07-pass8', run: runPass8Probes },
 ];
 
 const ONLY_FILTER = process.argv.find((a) => a.startsWith('--only='))?.slice('--only='.length)?.toLowerCase();

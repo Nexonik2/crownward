@@ -454,7 +454,7 @@ export function getOutlinedStaticSprite(
   const inkAlpha = opts?.inkAlpha ?? 0.92;
   const highlightAlpha = opts?.highlightAlpha ?? 0.28;
   const fullKey = opts
-    ? `static:${cacheKey}:${rimColor}:${rimR}:${inkR}:${rimAlpha}`
+    ? `static:${cacheKey}:${rimColor}:${rimR}:${inkR}:${rimAlpha}:${inkAlpha}:${highlightAlpha}`
     : `static:${cacheKey}:${rimColor}`;
   const existing = outlinedSheetCache.get(fullKey);
   if (existing && existing.srcW === img.width && existing.srcH === img.height) {
@@ -476,70 +476,74 @@ export function getOutlinedStaticSprite(
   const outCtx = outCanvas.getContext('2d');
   if (!outCtx) return null;
 
-  scratchInkCanvas = ensureScratchCanvas(scratchInkCanvas, maskW, maskH);
-  scratchRimCanvas = ensureScratchCanvas(scratchRimCanvas, maskW, maskH);
-  scratchHighlightCanvas = ensureScratchCanvas(scratchHighlightCanvas, maskW, maskH);
-  const hCtx = scratchHighlightCanvas.getContext('2d');
-
   const inkColor = '#1a110e';
   const dstX = OUTLINE_PAD;
   const dstY = OUTLINE_PAD;
 
-  bakeSolidMask(scratchRimCanvas, img, 0, srcW, srcH, rimColor);
-  bakeSolidMask(scratchInkCanvas, img, 0, srcW, srcH, inkColor);
-
   outCtx.globalCompositeOperation = 'source-over';
-  outCtx.globalAlpha = rimAlpha;
-  for (let i = 0; i < 8; i++) {
-    const ang = (i * Math.PI) / 4;
-    outCtx.drawImage(
-      scratchRimCanvas,
-      0,
-      0,
-      srcW,
-      srcH,
-      dstX + Math.cos(ang) * rimR,
-      dstY + Math.sin(ang) * rimR,
-      srcW,
-      srcH
-    );
+  if (rimAlpha > 0 && rimR > 0) {
+    scratchRimCanvas = ensureScratchCanvas(scratchRimCanvas, maskW, maskH);
+    bakeSolidMask(scratchRimCanvas, img, 0, srcW, srcH, rimColor);
+    outCtx.globalAlpha = rimAlpha;
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4;
+      outCtx.drawImage(
+        scratchRimCanvas,
+        0,
+        0,
+        srcW,
+        srcH,
+        dstX + Math.cos(ang) * rimR,
+        dstY + Math.sin(ang) * rimR,
+        srcW,
+        srcH
+      );
+    }
   }
 
-  outCtx.globalAlpha = inkAlpha;
-  for (let i = 0; i < 8; i++) {
-    const ang = (i * Math.PI) / 4;
-    outCtx.drawImage(
-      scratchInkCanvas,
-      0,
-      0,
-      srcW,
-      srcH,
-      dstX + Math.cos(ang) * inkR,
-      dstY + Math.sin(ang) * inkR,
-      srcW,
-      srcH
-    );
+  if (inkAlpha > 0 && inkR > 0) {
+    scratchInkCanvas = ensureScratchCanvas(scratchInkCanvas, maskW, maskH);
+    bakeSolidMask(scratchInkCanvas, img, 0, srcW, srcH, inkColor);
+    outCtx.globalAlpha = inkAlpha;
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4;
+      outCtx.drawImage(
+        scratchInkCanvas,
+        0,
+        0,
+        srcW,
+        srcH,
+        dstX + Math.cos(ang) * inkR,
+        dstY + Math.sin(ang) * inkR,
+        srcW,
+        srcH
+      );
+    }
   }
 
   outCtx.globalAlpha = 1.0;
   outCtx.drawImage(img, 0, 0, srcW, srcH, dstX, dstY, srcW, srcH);
 
-  if (hCtx) {
-    hCtx.globalCompositeOperation = 'source-over';
-    hCtx.clearRect(0, 0, maskW, maskH);
-    hCtx.drawImage(img, 0, 0, srcW, srcH, 0, 0, srcW, srcH);
-    hCtx.globalCompositeOperation = 'source-atop';
-    const grad = hCtx.createLinearGradient(0, 0, srcW * 0.65, srcH * 0.65);
-    grad.addColorStop(0, 'rgba(255, 246, 212, 0.32)');
-    grad.addColorStop(1, 'rgba(255, 246, 212, 0)');
-    hCtx.fillStyle = grad;
-    hCtx.fillRect(0, 0, maskW, maskH);
-    hCtx.globalCompositeOperation = 'destination-out';
-    hCtx.drawImage(img, 0, 0, srcW, srcH, 2.5, 2.5, srcW, srcH);
-    hCtx.globalCompositeOperation = 'source-over';
+  if (highlightAlpha > 0) {
+    scratchHighlightCanvas = ensureScratchCanvas(scratchHighlightCanvas, maskW, maskH);
+    const hCtx = scratchHighlightCanvas.getContext('2d');
+    if (hCtx) {
+      hCtx.globalCompositeOperation = 'source-over';
+      hCtx.clearRect(0, 0, maskW, maskH);
+      hCtx.drawImage(img, 0, 0, srcW, srcH, 0, 0, srcW, srcH);
+      hCtx.globalCompositeOperation = 'source-atop';
+      const grad = hCtx.createLinearGradient(0, 0, srcW * 0.65, srcH * 0.65);
+      grad.addColorStop(0, 'rgba(255, 246, 212, 0.32)');
+      grad.addColorStop(1, 'rgba(255, 246, 212, 0)');
+      hCtx.fillStyle = grad;
+      hCtx.fillRect(0, 0, maskW, maskH);
+      hCtx.globalCompositeOperation = 'destination-out';
+      hCtx.drawImage(img, 0, 0, srcW, srcH, 2.5, 2.5, srcW, srcH);
+      hCtx.globalCompositeOperation = 'source-over';
 
-    outCtx.globalAlpha = highlightAlpha;
-    outCtx.drawImage(scratchHighlightCanvas, 0, 0, srcW, srcH, dstX, dstY, srcW, srcH);
+      outCtx.globalAlpha = highlightAlpha;
+      outCtx.drawImage(scratchHighlightCanvas, 0, 0, srcW, srcH, dstX, dstY, srcW, srcH);
+    }
   }
 
   outCtx.globalAlpha = 1.0;
@@ -827,7 +831,7 @@ export function drawAnimatedWalkSprite(
   ctx.restore();
 }
 
-export type AttackAnimStyle = 'melee' | 'ranged' | 'siege' | 'caster';
+export type AttackAnimStyle = 'melee' | 'ranged' | 'siege' | 'caster' | 'recoil';
 
 export interface DrawAttackSpriteOptions {
   overlayTint?: SpriteTintOverlay;
@@ -900,6 +904,35 @@ export function drawAnimatedAttackSprite(
       scaleX = 1 + 0.01 * (1 - t);
       scaleY = 1 - 0.01 * (1 - t);
       tiltRad = 0;
+    }
+  } else if (style === 'recoil') {
+    if (p < 0.34) {
+      frameIdx = 0;
+      const t = p / 0.34;
+      lungeX = 2 * t;
+      scaleX = 1 - 0.04 * t;
+      scaleY = 1 + 0.04 * t;
+      tiltRad = 0.05 * t;
+    } else if (p < 0.5) {
+      frameIdx = Math.min(frameCount - 1, 1);
+      lungeX = -14;
+      scaleX = 1.18;
+      scaleY = 0.84;
+      tiltRad = -0.18;
+    } else if (p < 0.76) {
+      frameIdx = Math.min(frameCount - 1, 2);
+      const t = (p - 0.5) / 0.26;
+      lungeX = -14 + 9 * t;
+      scaleX = 1.18 - 0.14 * t;
+      scaleY = 0.84 + 0.13 * t;
+      tiltRad = -0.18 * (1 - 0.65 * t);
+    } else {
+      frameIdx = Math.min(frameCount - 1, 3);
+      const t = (p - 0.76) / 0.24;
+      lungeX = -5 * (1 - t);
+      scaleX = 1.04 - 0.04 * t;
+      scaleY = 0.97 + 0.03 * t;
+      tiltRad = -0.063 * (1 - t);
     }
   } else if (style === 'siege') {
     if (p < 0.34) {

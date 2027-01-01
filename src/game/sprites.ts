@@ -95,14 +95,23 @@ export const SPRITE_KEYS = [
   'spell_wiz_meteor',
   'cmd_monarch',
   'cmd_aurelia',
+  'cmd_aurelia_ready',
   'cmd_grimgut',
+  'cmd_grimgut_ready',
   'cmd_tinkerspark',
+  'cmd_tinkerspark_ready',
   'cmd_lyra',
+  'cmd_lyra_ready',
   'cmd_oakheart',
+  'cmd_oakheart_ready',
   'cmd_leos',
+  'cmd_leos_ready',
   'cmd_solon',
+  'cmd_solon_ready',
   'cmd_ignis',
+  'cmd_ignis_ready',
   'cmd_vex',
+  'cmd_vex_ready',
   'gate_orcs',
   'gate_orcs_miniboss',
   'gate_orcs_boss',
@@ -153,6 +162,10 @@ export const SPRITE_KEYS = [
   'tower_archer_lv3',
   'tower_bombard_lv3',
   'tower_barracks_lv3',
+  'tower_turret_sylvan',
+  'tower_turret_solar',
+  'tower_turret_orcs',
+  'tower_turret_pyre',
   'prop_tree',
   'prop_bush',
   'prop_rock',
@@ -307,6 +320,13 @@ export const FACTION_BATTLE_KEEP_KEYS: Partial<Record<FactionId, SpriteKey>> = {
   pyre: 'battle_keep_pyre',
 };
 
+export const FACTION_TURRET_SPRITE_KEYS: Partial<Record<FactionId, SpriteKey>> = {
+  sylvan: 'tower_turret_sylvan',
+  solar: 'tower_turret_solar',
+  orcs: 'tower_turret_orcs',
+  pyre: 'tower_turret_pyre',
+};
+
 const WORLD_FRAME_PROP_KEYS: Record<ExpeditionId, readonly [SpriteKey, SpriteKey]> = {
   elven_greatwood: ['prop_frame_pine', 'prop_frame_shrub_rock'],
   spartan_sun_gorge: ['prop_frame_quarry_cliff', 'prop_frame_quarry_rubble'],
@@ -353,6 +373,7 @@ export function getFactionSpriteKeys(factionId: FactionId): SpriteKey[] {
   const keys: Array<string | undefined> = [
     FACTION_HALL_SPRITE_KEYS[factionId],
     FACTION_BATTLE_KEEP_KEYS[factionId],
+    FACTION_TURRET_SPRITE_KEYS[factionId],
   ];
   for (const card of Object.values(CARD_DEFS)) {
     if (card.faction !== factionId) continue;
@@ -368,35 +389,43 @@ export function getFactionSpriteKeys(factionId: FactionId): SpriteKey[] {
   }
   for (const cmd of Object.values(COMMANDER_DEFS)) {
     if (cmd.factionId !== factionId) continue;
-    keys.push(cmd.portraitSpriteKey);
+    keys.push(cmd.portraitSpriteKey, cmd.readySpriteKey);
   }
   return toUniqueSpriteKeys(keys);
 }
 
-export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
+const BOOT_CANVAS_ICON_KEYS: readonly SpriteKey[] = [
+  'icon_lock',
+  'icon_crown',
+  'icon_leaf',
+  'icon_sun',
+  'icon_axe',
+  'icon_flame',
+];
+
+const BOOT_DOM_ICON_KEYS: readonly SpriteKey[] = [
+  'icon_coins',
+  'icon_wood',
+  'icon_stone',
+  'icon_gems',
+  'icon_trophy',
+  'icon_gear',
+  'icon_cards',
+  'icon_swords',
+  'icon_map',
+  'icon_keep',
+  'icon_scroll',
+  'icon_warning',
+];
+
+export function getBootCanvasKeys(save: SaveDataV1): SpriteKey[] {
   const keys: Array<string | undefined> = [
     'bg_citadel_hub',
     'npc_villager_a_walk',
     'npc_villager_b_walk',
     'npc_sheep_walk',
     'npc_chicken_walk',
-    'king_walk',
-    'queen_walk',
-    'king_crossbow_ready',
-    'king_longbow_ready',
-    'king_warstaff_ready',
-    'queen_crossbow_ready',
-    'queen_longbow_ready',
-    'queen_warstaff_ready',
-    'weapon_crossbow',
-    'weapon_longbow',
-    'weapon_warstaff',
-    'weapon_quiver',
-    'gate_sylvan',
-    'gate_solar',
-    'gate_orcs',
-    'gate_pyre',
-    ...Object.values(WORLD_THUMB_KEYS),
+    ...BOOT_CANVAS_ICON_KEYS,
   ];
 
   for (const id of Object.keys(CASTLE_BUILDINGS) as CastleBuildingId[]) {
@@ -407,19 +436,30 @@ export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
 
   for (const factionId of save.unlockedFactions) {
     keys.push(FACTION_HALL_SPRITE_KEYS[factionId]);
-    if (FACTION_BATTLE_KEEP_KEYS[factionId]) {
-      keys.push(FACTION_BATTLE_KEEP_KEYS[factionId]);
-    }
   }
 
-  for (const key of SPRITE_KEYS) {
-    if (key.startsWith('icon_')) {
-      keys.push(key);
-    }
-  }
+  return toUniqueSpriteKeys(keys);
+}
 
-  const cardSet = new Set([...save.unlockedCards, ...save.equippedDeck]);
-  for (const cardId of cardSet) {
+export function getBootDomKeys(save: SaveDataV1): SpriteKey[] {
+  const keys: Array<string | undefined> = [
+    COMMANDER_DEFS[save.equippedCommander]?.portraitSpriteKey,
+    ...BOOT_DOM_ICON_KEYS,
+  ];
+  return toUniqueSpriteKeys(keys);
+}
+
+export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
+  return toUniqueSpriteKeys([...getBootCanvasKeys(save), ...getBootDomKeys(save)]);
+}
+
+export function getTier1WarmupKeys(save: SaveDataV1): SpriteKey[] {
+  const keys: Array<string | undefined> = [
+    ...getWorldSpriteKeys(getPrimaryBattlefrontId(save), save),
+    ...Object.values(WORLD_THUMB_KEYS),
+  ];
+
+  for (const cardId of save.equippedDeck) {
     const card = CARD_DEFS[cardId];
     if (!card) continue;
     keys.push(
@@ -443,12 +483,18 @@ export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
   const cmdSet = new Set([...save.unlockedCommanders, save.equippedCommander]);
   for (const cmdId of cmdSet) {
     const cmd = COMMANDER_DEFS[cmdId];
-    if (cmd?.portraitSpriteKey) {
-      keys.push(cmd.portraitSpriteKey);
+    if (!cmd) continue;
+    keys.push(cmd.portraitSpriteKey, cmd.readySpriteKey);
+    if (cmdId === 'monarch') {
+      keys.push(`${save.monarchGender}_${save.equippedKit}_ready`);
     }
   }
 
-  keys.push(...getWorldSpriteKeys(getPrimaryBattlefrontId(save), save));
+  for (const key of SPRITE_KEYS) {
+    if (key.startsWith('icon_')) {
+      keys.push(key);
+    }
+  }
 
   return toUniqueSpriteKeys(keys);
 }
@@ -456,7 +502,8 @@ export function getBootCriticalKeys(save: SaveDataV1): SpriteKey[] {
 export function getWorldSpriteKeys(expeditionId: ExpeditionId, save: SaveDataV1): SpriteKey[] {
   const exp = EXPEDITIONS[expeditionId];
   const enemyFactionId = exp.enemyFactionId;
-  const cmdFaction = COMMANDER_DEFS[save.equippedCommander]?.factionId;
+  const cmdDef = COMMANDER_DEFS[save.equippedCommander];
+  const cmdFaction = cmdDef?.factionId;
   const keys: Array<string | undefined> = [
     `bg_${expeditionId}`,
     getEnemyGateSpriteKey(expeditionId, 1),
@@ -466,6 +513,9 @@ export function getWorldSpriteKeys(expeditionId: ExpeditionId, save: SaveDataV1)
     ...WORLD_FRAME_PROP_KEYS[expeditionId],
     WORLD_FIXTURE_PROP_KEYS[expeditionId],
     getBattleKeepSpriteKey(save.castleLevels.keep ?? 1, cmdFaction),
+    save.equippedCommander === 'monarch'
+      ? `${save.monarchGender}_${save.equippedKit}_ready`
+      : cmdDef?.readySpriteKey,
     'prop_cache_mana',
     'prop_cache_crate',
     'prop_cache_drum',
@@ -475,6 +525,9 @@ export function getWorldSpriteKeys(expeditionId: ExpeditionId, save: SaveDataV1)
 
   if ((save.castleLevels.masons ?? 1) >= 2) {
     keys.push('tower_archer_lv2', 'tower_archer_lv3');
+    if (cmdFaction && cmdFaction !== 'crownward' && FACTION_TURRET_SPRITE_KEYS[cmdFaction]) {
+      keys.push(FACTION_TURRET_SPRITE_KEYS[cmdFaction]);
+    }
   }
 
   const profile = BIOME_ENEMY_PROFILES[expeditionId];

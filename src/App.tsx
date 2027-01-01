@@ -29,8 +29,8 @@ import {
   ROYAL_TRADER_OFFERS,
   WORLD_ORDER,
 } from './game/data';
-import {
-  collectArenaOutlineSpecs,
+import { collectArenaOutlineSpecs } from './game/arenaPrewarm';
+import type {
   ExpeditionCallbacks,
   ExpeditionEngine,
   ExpeditionHudSnapshot,
@@ -59,16 +59,20 @@ import {
   STARTER_FACTIONS,
 } from './game/saveSchema';
 import {
+  FACTION_TURRET_SPRITE_KEYS,
+  getBootCanvasKeys,
   getBootCriticalKeys,
+  getBootDomKeys,
   getBuildingTierKey,
   getFactionSpriteKeys,
   getPrimaryBattlefrontId,
+  getTier1WarmupKeys,
   SPRITE_KEYS,
   spriteRegistry,
 } from './game/sprites';
 import { ytPlayables } from './platform/ytPlayables';
 import { CastleHUD } from './ui/CastleHUD';
-import { CardPortrait, CommanderPortrait, ExpeditionHUD } from './ui/ExpeditionHUD';
+import { CardPortrait, CommanderPortrait } from './ui/Portraits';
 import { HowToPlayModal } from './ui/HowToPlayModal';
 import { renderHighlightedDecreeDesc } from './ui/decreeKeywords';
 import { GameIcon, GameIconId } from './ui/GameIcon';
@@ -184,6 +188,30 @@ function computeSmartNextStep(
 
   return null;
 }
+
+let expeditionEnginePromise: Promise<typeof import('./game/expeditionEngine')> | null = null;
+function loadExpeditionEngine() {
+  if (!expeditionEnginePromise) {
+    expeditionEnginePromise = import('./game/expeditionEngine');
+  }
+  return expeditionEnginePromise;
+}
+
+let expeditionHudPromise: Promise<typeof import('./ui/ExpeditionHUD')> | null = null;
+function loadExpeditionHud() {
+  if (!expeditionHudPromise) {
+    expeditionHudPromise = import('./ui/ExpeditionHUD');
+  }
+  return expeditionHudPromise;
+}
+
+function loadExpeditionModules() {
+  return Promise.all([loadExpeditionEngine(), loadExpeditionHud()]);
+}
+
+const LazyExpeditionHUD = React.lazy(() =>
+  loadExpeditionHud().then((m) => ({ default: m.ExpeditionHUD }))
+);
 
 const LazyAssetStudio = import.meta.env.DEV
   ? React.lazy(() => import('./ui/AssetStudio'))
@@ -358,47 +386,49 @@ const GameApp: React.FC = () => {
     });
 
     let cancelled = false;
-    const enqueueRemainingIdleAssets = (loadedSave: SaveDataV1) => {
-      if (cancelled) return;
-      const bootSet = new Set<string>(getBootCriticalKeys(loadedSave));
-      const remaining = SPRITE_KEYS.filter((k) => !bootSet.has(k));
-      if (remaining.length > 0) {
-        spriteRegistry.enqueueIdlePreload(remaining, { decode: false });
-      }
-    };
 
     void (async () => {
       setBootStageLabel('Loading Citadel & Troops...');
       const loadedSave = await ytPlayables.initAndLoadSave();
       if (cancelled) return;
 
-      const bootKeys = getBootCriticalKeys(loadedSave);
-      await spriteRegistry.preloadKeys(
-        bootKeys,
-        (ratio) => {
-          if (!cancelled) setBootProgress(Math.round(ratio * 50));
-        },
-        { decode: true }
-      );
-      if (cancelled) return;
+      let canvasRatio = 0;
+      let domRatio = 0;
+      let audioRatio = 0;
+      const syncParallelProgress = () => {
+        if (cancelled) return;
+        const weighted = canvasRatio * 0.45 + domRatio * 0.25 + audioRatio * 0.3;
+        setBootProgress(Math.min(78, Math.round(weighted * 78)));
+      };
 
-      setBootStageLabel('Tuning Royal Audio...');
-      setBootProgress(50);
-      await soundEngine.preloadAudioForBoot((ratio) => {
-        if (!cancelled) setBootProgress(50 + Math.round(ratio * 22));
-      });
+      await Promise.all([
+        spriteRegistry.preloadKeys(
+          getBootCanvasKeys(loadedSave),
+          (ratio) => {
+            canvasRatio = ratio;
+            syncParallelProgress();
+          },
+          { decode: true }
+        ),
+        spriteRegistry.preloadKeys(
+          getBootDomKeys(loadedSave),
+          (ratio) => {
+            domRatio = ratio;
+            syncParallelProgress();
+          },
+          { decode: false }
+        ),
+        soundEngine.preloadAudioForBoot((ratio) => {
+          audioRatio = ratio;
+          syncParallelProgress();
+        }),
+      ]);
       if (cancelled) return;
 
       setBootStageLabel('Forging Shields & Shadows...');
-      setBootProgress(72);
-      const primaryWorldId = getPrimaryBattlefrontId(loadedSave);
-      const outlineSpecs = collectArenaOutlineSpecs(primaryWorldId, loadedSave);
+      setBootProgress(78);
       await prewarmCastleBaseShadowsAsync(loadedSave, (ratio) => {
-        if (!cancelled) setBootProgress(72 + Math.round(ratio * 10));
-      });
-      if (cancelled) return;
-      await prewarmOutlinedSheetsAsync(outlineSpecs, (ratio) => {
-        if (!cancelled) setBootProgress(82 + Math.round(ratio * 13));
+        if (!cancelled) setBootProgress(78 + Math.round(ratio * 17));
       });
       if (cancelled) return;
 
@@ -418,13 +448,38 @@ const GameApp: React.FC = () => {
       setSceneFadeVisible(!prefersReducedMotionEnabled());
       setBootReady(true);
       ytPlayables.signalGameReady();
+
+      // Post-boot Tier 1 background warm-up (non-blocking)
       soundEngine.startPostBootIdlePreload();
+      void loadExpeditionModules();
+
+      void (async () => {
+        const primaryWorldId = getPrimaryBattlefrontId(loadedSave);
+        const tier1Keys = getTier1WarmupKeys(loadedSave);
+        await spriteRegistry.preloadKeys(tier1Keys, undefined, {
+          concurrency: 4,
+          decode: false,
+        });
+        if (cancelled) return;
+
+        const outlineSpecs = collectArenaOutlineSpecs(primaryWorldId, loadedSave);
+        await prewarmOutlinedSheetsAsync(outlineSpecs);
+        if (cancelled) return;
+
+        const warmedSet = new Set<string>([
+          ...getBootCriticalKeys(loadedSave),
+          ...tier1Keys,
+        ]);
+        const remaining = SPRITE_KEYS.filter((k) => !warmedSet.has(k));
+        if (remaining.length > 0) {
+          spriteRegistry.enqueueIdlePreload(remaining, { decode: false });
+        }
+      })();
 
       await waitAnimationFrames(2);
       if (cancelled) return;
 
       setSceneFadeVisible(false);
-      enqueueRemainingIdleAssets(loadedSave);
     })();
 
     return () => {
@@ -588,6 +643,8 @@ const GameApp: React.FC = () => {
       return;
     }
 
+    let cancelled = false;
+    let engine: ExpeditionEngine | null = null;
     spriteRegistry.evictInactiveWorldBgs(activeExpedition.id);
     setExpeditionResult(null);
     const expCallbacks: ExpeditionCallbacks = {
@@ -815,18 +872,23 @@ const GameApp: React.FC = () => {
           }
         },
     };
-    const engine = new ExpeditionEngine(
-      expCanvasRef.current,
-      activeExpedition.id,
-      activeExpedition.startWave,
-      save,
-      expCallbacks,
-      activeExpedition.resumeCheckpoint
-    );
-    expEngineRef.current = engine;
+    void (async () => {
+      const { ExpeditionEngine: ExpeditionEngineCtor } = await loadExpeditionEngine();
+      if (cancelled || !expCanvasRef.current) return;
+      engine = new ExpeditionEngineCtor(
+        expCanvasRef.current,
+        activeExpedition.id,
+        activeExpedition.startWave,
+        save,
+        expCallbacks,
+        activeExpedition.resumeCheckpoint
+      );
+      expEngineRef.current = engine;
+    })();
 
     return () => {
-      engine.destroy();
+      cancelled = true;
+      engine?.destroy();
       expEngineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1016,6 +1078,7 @@ const GameApp: React.FC = () => {
     for (const cmdId of cur.unlockedCommanders) {
       const cmd = COMMANDER_DEFS[cmdId];
       if (cmd?.portraitSpriteKey) keys.push(cmd.portraitSpriteKey);
+      if (cmd?.readySpriteKey) keys.push(cmd.readySpriteKey);
     }
     void spriteRegistry.preloadKeys(keys);
   }, []);
@@ -1035,6 +1098,7 @@ const GameApp: React.FC = () => {
     for (const cmdId of cur.unlockedCommanders) {
       const cmd = COMMANDER_DEFS[cmdId];
       if (cmd?.portraitSpriteKey) keys.push(cmd.portraitSpriteKey);
+      if (cmd?.readySpriteKey) keys.push(cmd.readySpriteKey);
     }
     void spriteRegistry.preloadKeys(keys);
   }, []);
@@ -1558,9 +1622,42 @@ const GameApp: React.FC = () => {
     startingExpeditionRef.current = true;
     setStartingExpedition(true);
     try {
+      const extraBattleKeys: string[] = [];
+      for (const cid of curSave.equippedDeck) {
+        const def = CARD_DEFS[cid];
+        if (!def) continue;
+        if (def.walkSpriteKey) extraBattleKeys.push(def.walkSpriteKey);
+        if (def.attackSpriteKey) extraBattleKeys.push(def.attackSpriteKey);
+        if (def.spellSpriteKey) extraBattleKeys.push(def.spellSpriteKey);
+        if (def.buildingSpriteKey) extraBattleKeys.push(def.buildingSpriteKey);
+        if (def.fallbackWalkKey) extraBattleKeys.push(def.fallbackWalkKey);
+        if (def.fallbackAttackKey) extraBattleKeys.push(def.fallbackAttackKey);
+        if (def.buildingFallbackSpriteKey) extraBattleKeys.push(def.buildingFallbackSpriteKey);
+        if (curSave.awakenedCards?.includes(cid) && def.ascended) {
+          extraBattleKeys.push(def.ascended.walkSpriteKey, def.ascended.attackSpriteKey);
+        }
+      }
+      const activeCmd = COMMANDER_DEFS[curSave.equippedCommander];
+      if (curSave.equippedCommander === 'monarch') {
+        extraBattleKeys.push(`${curSave.monarchGender}_${curSave.equippedKit}_ready`);
+      } else if (activeCmd?.readySpriteKey) {
+        extraBattleKeys.push(activeCmd.readySpriteKey);
+      }
+      const cmdFaction = activeCmd?.factionId;
+      if (
+        (curSave.castleLevels.masons ?? 1) >= 2 &&
+        cmdFaction &&
+        cmdFaction !== 'crownward' &&
+        FACTION_TURRET_SPRITE_KEYS[cmdFaction]
+      ) {
+        extraBattleKeys.push(FACTION_TURRET_SPRITE_KEYS[cmdFaction]!);
+      }
+
+      const missingExtraKeys = extraBattleKeys.filter((k) => !spriteRegistry.has(k));
       const outlineSpecs = collectArenaOutlineSpecs(id, curSave);
       const needsWorldWarm =
         !spriteRegistry.isWorldPreloaded(id, curSave) ||
+        missingExtraKeys.length > 0 ||
         outlineSpecs.some((s) => !isOutlinedSheetCached(s.spriteKey, s.team, s.frameCount));
 
       if (needsWorldWarm) {
@@ -1568,12 +1665,18 @@ const GameApp: React.FC = () => {
         setSceneFadeVisible(true);
 
         const warmWork = async () => {
+          const warmTasks: Promise<void>[] = [loadExpeditionModules().then(() => {})];
           if (!spriteRegistry.isWorldPreloaded(id, curSave)) {
-            await Promise.race([
-              spriteRegistry.preloadWorld(id, curSave),
-              new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-            ]);
+            warmTasks.push(spriteRegistry.preloadWorld(id, curSave));
           }
+          if (missingExtraKeys.length > 0) {
+            warmTasks.push(spriteRegistry.preloadKeys(missingExtraKeys));
+          }
+          await Promise.race([
+            Promise.all(warmTasks),
+            new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+          ]);
+          await loadExpeditionModules();
           spriteRegistry.evictInactiveWorldBgs(id);
           await prewarmOutlinedSheetsAsync(outlineSpecs);
         };
@@ -1596,6 +1699,7 @@ const GameApp: React.FC = () => {
         await waitAnimationFrames(1);
         setSceneFadeVisible(false);
       } else {
+        await loadExpeditionModules();
         spriteRegistry.evictInactiveWorldBgs(id);
         runNewUnlocksRef.current = { worlds: [], factions: [], commanders: [], cards: [] };
         setUnlockModalData(null);
@@ -1742,39 +1846,41 @@ const GameApp: React.FC = () => {
         <>
           <canvas key="expedition-canvas" ref={expCanvasRef} className="game-canvas" />
           {expeditionHud && (
-            <ExpeditionHUD
-              hud={expeditionHud}
-              audioMuted={effectiveMuted}
-              canFullscreen={canFullscreen}
-              isFullscreen={isFullscreen}
-              onToggleFullscreen={handleToggleFullscreen}
-              finalResult={expeditionResult}
-              smartNextStep={smartNextStep}
-              tutorialActive={!save.tutorialCompleted}
-              onCompleteTutorial={handleCompleteTutorial}
-              onToggleAudio={handleToggleAudio}
-              onTogglePause={() => {
-                const next = !userPaused;
-                setUserPaused(next);
-                expEngineRef.current?.setUserPaused(next);
-              }}
-              onToggleSpeed={() => {
-                const nextSpeed = expeditionHud.battleSpeed === 1 ? 2 : 1;
-                expEngineRef.current?.setBattleSpeed(nextSpeed);
-              }}
-              onSelectHandCard={(idx) => expEngineRef.current?.selectHandCard(idx)}
-              onBeginCardDrag={(idx, x, y) => expEngineRef.current?.beginCardDrag(idx, x, y)}
-              onUpdateCardDrag={(x, y) => expEngineRef.current?.updateCardDrag(x, y)}
-              onEndCardDrag={(x, y) => expEngineRef.current?.endCardDrag(x, y)}
-              onCancelCardDrag={() => expEngineRef.current?.cancelCardDrag()}
-              onSkill1={() => expEngineRef.current?.triggerSkill1()}
-              onPickPerk={(id) => {
-                expEngineRef.current?.pickPerk(id);
-                if (!saveRef.current.tutorialCompleted) handleCompleteTutorial();
-              }}
-              onCashOut={() => expEngineRef.current?.cashOutAndReturn()}
-              onReturnToCastle={handleReturnToCastle}
-            />
+            <Suspense fallback={null}>
+              <LazyExpeditionHUD
+                hud={expeditionHud}
+                audioMuted={effectiveMuted}
+                canFullscreen={canFullscreen}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={handleToggleFullscreen}
+                finalResult={expeditionResult}
+                smartNextStep={smartNextStep}
+                tutorialActive={!save.tutorialCompleted}
+                onCompleteTutorial={handleCompleteTutorial}
+                onToggleAudio={handleToggleAudio}
+                onTogglePause={() => {
+                  const next = !userPaused;
+                  setUserPaused(next);
+                  expEngineRef.current?.setUserPaused(next);
+                }}
+                onToggleSpeed={() => {
+                  const nextSpeed = expeditionHud.battleSpeed === 1 ? 2 : 1;
+                  expEngineRef.current?.setBattleSpeed(nextSpeed);
+                }}
+                onSelectHandCard={(idx) => expEngineRef.current?.selectHandCard(idx)}
+                onBeginCardDrag={(idx, x, y) => expEngineRef.current?.beginCardDrag(idx, x, y)}
+                onUpdateCardDrag={(x, y) => expEngineRef.current?.updateCardDrag(x, y)}
+                onEndCardDrag={(x, y) => expEngineRef.current?.endCardDrag(x, y)}
+                onCancelCardDrag={() => expEngineRef.current?.cancelCardDrag()}
+                onSkill1={() => expEngineRef.current?.triggerSkill1()}
+                onPickPerk={(id) => {
+                  expEngineRef.current?.pickPerk(id);
+                  if (!saveRef.current.tutorialCompleted) handleCompleteTutorial();
+                }}
+                onCashOut={() => expEngineRef.current?.cashOutAndReturn()}
+                onReturnToCastle={handleReturnToCastle}
+              />
+            </Suspense>
           )}
         </>
       )}

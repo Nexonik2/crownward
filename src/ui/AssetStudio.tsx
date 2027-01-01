@@ -24,12 +24,13 @@ import {
   WORLD_ORDER,
 } from '../game/data';
 import { getBattleKeepDrawBox, getCommanderAnchorPos } from '../game/expeditionEngine';
-import { drawMonarchWithWeapon } from '../game/monarchRenderer';
+import { drawMonarchWithWeapon, drawReadyCommanderSprite } from '../game/monarchRenderer';
 import {
   ALL_CARD_IDS,
   ALL_COMMANDER_IDS,
   ALL_FACTION_IDS,
   CardId,
+  CommanderId,
   ExpeditionId,
   FactionId,
   MonarchGender,
@@ -42,8 +43,8 @@ import {
   setRuntimeSpriteOffsets,
   SpriteOffsetMap,
 } from '../game/spriteOffsets';
-import { spriteRegistry } from '../game/sprites';
-import { CardPortrait, CommanderPortrait } from './ExpeditionHUD';
+import { FACTION_TURRET_SPRITE_KEYS, spriteRegistry } from '../game/sprites';
+import { CardPortrait, CommanderPortrait } from './Portraits';
 
 type StudioTab =
   | 'units'
@@ -407,6 +408,157 @@ const MonarchPreviewCard: React.FC<{
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: '#94a3b8' }}>
         <span>{kit.subtitle}</span>
+        <span style={{ color: '#93c5fd', fontWeight: 600 }}>Click to flourish</span>
+      </div>
+    </div>
+  );
+};
+
+const CommanderReadyPreviewCard: React.FC<{
+  commanderId: Exclude<CommanderId, 'monarch'>;
+  backdrop: BackdropMode;
+  facingLeft: boolean;
+  scale: HeroScale;
+  globalFlourishNonce: number;
+}> = ({ commanderId, backdrop, facingLeft, scale, globalFlourishNonce }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const attackProgRef = useRef(0);
+  const elapsedRef = useRef(0);
+  const cmd = COMMANDER_DEFS[commanderId];
+  const faction = FACTION_DEFS[cmd.factionId];
+  const readyKey = cmd.readySpriteKey ?? `cmd_${commanderId}_ready`;
+  const hasReadySprite = Boolean(spriteRegistry.get(readyKey));
+
+  useEffect(() => {
+    if (globalFlourishNonce > 0) {
+      attackProgRef.current = 1;
+    }
+  }, [globalFlourishNonce]);
+
+  useEffect(() => {
+    let raf = 0;
+    let lastTs = performance.now();
+
+    const tick = (ts: number) => {
+      const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+      lastTs = ts;
+      elapsedRef.current += dt;
+      if (attackProgRef.current > 0) {
+        attackProgRef.current = Math.max(0, attackProgRef.current - dt / 0.42);
+      }
+
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (canvas && ctx) {
+        const w = canvas.width;
+        const h = canvas.height;
+        const cx = Math.round(w / 2);
+        const footY = Math.round(h * 0.82);
+        ctx.clearRect(0, 0, w, h);
+        drawHeroBackdrop(ctx, w, h, footY, backdrop);
+
+        ctx.strokeStyle = 'rgba(255, 213, 79, 0.45)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(cx, footY, 26 * Math.min(1.4, scale), 10 * Math.min(1.4, scale), 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const readyImg = spriteRegistry.get(readyKey);
+        if (readyImg && readyImg.width > 0 && readyImg.height > 0) {
+          const sfx = cmd.keepAttack?.sfx;
+          const recoilStyle =
+            sfx === 'heavy_slash' || sfx === 'boulder'
+              ? 'heavy'
+              : sfx === 'arcane' || sfx === 'fire'
+              ? 'caster'
+              : 'crossbow';
+          drawReadyCommanderSprite(ctx, readyImg, {
+            cacheKey: readyKey,
+            x: cx,
+            footY,
+            drawSize: 66 * scale,
+            facingLeft,
+            elapsed: elapsedRef.current,
+            attackProgress: attackProgRef.current,
+            shadowScale: 1.45,
+            recoilStyle,
+          });
+        }
+      }
+
+      raf = window.requestAnimationFrame(tick);
+    };
+
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [readyKey, cmd, backdrop, facingLeft, scale]);
+
+  const triggerLocalFlourish = () => {
+    attackProgRef.current = 1;
+  };
+
+  return (
+    <div
+      onClick={triggerLocalFlourish}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          triggerLocalFlourish();
+        }
+      }}
+      style={{
+        ...panelStyle,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        cursor: 'pointer',
+        borderColor: `${cmd.accentColor}66`,
+      }}
+      title="Click card to trigger attack flourish"
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+        <div>
+          <div style={{ fontWeight: 800, color: cmd.accentColor, fontSize: 13.5 }}>
+            {cmd.name} · {cmd.keepAttack?.name ?? 'Keep Shot'}
+          </div>
+          <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
+            {readyKey} · {faction.name}
+          </div>
+        </div>
+        <span
+          style={{
+            fontSize: 10,
+            fontWeight: 700,
+            padding: '2px 7px',
+            borderRadius: 99,
+            whiteSpace: 'nowrap',
+            background: hasReadySprite ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.2)',
+            color: hasReadySprite ? '#6ee7b7' : '#fcd34d',
+          }}
+        >
+          {hasReadySprite ? 'Ready Sprite' : 'Pending'}
+        </span>
+      </div>
+
+      <canvas
+        ref={canvasRef}
+        width={260}
+        height={210}
+        style={{
+          width: '100%',
+          height: 'auto',
+          borderRadius: 8,
+          border: '1px solid #333e54',
+          display: 'block',
+        }}
+      />
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: '#94a3b8' }}>
+        <span>
+          {cmd.keepAttack ? `${cmd.keepAttack.damage} DMG · ${cmd.keepAttack.cooldown.toFixed(2)}s` : cmd.activeName}
+        </span>
         <span style={{ color: '#93c5fd', fontWeight: 600 }}>Click to flourish</span>
       </div>
     </div>
@@ -1898,11 +2050,44 @@ const AssetStudio: React.FC = () => {
               </div>
             </section>
 
-            {/* Section 2: All 10 Faction Commanders */}
+            {/* Section 2: 9 Non-Monarch Commander Standing Sprites */}
             <section style={panelStyle}>
               <div style={{ marginBottom: 12 }}>
                 <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 15 }}>
-                  Section 2 — All 10 Faction Commanders (5 Factions)
+                  Section 2 — 9 Commander Standing Sprites (cmd_*_ready)
+                </div>
+                <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                  Live <code>drawReadyCommanderSprite</code> canvas renderer with Royal Gold rim outline, idle breathing &amp; Keep attack recoil
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
+                  gap: 12,
+                }}
+              >
+                {ALL_COMMANDER_IDS.filter(
+                  (cid): cid is Exclude<CommanderId, 'monarch'> => cid !== 'monarch'
+                ).map((cid) => (
+                  <CommanderReadyPreviewCard
+                    key={cid}
+                    commanderId={cid}
+                    backdrop={heroBackdrop}
+                    facingLeft={heroFacingLeft}
+                    scale={heroScale}
+                    globalFlourishNonce={heroFlourishNonce}
+                  />
+                ))}
+              </div>
+            </section>
+
+            {/* Section 3: All 10 Faction Commanders */}
+            <section style={panelStyle}>
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontWeight: 800, color: '#fbbf24', fontSize: 15 }}>
+                  Section 3 — All 10 Faction Commanders (5 Factions)
                 </div>
                 <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
                   Painted 72px Commander portraits, in-battle active skill button previews, sprite key status, and abilities
@@ -2196,9 +2381,92 @@ const AssetStudio: React.FC = () => {
                 </button>
               </div>
               <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                Showing {5 + FACTION_BATTLE_KEEPS.length} Battle Keeps · {EXPEDITION_IDS.length} Enemy Guard Towers · {EXPEDITION_IDS.length * GATE_TIERS.length} Gates
+                Showing {5 + FACTION_BATTLE_KEEPS.length} Battle Keeps · 6 Flanking Keep Turrets · {EXPEDITION_IDS.length} Enemy Guard Towers · {EXPEDITION_IDS.length * GATE_TIERS.length} Gates
               </span>
             </div>
+
+            <section style={panelStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ color: '#fbbf24', fontSize: 14.5 }}>
+                  Flanking Keep Turrets (4 Faction + 2 Crownward · Masons&apos; Guild Lv.2+)
+                </strong>
+                <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                  256×256 via <code>FACTION_TURRET_SPRITE_KEYS</code> &amp; <code>tower_archer_lv2/3</code>
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))', gap: 12 }}>
+                {[
+                  { key: 'tower_archer_lv2', label: 'Crownward Lv.2–3', faction: 'crownward' as FactionId },
+                  { key: 'tower_archer_lv3', label: 'Crownward Lv.4–5', faction: 'crownward' as FactionId },
+                  ...(['sylvan', 'solar', 'orcs', 'pyre'] as const).map((fid) => ({
+                    key: FACTION_TURRET_SPRITE_KEYS[fid]!,
+                    label: `${FACTION_DEFS[fid].name} Turret`,
+                    faction: fid,
+                  })),
+                ].map((turret) => {
+                  const img = spriteRegistry.get(turret.key);
+                  return (
+                    <div
+                      key={turret.key}
+                      style={{
+                        background: '#141821',
+                        border: '1px solid #2b3344',
+                        borderRadius: 8,
+                        padding: 10,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <strong style={{ color: FACTION_DEFS[turret.faction].accentColor, fontSize: 13 }}>
+                          {turret.label}
+                        </strong>
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '2px 7px',
+                            borderRadius: 99,
+                            background: img ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.2)',
+                            color: img ? '#6ee7b7' : '#fcd34d',
+                          }}
+                        >
+                          {img ? 'Loaded' : 'Missing'}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          height: 136,
+                          borderRadius: 8,
+                          border: '1px solid #2b3344',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background:
+                            gateBackdrop === 'checker'
+                              ? 'repeating-conic-gradient(#2b313e 0% 25%, #3a4252 0% 50%) 50% / 20px 20px'
+                              : '#486d39',
+                        }}
+                      >
+                        {img ? (
+                          <img
+                            src={`./sprites/${turret.key}.webp`}
+                            alt={turret.label}
+                            style={{ maxWidth: '88%', maxHeight: 120, objectFit: 'contain' }}
+                          />
+                        ) : (
+                          <span style={{ fontSize: 11, color: '#94a3b8' }}>Pending {turret.key}.webp</span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
+                        <code>{turret.key}</code>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
 
             <section style={panelStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>

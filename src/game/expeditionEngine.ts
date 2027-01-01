@@ -24,6 +24,7 @@ import {
   SummonArchetype,
   TargetMaterial,
 } from './audio';
+import { collectArenaOutlineSpecs } from './arenaPrewarm';
 import {
   ActiveSynergy,
   ASCENDED_PERK_DEFS,
@@ -65,11 +66,12 @@ import {
   PERK_DEFS,
   PerkDef,
   PerkRarity,
+  ProjectileStyle,
   PropDef,
   RARITY_LEVEL_GAIN,
   ROYAL_KITS,
 } from './data';
-import { drawMonarchWithWeapon } from './monarchRenderer';
+import { drawMonarchWithWeapon, drawReadyCommanderSprite } from './monarchRenderer';
 import type { GameIconId } from '../ui/GameIcon';
 import {
   CardId,
@@ -82,7 +84,9 @@ import {
   SavedRunCheckpoint,
   STARTER_CARDS,
 } from './saveSchema';
-import { spriteRegistry } from './sprites';
+import { FACTION_TURRET_SPRITE_KEYS, spriteRegistry } from './sprites';
+
+export { collectArenaOutlineSpecs, type ArenaOutlineSpec } from './arenaPrewarm';
 
 export function getCardSummonArchetype(cardId: CardId): SummonArchetype {
   switch (cardId) {
@@ -381,56 +385,6 @@ export interface ExpeditionResult {
   relicPityCounter: number;
 }
 
-export interface ArenaOutlineSpec {
-  spriteKey: string;
-  team: 'player' | 'enemy';
-  frameCount?: number;
-}
-
-export function collectArenaOutlineSpecs(
-  expeditionId: ExpeditionId,
-  save: SaveDataV1
-): ArenaOutlineSpec[] {
-  const specs: ArenaOutlineSpec[] = [];
-  const seen = new Set<string>();
-  const add = (spriteKey: string | undefined, team: 'player' | 'enemy') => {
-    if (!spriteKey) return;
-    const dedupeKey = `${spriteKey}:${team}`;
-    if (seen.has(dedupeKey)) return;
-    seen.add(dedupeKey);
-    specs.push({ spriteKey, team });
-  };
-
-  const deck =
-    save.equippedDeck.length >= 4
-      ? save.equippedDeck.filter((id) => Boolean(CARD_DEFS[id]))
-      : [...STARTER_CARDS];
-  for (const cid of deck) {
-    const def = CARD_DEFS[cid];
-    if (!def || def.kind !== 'unit') continue;
-    add(def.walkSpriteKey, 'player');
-    add(def.attackSpriteKey, 'player');
-    add(def.fallbackWalkKey, 'player');
-    add(def.fallbackAttackKey, 'player');
-    if (save.awakenedCards?.includes(cid) && def.ascended) {
-      add(def.ascended.walkSpriteKey, 'player');
-      add(def.ascended.attackSpriteKey, 'player');
-    }
-  }
-
-  const profile = BIOME_ENEMY_PROFILES[expeditionId];
-  if (profile) {
-    for (const role of ['goblin', 'archer', 'sapper', 'orc', 'boss'] as EnemyType[]) {
-      const slot = profile.units[role];
-      if (!slot) continue;
-      add(slot.walkSpriteKey, 'enemy');
-      add(slot.attackSpriteKey, 'enemy');
-    }
-  }
-
-  return specs;
-}
-
 export interface ExpeditionCallbacks {
   onHudUpdate: (snap: ExpeditionHudSnapshot) => void;
   onWaveCheckpoint: (
@@ -565,18 +519,6 @@ interface KOUnit {
   drawSize: number;
   facingLeft: boolean;
 }
-
-type ProjectileStyle =
-  | 'arrow'
-  | 'emerald_arrow'
-  | 'sunbolt'
-  | 'boulder'
-  | 'heal_orb'
-  | 'ember_bolt'
-  | 'arcane_bolt'
-  | 'enemy_bolt'
-  | 'piercing_bolt'
-  | 'star_bolt';
 
 interface Projectile {
   team: Team;
@@ -860,10 +802,11 @@ function resolveUnitAttackStyle(u: BattleUnit): AttackAnimStyle {
   if (u.isHealer || u.faction === 'pyre' || u.cardId === 'spartan_oracle') {
     return 'caster';
   }
+  if (u.cardId === 'orc_bombardier' || u.cardId === 'spartan_ballista') {
+    return 'recoil';
+  }
   if (
-    u.cardId === 'spartan_ballista' ||
     u.cardId === 'spartan_chariot' ||
-    u.cardId === 'orc_bombardier' ||
     u.isBoss ||
     u.cardId === 'elf_treant' ||
     u.cardId === 'wiz_golem' ||
@@ -1210,7 +1153,6 @@ export class ExpeditionEngine {
   private systemPaused = false;
   private destroyed = false;
   private resultEmitted = false;
-  private clouds: Array<{ x: number; y: number; scale: number; speed: number; alpha: number }> = [];
 
   private readonly onResizeBound = () => this.resizeCanvas();
   private readonly onPointerDownBound = (e: PointerEvent) => this.handleCanvasPointerDown(e);
@@ -1275,7 +1217,6 @@ export class ExpeditionEngine {
     const baseCd = this.activeCommander === 'monarch' ? kit.skillCooldown : cmdDef.activeCooldown;
     this.skill1MaxCd = Math.max(3.0, baseCd * cdMult * blessingCdMult * hourglassCdMult);
 
-    this.initClouds();
     this.initDeck();
     this.prewarmArenaSheets();
 
@@ -1327,15 +1268,6 @@ export class ExpeditionEngine {
     this.engineInitialized = true;
     this.pushHudSnapshot();
     this.loop(this.lastTime);
-  }
-
-  private initClouds(): void {
-    this.clouds = [
-      { x: 90, y: 120, scale: 1.0, speed: 9, alpha: 0.14 },
-      { x: 520, y: 310, scale: 1.3, speed: 7, alpha: 0.12 },
-      { x: 260, y: 740, scale: 1.15, speed: 8, alpha: 0.1 },
-      { x: 640, y: 980, scale: 1.25, speed: 6, alpha: 0.11 },
-    ];
   }
 
   private initDeck(): void {
@@ -3662,11 +3594,6 @@ export class ExpeditionEngine {
     if (!this.userPaused && !this.systemPaused) {
       this.elapsed += rawDt;
 
-      for (const c of this.clouds) {
-        c.x += c.speed * rawDt;
-        if (c.x > 1540) c.x = -700;
-      }
-
       if (this.phase === 'wave') {
         const aimingSlowMo = this.draggingHandIndex !== null || this.selectedHandIndex !== null;
         const targetScale = aimingSlowMo ? 0.35 : this.battleSpeed;
@@ -4301,33 +4228,76 @@ export class ExpeditionEngine {
       if (closest) {
         const bestDist = Math.sqrt(bestDistSq);
         const blessingRateMult = this.save.equippedBlessings.includes('windstride_crest') ? 1.15 : 1;
-        this.monarchAtkCd = Math.max(0.28, kit.attackCooldown / (forgeRateMult * blessingRateMult));
         this.monarchAttackAnim = 1;
         this.keepRecoil = 0.18;
         this.monarchFacingLeft = closest.x < cmdPos.x;
-        this.projectiles.push({
-          team: 'player',
-          x: cmdPos.x,
-          y: cmdPos.footY - 34,
-          startX: cmdPos.x,
-          startY: cmdPos.footY - 34,
-          targetX: closest.x,
-          targetY: closest.y,
-          targetUnitId: closest.id,
-          kind: kit.id === 'warstaff' ? 'arcane' : 'arrow',
-          style: kit.id === 'warstaff' ? 'arcane_bolt' : kit.id === 'crossbow' ? 'piercing_bolt' : 'arrow',
-          damageType: kit.id === 'warstaff' ? 'arcane' : 'pierce',
-          knockbackY: kit.id === 'crossbow' ? -65 : 0,
-          progress: 0,
-          duration: Math.max(0.16, bestDist / 680),
-          damage: Math.round(kit.attackDamage * forgeDmgMult),
-          slowFactor: kit.id === 'warstaff' ? 0.35 : 0,
-          slowDuration: kit.id === 'warstaff' ? 2.0 : 0,
-          splashRadius: 0,
-        });
-        if (kit.id === 'warstaff') soundEngine.playUnitAttack('arcane', true);
-        else if (kit.id === 'crossbow') soundEngine.playUnitAttack('crossbow', true);
-        else soundEngine.playUnitAttack('bow', true);
+
+        if (this.activeCommander === 'monarch') {
+          this.monarchAtkCd = Math.max(0.28, kit.attackCooldown / (forgeRateMult * blessingRateMult));
+          this.projectiles.push({
+            team: 'player',
+            x: cmdPos.x,
+            y: cmdPos.footY - 34,
+            startX: cmdPos.x,
+            startY: cmdPos.footY - 34,
+            targetX: closest.x,
+            targetY: closest.y,
+            targetUnitId: closest.id,
+            kind: kit.id === 'warstaff' ? 'arcane' : 'arrow',
+            style: kit.id === 'warstaff' ? 'arcane_bolt' : kit.id === 'crossbow' ? 'piercing_bolt' : 'arrow',
+            damageType: kit.id === 'warstaff' ? 'arcane' : 'pierce',
+            knockbackY: kit.id === 'crossbow' ? -65 : 0,
+            progress: 0,
+            duration: Math.max(0.16, bestDist / 680),
+            damage: Math.round(kit.attackDamage * forgeDmgMult),
+            slowFactor: kit.id === 'warstaff' ? 0.35 : 0,
+            slowDuration: kit.id === 'warstaff' ? 2.0 : 0,
+            splashRadius: 0,
+          });
+          if (kit.id === 'warstaff') soundEngine.playUnitAttack('arcane', true);
+          else if (kit.id === 'crossbow') soundEngine.playUnitAttack('crossbow', true);
+          else soundEngine.playUnitAttack('bow', true);
+        } else {
+          const cmdDef = COMMANDER_DEFS[this.activeCommander];
+          const ka = cmdDef?.keepAttack ?? {
+            name: 'Royal Bolt',
+            damage: 26,
+            cooldown: 0.6,
+            projectileStyle: 'sunbolt' as ProjectileStyle,
+            damageType: 'pierce' as DamageSoundType,
+            sfx: 'crossbow' as const,
+          };
+          this.monarchAtkCd = Math.max(0.28, ka.cooldown / (forgeRateMult * blessingRateMult));
+          const scaledDmg = Math.round(ka.damage * forgeDmgMult);
+          const burnDps = ka.burnDpsPct ? Math.round(scaledDmg * ka.burnDpsPct) : 0;
+          const pKind: Projectile['kind'] =
+            ka.damageType === 'arcane' || ka.damageType === 'fire' ? 'arcane' : 'arrow';
+          this.projectiles.push({
+            team: 'player',
+            x: cmdPos.x,
+            y: cmdPos.footY - 34,
+            startX: cmdPos.x,
+            startY: cmdPos.footY - 34,
+            targetX: closest.x,
+            targetY: closest.y,
+            targetUnitId: closest.id,
+            kind: pKind,
+            style: ka.projectileStyle,
+            damageType: ka.damageType,
+            knockbackY: ka.knockbackY ?? 0,
+            knockbackForce: ka.knockbackForce ?? 0,
+            progress: 0,
+            duration: Math.max(0.16, bestDist / 680),
+            damage: scaledDmg,
+            slowFactor: ka.slowFactor ?? 0,
+            slowDuration: ka.slowDuration ?? 0,
+            splashRadius: ka.splashRadius ?? 0,
+            burnDps,
+            burnDuration: ka.burnDuration ?? 0,
+            appliesShatter: ka.appliesShatter,
+          });
+          soundEngine.playUnitAttack(ka.sfx, true);
+        }
       }
     }
 
@@ -4343,6 +4313,27 @@ export class ExpeditionEngine {
       const dmgMult =
         masonsLv >= 5 ? 1.9 : masonsLv === 4 ? 1.55 : masonsLv === 3 ? 1.25 : 1.0;
       const turretDmg = Math.round(16 * dmgMult);
+      const cmdFaction = COMMANDER_DEFS[this.activeCommander]?.factionId ?? 'crownward';
+      let turretStyle: ProjectileStyle = 'arrow';
+      let turretDamageType: DamageSoundType = 'pierce';
+      let turretSfx: AttackSoundType = 'crossbow';
+      if (cmdFaction === 'sylvan') {
+        turretStyle = 'emerald_arrow';
+        turretDamageType = 'pierce';
+        turretSfx = 'bow';
+      } else if (cmdFaction === 'solar') {
+        turretStyle = 'sunbolt';
+        turretDamageType = 'pierce';
+        turretSfx = 'crossbow';
+      } else if (cmdFaction === 'orcs') {
+        turretStyle = 'boulder';
+        turretDamageType = 'blunt';
+        turretSfx = 'boulder';
+      } else if (cmdFaction === 'pyre') {
+        turretStyle = 'ember_bolt';
+        turretDamageType = 'fire';
+        turretSfx = 'fire';
+      }
       for (let i = 0; i < 2; i++) {
         this.turretCds[i] -= dt;
         if (this.turretCds[i] > 0) continue;
@@ -4374,16 +4365,17 @@ export class ExpeditionEngine {
             targetY: best.y,
             targetUnitId: best.id,
             kind: 'turret_bolt',
-            style: 'sunbolt',
-            damageType: 'pierce',
+            style: turretStyle,
+            damageType: turretDamageType,
             progress: 0,
             duration: Math.max(0.15, bestDist / 650),
             damage: turretDmg,
             slowFactor: 0,
             slowDuration: 0,
             splashRadius: 0,
+            burnDps: 0,
           });
-          soundEngine.playUnitAttack('crossbow', true);
+          soundEngine.playUnitAttack(turretSfx, true);
         }
       }
     }
@@ -7654,7 +7646,13 @@ export class ExpeditionEngine {
                   t.x,
                   t.y - 14,
                   p.splashRadius * 0.72,
-                  pStyle === 'boulder' ? '#d7ccc8' : pStyle === 'sunbolt' ? '#ffd54f' : '#ff9842',
+                  pStyle === 'boulder'
+                    ? '#d7ccc8'
+                    : pStyle === 'sunbolt'
+                    ? '#ffd54f'
+                    : pStyle === 'axe'
+                    ? '#ffe694'
+                    : '#ff9842',
                   10
                 );
                 for (let j = 0; j < oppUnits.length; j++) {
@@ -7663,17 +7661,16 @@ export class ExpeditionEngine {
                   if (Math.hypot(other.x - t.x, other.y - t.y) <= p.splashRadius) {
                     let okbX = 0;
                     let okbY = 0;
-                    if (
-                      p.attackerCardId === 'orc_bombardier' &&
-                      p.knockbackForce &&
-                      p.knockbackForce > 0
-                    ) {
+                    if (p.knockbackForce && p.knockbackForce > 0) {
                       const dx = other.x - t.x;
                       const dy = other.y - t.y;
                       const d = Math.max(1, Math.hypot(dx, dy));
                       const kbMag = p.knockbackForce / Math.max(0.7, other.mass);
                       okbX = (dx / d) * kbMag;
                       okbY = (dy / d) * kbMag;
+                    }
+                    if (p.knockbackY && p.knockbackY !== 0 && p.attackerCardId !== 'orc_bombardier') {
+                      okbY = Math.max(-180, okbY + p.knockbackY * 0.75);
                     }
                     this.damageUnit(
                       other,
@@ -8778,7 +8775,6 @@ export class ExpeditionEngine {
     this.drawArenaMechanicsOverlay(ctx);
     this.drawVfx(ctx);
     this.drawLaneWarnings(ctx);
-    this.drawClouds(ctx);
 
     ctx.restore();
   }
@@ -10922,7 +10918,19 @@ export class ExpeditionEngine {
         this.save.castleLevels.masons >= 4 ? 'tower_archer_lv3' : 'tower_archer_lv2';
       const fallbackKey =
         primaryKey === 'tower_archer_lv3' ? 'tower_archer_lv2' : 'tower_archer_lv3';
-      const tImg = spriteRegistry.get(primaryKey) ?? spriteRegistry.get(fallbackKey);
+      const factionTurretKey =
+        cmdFaction && cmdFaction !== 'crownward'
+          ? FACTION_TURRET_SPRITE_KEYS[cmdFaction]
+          : undefined;
+      const factionImg = factionTurretKey ? spriteRegistry.get(factionTurretKey) : undefined;
+      const primaryImg = spriteRegistry.get(primaryKey);
+      const fallbackImg = spriteRegistry.get(fallbackKey);
+      const tImg =
+        factionImg && factionImg.width > 0
+          ? factionImg
+          : primaryImg && primaryImg.width > 0
+          ? primaryImg
+          : fallbackImg;
       const aspect =
         tImg && tImg.width > 0 && tImg.height > 0 ? tImg.width / tImg.height : 1;
       const tw = Math.round(th * aspect);
@@ -10993,18 +11001,81 @@ export class ExpeditionEngine {
     ctx.stroke();
 
     const compactView = isCompactBattleViewport(this.viewportW, this.viewportH);
-    drawMonarchWithWeapon(ctx, {
-      gender: this.save.monarchGender,
-      kitId: this.save.equippedKit,
-      x: cmdX,
-      footY: cmdFootY,
-      drawSize: compactView ? Math.round(66 * 1.32) : 66,
-      facingLeft: this.monarchFacingLeft,
-      anim: { phase: 0, isMoving: false },
-      elapsed: this.elapsed,
-      attackProgress: this.monarchAttackAnim,
-      shadowScale: compactView ? 1.45 : 1.25,
-    });
+    const drawSize = compactView ? Math.round(66 * 1.32) : 66;
+    const shadowScale = compactView ? 1.45 : 1.25;
+
+    if (this.activeCommander === 'monarch') {
+      drawMonarchWithWeapon(ctx, {
+        gender: this.save.monarchGender,
+        kitId: this.save.equippedKit,
+        x: cmdX,
+        footY: cmdFootY,
+        drawSize,
+        facingLeft: this.monarchFacingLeft,
+        anim: { phase: 0, isMoving: false },
+        elapsed: this.elapsed,
+        attackProgress: this.monarchAttackAnim,
+        shadowScale,
+      });
+      return;
+    }
+
+    const cmdDef = COMMANDER_DEFS[this.activeCommander];
+    const readyKey = cmdDef?.readySpriteKey;
+    const readySprite = readyKey ? spriteRegistry.get(readyKey) : undefined;
+    if (readySprite && readySprite.width > 0 && readySprite.height > 0) {
+      const recoilStyle =
+        this.activeCommander === 'grimgut' || this.activeCommander === 'leos'
+          ? 'heavy'
+          : this.activeCommander === 'lyra'
+          ? 'longbow'
+          : this.activeCommander === 'oakheart' || this.activeCommander === 'tinkerspark'
+          ? 'crossbow'
+          : 'caster';
+      drawReadyCommanderSprite(ctx, readySprite, {
+        cacheKey: readyKey!,
+        x: cmdX,
+        footY: cmdFootY,
+        drawSize,
+        facingLeft: this.monarchFacingLeft,
+        elapsed: this.elapsed,
+        attackProgress: this.monarchAttackAnim,
+        shadowScale,
+        recoilStyle,
+      });
+      return;
+    }
+
+    // Fallback while standing ready sprite finishes loading
+    const portraitKey = cmdDef?.portraitSpriteKey;
+    const portraitImg = portraitKey ? spriteRegistry.get(portraitKey) : undefined;
+    ctx.fillStyle = 'rgba(26, 18, 12, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cmdX, cmdFootY, 13 * shadowScale, 5.5 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const cy = cmdFootY - drawSize * 0.42;
+    const r = drawSize * 0.34;
+    if (portraitImg && portraitImg.width > 0 && portraitImg.height > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cmdX, cy, r, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(portraitImg, cmdX - r, cy - r, r * 2, r * 2);
+      ctx.restore();
+      ctx.strokeStyle = '#ffd54f';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cmdX, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = cmdDef?.accentColor ?? '#ffd54f';
+      ctx.strokeStyle = '#22150f';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cmdX, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   private drawUnits(ctx: CanvasRenderingContext2D): void {
@@ -11773,6 +11844,68 @@ export class ExpeditionEngine {
         ctx.beginPath();
         ctx.arc(1, 0, 2.6, 0, Math.PI * 2);
         ctx.fill();
+      } else if (style === 'axe') {
+        // Spinning cel-shaded throwing axe with #22150f dark-brown ink outline
+        ctx.strokeStyle = 'rgba(235, 224, 196, 0.42)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-24, -3);
+        ctx.lineTo(-9, -1);
+        ctx.moveTo(-21, 4);
+        ctx.lineTo(-8, 2);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.rotate(this.elapsed * 14 + p.startX);
+
+        // Wooden haft + pommel cap
+        ctx.fillStyle = '#8c5832';
+        ctx.strokeStyle = '#22150f';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.roundRect(-2.5, -11, 5, 24, 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#635b57';
+        ctx.beginPath();
+        ctx.arc(0, 12, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Curved iron/steel crescent war-axe blade
+        ctx.fillStyle = '#9ca6b3';
+        ctx.strokeStyle = '#22150f';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(1, -9);
+        ctx.quadraticCurveTo(13, -13, 14, -1);
+        ctx.quadraticCurveTo(12, 8, 1, 4);
+        ctx.quadraticCurveTo(4, -2.5, 1, -9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Cel-shaded bright steel edge highlight
+        ctx.fillStyle = '#dbe4ee';
+        ctx.beginPath();
+        ctx.moveTo(8, -9.5);
+        ctx.quadraticCurveTo(12.5, -6, 12.2, 0.5);
+        ctx.quadraticCurveTo(10.5, 4.5, 7.5, 4.5);
+        ctx.quadraticCurveTo(9.8, -1, 8, -9.5);
+        ctx.closePath();
+        ctx.fill();
+
+        // Brass collar rivet
+        ctx.fillStyle = '#e5a93c';
+        ctx.strokeStyle = '#22150f';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, -3.5, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
       } else if (style === 'emerald_arrow') {
         // Sylvan emerald-fletched arrow
         ctx.strokeStyle = 'rgba(88, 240, 148, 0.5)';
@@ -12070,19 +12203,6 @@ export class ExpeditionEngine {
       ctx.fillText(w.label, x, y + 4);
       ctx.restore();
     }
-  }
-
-  private drawClouds(ctx: CanvasRenderingContext2D): void {
-    ctx.fillStyle = '#ffffff';
-    for (const c of this.clouds) {
-      // Avoid cloud blobs washing across the Enemy Gate HP bar & nameplate
-      if (c.y < 230 && c.x > 160 && c.x < 680) continue;
-      ctx.globalAlpha = c.alpha * 0.65;
-      ctx.beginPath();
-      ctx.ellipse(c.x, c.y, 76 * c.scale, 28 * c.scale, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
   }
 
   private drawHpBar(

@@ -615,16 +615,17 @@ export async function runHudAudioMobileProbes(ctx) {
     const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
 
     check(
-      castleHudSrc.includes('armory-stat-chips') &&
-        castleHudSrc.includes('armory-skill-badge') &&
-        castleHudSrc.includes('armory-blessing-preview') &&
-        castleHudSrc.includes('armory-stat-grid') &&
-        castleHudSrc.includes('>Damage<') &&
-        castleHudSrc.includes('>Range<') &&
-        castleHudSrc.includes('>Fire Rate<') &&
-        castleHudSrc.includes('>Keep HP<') &&
-        !castleHudSrc.includes('attackFlourishRef'),
-      'CastleHUD.tsx failed R3/R4 Armory stat chips, 4-tile info grid, or Option 4A non-recoil invariants'
+      !castleHudSrc.includes('heroesSubView') &&
+        !castleHudSrc.includes('armoryInfo') &&
+        !castleHudSrc.includes('armory-stat-chips') &&
+        !castleHudSrc.includes('armory-stat-grid') &&
+        !castleHudSrc.includes('attackFlourishRef') &&
+        castleHudSrc.includes('CommanderSpotlightPreview') &&
+        castleHudSrc.includes('hero-weapon-selector') &&
+        castleHudSrc.includes('hero-keep-attack-summary') &&
+        castleHudSrc.includes('commanders-blessings-section') &&
+        castleHudSrc.includes('spire-blessings-cta'),
+      'CastleHUD.tsx failed Pass 8 unified Commanders modal, inline Royal Weapon selector, or Arcane Blessings invariants'
     );
 
     check(
@@ -2284,29 +2285,41 @@ export async function runHudAudioMobileProbes(ctx) {
       }
     }
 
-    // 5. R3: 3-tier sprite preloading + Track 1 expanded boot unpack
+    // 5. Track 3: Citadel-only Tier 0 boot keys (24..28) + Tier 1 warmup keys
     const bootKeys = getBootCriticalKeys(createDefaultSave());
     check(
-      bootKeys.includes('bg_citadel_hub') &&
+      bootKeys.length >= 24 &&
+        bootKeys.length <= 28 &&
+        bootKeys.includes('bg_citadel_hub') &&
         bootKeys.includes('npc_sheep_walk') &&
         bootKeys.includes('npc_chicken_walk') &&
         bootKeys.includes('castle_keep_lv1') &&
         bootKeys.includes('castle_warcollege_lv1') &&
         bootKeys.includes('bldg_human_shrine') &&
         bootKeys.includes('icon_coins') &&
-        bootKeys.includes('icon_dawn_cross') &&
-        bootKeys.includes('thumb_elven_greatwood') &&
-        bootKeys.includes('thumb_wizard_ember_spire') &&
-        bootKeys.includes('gate_sylvan') &&
-        bootKeys.includes('gate_pyre') &&
-        bootKeys.includes('bg_elven_greatwood') &&
+        bootKeys.includes('cmd_monarch') &&
+        !bootKeys.includes('icon_dawn_cross') &&
+        !bootKeys.includes('thumb_elven_greatwood') &&
+        !bootKeys.includes('gate_sylvan') &&
+        !bootKeys.includes('bg_elven_greatwood') &&
         !bootKeys.includes('castle_forge_lv1') &&
         !bootKeys.includes('castle_treasury_lv1') &&
         !bootKeys.includes('castle_masons_lv1') &&
         !bootKeys.includes('castle_spire_lv1') &&
         !bootKeys.includes('bldg_orc_hut') &&
         !bootKeys.includes('bg_orc_war_marsh'),
-      `Tier 0 getBootCriticalKeys mismatch: included locked/non-primary keys or missed expanded boot-critical keys`
+      `Tier 0 getBootCriticalKeys mismatch: len=${bootKeys.length}, expected 24..28 Citadel Frame-1 assets only`
+    );
+    const tier1Keys = ctx.getTier1WarmupKeys(createDefaultSave());
+    check(
+      tier1Keys.includes('bg_elven_greatwood') &&
+        tier1Keys.includes('thumb_elven_greatwood') &&
+        tier1Keys.includes('thumb_wizard_ember_spire') &&
+        tier1Keys.includes('gate_sylvan') &&
+        tier1Keys.includes('icon_dawn_cross') &&
+        tier1Keys.includes('unit_guard_walk') &&
+        !tier1Keys.includes('bg_orc_war_marsh'),
+      'Tier 1 getTier1WarmupKeys mismatch: must include primary world, thumbs, all icons, and equipped deck sprites'
     );
     const world1Keys = getWorldSpriteKeys('elven_greatwood', createDefaultSave());
     check(

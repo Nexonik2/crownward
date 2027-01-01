@@ -224,11 +224,11 @@ async function main() {
         );
       }
       softAssert(
-        CARD_DEFS.elf_dancer.lv3Trait === '+18% Attack speed' &&
-          CARD_DEFS.elf_dancer.lv5Trait === '+18% Attack damage' &&
-          CARD_DEFS.wiz_sparks.lv5Trait === '+15% Attack damage' &&
-          CARD_DEFS.elf_archer.lv3Trait === '+25% Arrow damage',
-        'R2 trait copy updates for elf_dancer (+18%), wiz_sparks (+15%), and elf_archer (+25% Arrow damage) mismatch'
+        CARD_DEFS.elf_dancer.lv3Trait === '+18% Atk Speed' &&
+          CARD_DEFS.elf_dancer.lv5Trait === '+18% Damage' &&
+          CARD_DEFS.wiz_sparks.lv5Trait === '+15% Damage' &&
+          CARD_DEFS.elf_archer.lv3Trait === '+25% Damage',
+        'R2 trait copy updates for elf_dancer (+18%), wiz_sparks (+15%), and elf_archer (+25% Damage) mismatch'
       );
 
       const preBaseline = {
@@ -913,33 +913,24 @@ async function main() {
       softAssert(/ctx\.arc\(\s*bx\s*,\s*by\s*,\s*18\s*,/.test(castleSceneSrc), 'castleScene.ts must enlarge upgrade badge circle radius to 18');
       softAssert(/24\s*\/\s*cssZoom/.test(castleSceneSrc), 'castleScene.ts must enforce >= 44 CSS px hitbox floor (24 / cssZoom)');
 
-      // R2: Royal Armory Info Popups
-      softAssert(castleHudSrc.includes('btn-info-icon'), 'CastleHUD.tsx must include .btn-info-icon "i" info trigger buttons');
-      const infoBtnCss = getCssBlock('.btn.btn-icon.btn-info-icon');
-      softAssert(
-        /min-width:\s*44px/.test(infoBtnCss) && /min-height:\s*44px/.test(infoBtnCss),
-        '.btn-info-icon must have >= 44x44px min-width/min-height'
-      );
-
+      // R2: Unified Commanders Modal & Arcane Blessings (armoryInfo & heroesSubView retired in Pass 8)
       const armorySectionMatch = castleHudSrc.match(/modal === 'armory'[\s\S]*?(?=\{\/\* Cards & Deckbuilder Modal)/);
       const armorySection = armorySectionMatch ? armorySectionMatch[0] : '';
-      softAssert(Boolean(armorySection), 'Could not locate Heroes / Royal Armory modal block in CastleHUD.tsx');
-      const infoBackdropIdx = armorySection.indexOf('armory-info-backdrop');
-      const infoPopupIdx = armorySection.indexOf('armory-info-popup');
-      const modalCardCloseMatch = armorySection.match(/<\/div>\s*\{armoryInfo &&/);
-      const modalCardCloseIdx = modalCardCloseMatch ? armorySection.indexOf(modalCardCloseMatch[0]) : -1;
-      softAssert(infoBackdropIdx > 0 && infoPopupIdx > infoBackdropIdx, 'CastleHUD.tsx must render .armory-info-backdrop and .armory-info-popup');
+      softAssert(Boolean(armorySection), 'Could not locate Unified Commanders modal block in CastleHUD.tsx');
       softAssert(
-        modalCardCloseIdx > 0 && infoBackdropIdx > modalCardCloseIdx,
-        '.armory-info-backdrop must render outside .modal-card so scrolling never clips it'
+        !castleHudSrc.includes('armoryInfo') &&
+          !castleHudSrc.includes('heroesSubView') &&
+          !armorySection.includes('armory-info-backdrop') &&
+          !armorySection.includes('armory-info-popup'),
+        'CastleHUD.tsx must retire legacy armoryInfo popup and heroesSubView Armory split'
       );
       softAssert(
-        /className="armory-info-backdrop"[\s\S]{0,140}stopPropagation\(\)[\s\S]{0,80}setArmoryInfo\(null\)/.test(armorySection),
-        '.armory-info-backdrop onClick must call stopPropagation() so dismissing the info popup does not bubble to .modal-backdrop'
-      );
-      softAssert(
-        /e\.key !== 'Escape'[\s\S]{0,160}armoryInfo !== null[\s\S]{0,80}setArmoryInfo\(null\)/.test(castleHudSrc),
-        'CastleHUD.tsx must support Escape key dismissal of armoryInfo popup before closing modal'
+        armorySection.includes('CommanderSpotlightPreview') &&
+          armorySection.includes('hero-weapon-selector') &&
+          armorySection.includes('hero-keep-attack-summary') &&
+          armorySection.includes('commanders-blessings-section') &&
+          castleHudSrc.includes('spire-blessings-cta'),
+        'CastleHUD.tsx Commanders modal must include CommanderSpotlightPreview, inline hero-weapon-selector, keep-attack summary, and Arcane Blessings'
       );
 
       // R3: World Selection Cleanup & Differentiation
@@ -1055,38 +1046,25 @@ async function main() {
         'ExpeditionHUD.tsx must render .synergy-tooltip-popover for active synergy tier bonuses'
       );
 
-      // R3/R4 (Plan): Armory stat chips, skill badge, blessing previews, 440px 4-tile popup, and Option 4A swap transition
+      // R3/R4 (Plan): Unified Commanders spotlight, inline 3-button Royal Weapon selector, Keep auto-attack & Option 4A swap transition
       softAssert(
-        castleHudSrc.includes('armory-stat-chips') &&
-          castleHudSrc.includes('DMG {kit.attackDamage}') &&
-          castleHudSrc.includes('Range {kit.attackRange}') &&
-          castleHudSrc.includes('Keep +{kit.hpBonus} HP') &&
-          castleHudSrc.includes('armory-skill-badge'),
-        'CastleHUD.tsx Armory Weapon Kit cards must show inline DMG/Range/Keep +HP chips and compact skill badge'
-      );
-      softAssert(
-        castleHudSrc.includes('armory-blessing-preview') && castleHudSrc.includes('BLESSING_CARD_PREVIEWS'),
-        'CastleHUD.tsx Armory Blessing cards must show 1-line effect previews'
-      );
-      softAssert(
-        castleHudSrc.includes('armory-stat-grid') &&
-          castleHudSrc.includes('>Damage<') &&
-          castleHudSrc.includes('>Range<') &&
-          castleHudSrc.includes('>Fire Rate<') &&
-          castleHudSrc.includes('>Keep HP<'),
-        'CastleHUD.tsx .armory-info-popup must render 4-tile stat grid (Damage, Range, Fire Rate, Keep HP)'
-      );
-      const armoryPopupCss = getCssBlock('.armory-info-popup');
-      softAssert(
-        /max-width:\s*440px\s*;/.test(armoryPopupCss),
-        'src/styles.css .armory-info-popup must define max-width: 440px'
+        castleHudSrc.includes('hero-weapon-selector') &&
+          castleHudSrc.includes('hero-weapon-btn') &&
+          castleHudSrc.includes('hero-keep-attack-summary') &&
+          castleHudSrc.includes('blessings-section-panel') &&
+          !castleHudSrc.includes('armory-stat-chips') &&
+          !castleHudSrc.includes('armory-stat-grid') &&
+          !castleHudSrc.includes('Keep +{kit.hpBonus} HP') &&
+          !castleHudSrc.includes('Range {kit.attackRange}'),
+        'CastleHUD.tsx must replace legacy Armory stat chips/4-tile popup with inline Royal Weapon selector & Keep Auto-Attack summary'
       );
       softAssert(
         !castleHudSrc.includes('attackFlourishRef') &&
+          castleHudSrc.includes('drawReadyCommanderSprite') &&
           castleHudSrc.includes('dropOffsetY') &&
           castleHudSrc.includes('squashX') &&
           castleHudSrc.includes('squashY'),
-        'CastleHUD.tsx MonarchArmoryPreview must remove attackFlourishRef recoil and use Option 4A dropOffsetY/squashX/squashY'
+        'CastleHUD.tsx CommanderSpotlightPreview must use drawReadyCommanderSprite + Option 4A dropOffsetY/squashX/squashY without attackFlourishRef'
       );
     });
 
@@ -1218,7 +1196,7 @@ async function main() {
       );
 
       // Sprite count, world banner thumbs, deleted TD sprites absence, retained turret/bldg sprites, enemy towers, critters, and Battle Keep checks
-      softAssert(SPRITE_KEYS.length === 244, `Expected exact SPRITE_KEYS.length === 244, got ${SPRITE_KEYS.length}`);
+      softAssert(SPRITE_KEYS.length === 257, `Expected exact SPRITE_KEYS.length === 257, got ${SPRITE_KEYS.length}`);
       const { WORLD_THUMB_KEYS, getPrimaryBattlefrontId } = spritesMod;
       softAssert(
         typeof getPrimaryBattlefrontId === 'function' && Boolean(WORLD_THUMB_KEYS),
@@ -1476,10 +1454,12 @@ async function main() {
 
       softAssert(cssSrc.includes('.skill-cd-sweep') && cssSrc.includes('.skill-tooltip-popover') && cssSrc.includes('.skill-hint-pill'), 'src/styles.css must define Hero Skill #7 styles');
 
-      // Armory delegation copy & dynamic King / Queen skill name in CastleHUD.tsx Commanders/Armory modal
+      // Unified Commanders modal: King / Queen inline Royal Weapon delegation & dynamic kit skillName
       softAssert(
-        castleHudSrc.includes('King / Queen') && castleHudSrc.includes('Forge weapon from the Keep'),
-        'CastleHUD.tsx Armory must clarify King / Queen kit skill delegation'
+        castleHudSrc.includes("save.equippedCommander === 'monarch'") &&
+          castleHudSrc.includes('aria-label="Royal Weapon"') &&
+          castleHudSrc.includes('Forge Lv.'),
+        'CastleHUD.tsx Commanders spotlight must gate inline Royal Weapon selector to King / Queen'
       );
       softAssert(
         castleHudSrc.includes("activeCmd.id === 'monarch' ? equippedKit.skillName : activeCmd.activeName") &&
@@ -1501,6 +1481,7 @@ async function main() {
 
       const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
       const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+      const portraitsSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/Portraits.tsx'), 'utf8');
       const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
       const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
 
@@ -1509,16 +1490,16 @@ async function main() {
       softAssert(castleHudSrc.includes('Avg Mana:') && castleHudSrc.includes('avgMana.toFixed(1)'), 'CastleHUD.tsx must show Avg Mana inside Mini Deck Dock');
       softAssert(/className=\{`mini-deck-slot filled[\s\S]{0,650}onToggleDeckCard\(cid\)/.test(castleHudSrc), 'CastleHUD.tsx mini-deck-slot must support 1-tap unequip via onToggleDeckCard');
 
-      // .mini-deck-slot (56px mobile / 68px desktop) portrait-above-name layout
+      // .mini-deck-slot (62px mobile / 74px desktop) portrait-above-name layout
       softAssert(
-        /\.mini-deck-slot\s*\{[^}]*height:\s*56px\s*;/.test(cssSrc) &&
-          /@media\s*\(\s*min-width:\s*720px\s*\)\s*\{[\s\S]{0,200}\.mini-deck-slot\s*\{[^}]*height:\s*68px\s*;/.test(cssSrc),
-        'src/styles.css .mini-deck-slot must be 56px mobile and 68px desktop (>= 720px)'
+        /\.mini-deck-slot\s*\{[^}]*height:\s*62px\s*;/.test(cssSrc) &&
+          /@media\s*\(\s*min-width:\s*720px\s*\)\s*\{[\s\S]{0,200}\.mini-deck-slot\s*\{[^}]*height:\s*74px\s*;/.test(cssSrc),
+        'src/styles.css .mini-deck-slot must be 62px mobile and 74px desktop (>= 720px)'
       );
       softAssert(
-        /\.mini-deck-portrait\s*\{[^}]*width:\s*32px\s*;[^}]*height:\s*32px\s*;[^}]*aspect-ratio:\s*1\s*\/\s*1\s*;/.test(cssSrc) &&
-          /@media\s*\(\s*min-width:\s*720px\s*\)\s*\{[\s\S]{0,260}\.mini-deck-portrait\s*\{[^}]*width:\s*42px\s*;[^}]*height:\s*42px\s*;/.test(cssSrc),
-        'src/styles.css .mini-deck-portrait must be 32x32 mobile and 42x42 desktop with 1/1 aspect-ratio'
+        /\.mini-deck-portrait\s*\{[^}]*width:\s*36px\s*;[^}]*height:\s*36px\s*;[^}]*aspect-ratio:\s*1\s*\/\s*1\s*;/.test(cssSrc) &&
+          /@media\s*\(\s*min-width:\s*720px\s*\)\s*\{[\s\S]{0,260}\.mini-deck-portrait\s*\{[^}]*width:\s*46px\s*;[^}]*height:\s*46px\s*;/.test(cssSrc),
+        'src/styles.css .mini-deck-portrait must be 36x36 mobile and 46x46 desktop with 1/1 aspect-ratio'
       );
       softAssert(
         /\.mini-deck-name\s*\{[^}]*position:\s*static\s*;/.test(cssSrc),
@@ -1529,10 +1510,14 @@ async function main() {
         'CastleHUD.tsx .mini-deck-slot must render .mini-deck-portrait above .mini-deck-name'
       );
 
-      // CardPortrait 1:1 aspect ratio across all branches + fluid square containers
-      const cardPortraitMatch = expHudSrc.match(/export const CardPortrait[\s\S]*?(?=\ninterface ExpeditionHUDProps)/);
+      // CardPortrait 1:1 aspect ratio across all branches in Portraits.tsx (re-exported by ExpeditionHUD.tsx) + fluid square containers
+      const cardPortraitMatch = portraitsSrc.match(/export const CardPortrait[\s\S]*$/);
       const cardPortraitSrc = cardPortraitMatch ? cardPortraitMatch[0] : '';
-      softAssert(Boolean(cardPortraitSrc), 'Could not locate CardPortrait in ExpeditionHUD.tsx');
+      softAssert(Boolean(cardPortraitSrc), 'Could not locate CardPortrait in Portraits.tsx');
+      softAssert(
+        expHudSrc.includes("from './Portraits'"),
+        'ExpeditionHUD.tsx must import CardPortrait & CommanderPortrait from ./Portraits'
+      );
       const aspectRatioCount = (cardPortraitSrc.match(/aspectRatio:\s*['"]1\s*\/\s*1['"]/g) ?? []).length;
       softAssert(
         aspectRatioCount >= 5,
@@ -1546,19 +1531,19 @@ async function main() {
         );
       }
 
-      // Track 3: Removed .hall-strip & hallStripExpanded; replaced with Heroes/Armory split & dock synergy popover
+      // Unified Commanders modal & dock synergy popover (heroesSubView retired in Pass 8)
       softAssert(
         !castleHudSrc.includes('hall-strip') && !castleHudSrc.includes('hallStripExpanded'),
         'CastleHUD.tsx must remove legacy collapsible .hall-strip / hallStripExpanded'
       );
       softAssert(
-        castleHudSrc.includes('heroesSubView') &&
+        !castleHudSrc.includes('heroesSubView') &&
+          !castleHudSrc.includes('btn-back-heroes') &&
           castleHudSrc.includes('hero-spotlight-card') &&
           castleHudSrc.includes('heroes-roster-grid') &&
-          castleHudSrc.includes('btn-back-heroes') &&
           castleHudSrc.includes('deck-hero-jump-btn') &&
           castleHudSrc.includes('dock-synergy-popover'),
-        'CastleHUD.tsx must implement Heroes/Armory split, .deck-hero-jump-btn, and .dock-synergy-popover'
+        'CastleHUD.tsx must implement unified Commanders modal, .hero-spotlight-card, .heroes-roster-grid, .deck-hero-jump-btn, and .dock-synergy-popover'
       );
 
       // 7 primary filter tabs (All, In Deck, 5 Factions)
@@ -1597,16 +1582,16 @@ async function main() {
         softAssert(cnt >= 1, `Role '${role}' must cover >= 1 card (got ${cnt})`);
       }
 
-      // Simple mode: 76-84px portrait button, 28x28 info chip, no .shop-card-faction-dot, inline faction only on All/In Deck, .btn-info-icon >= 44x44
+      // Simple mode: 96-110px portrait button, 28x28 info chip, no .shop-card-faction-dot, inline faction only on All/In Deck, .btn-info-icon >= 44x44
       softAssert(castleHudSrc.includes("useState<CardViewMode>('simple')"), 'CastleHUD.tsx viewMode must default to simple');
       softAssert(
-        /\.shop-card-portrait-btn\s*\{[^}]*width:\s*76px\s*;[^}]*height:\s*76px\s*;/.test(cssSrc) &&
-          /@media\s*\(\s*min-width:\s*720px\s*\)\s*\{[\s\S]{0,200}\.shop-card-portrait-btn\s*\{[^}]*width:\s*84px\s*;[^}]*height:\s*84px\s*;/.test(cssSrc),
-        'src/styles.css .shop-card-portrait-btn must be 76x76 mobile and 84x84 desktop'
+        /\.shop-card-portrait-btn\s*\{[^}]*width:\s*96px\s*;[^}]*height:\s*96px\s*;/.test(cssSrc) &&
+          /@media\s*\(\s*min-width:\s*720px\s*\)\s*\{[\s\S]{0,200}\.shop-card-portrait-btn\s*\{[^}]*width:\s*110px\s*;[^}]*height:\s*110px\s*;/.test(cssSrc),
+        'src/styles.css .shop-card-portrait-btn must be 96x96 mobile and 110x110 desktop'
       );
       softAssert(
-        /className="shop-card-portrait-btn"[\s\S]{0,250}setCardInfoId\(cardId\)[\s\S]{0,250}<CardPortrait cardId=\{cardId\} size=\{84\} fluid(?:\s+awakened=\{[^}]+\})?\s*\/>/.test(castleHudSrc),
-        'CastleHUD.tsx Simple mode must render 84px fluid CardPortrait inside clickable .shop-card-portrait-btn'
+        /className="shop-card-portrait-btn"[\s\S]{0,250}setCardInfoId\(cardId\)[\s\S]{0,250}<CardPortrait cardId=\{cardId\} size=\{110\} fluid(?:\s+awakened=\{[^}]+\})?\s*\/>/.test(castleHudSrc),
+        'CastleHUD.tsx Simple mode must render 110px fluid CardPortrait inside clickable .shop-card-portrait-btn'
       );
       softAssert(
         /\.shop-card-info-chip\s*\{[^}]*width:\s*28px\s*;[^}]*height:\s*28px\s*;/.test(cssSrc) &&
@@ -1718,9 +1703,8 @@ async function main() {
           castleHudSrc.includes('renderHighlightedDecreeDesc(activeSkillDesc)') &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(cmd.passiveDesc)') &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(cmdActiveDesc)') &&
-          castleHudSrc.includes('renderHighlightedDecreeDesc(kit.skillDesc)') &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(b.desc)'),
-        'CastleHUD.tsx must pass faction, commander, weapon kit, and blessing descriptions through renderHighlightedDecreeDesc'
+        'CastleHUD.tsx must pass faction, commander, active kit skill, and blessing descriptions through renderHighlightedDecreeDesc'
       );
       softAssert(
         expHudSrc.includes('renderHighlightedDecreeDesc(hud.skill1Desc)'),
@@ -2324,6 +2308,9 @@ async function main() {
         WORLD_THUMB_KEYS,
         getPrimaryBattlefrontId,
         getBootCriticalKeys,
+        getBootCanvasKeys,
+        getBootDomKeys,
+        getTier1WarmupKeys,
         spriteRegistry,
       } = spritesMod;
       const {
@@ -2348,17 +2335,24 @@ async function main() {
       const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
       const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
       const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+      const portraitsSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/Portraits.tsx'), 'utf8');
       const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
 
       // Track 1: Sprites, IdleAssetUnpacker, async prewarming, fast 4-SFX audio boot prefetch, .scene-fade-overlay
-      softAssert(SPRITE_KEYS.length === 244, `SPRITE_KEYS.length expected 244, got ${SPRITE_KEYS.length}`);
+      softAssert(SPRITE_KEYS.length === 257, `SPRITE_KEYS.length expected 257, got ${SPRITE_KEYS.length}`);
       softAssert(
         typeof spriteRegistry.enqueueIdlePreload === 'function' &&
           typeof spriteRegistry.setIdlePreloadPaused === 'function',
         'SpriteRegistry must expose IdleAssetUnpacker methods enqueueIdlePreload & setIdlePreloadPaused'
       );
-      const bootIcons = getBootCriticalKeys(createDefaultSave()).filter((k) => k.startsWith('icon_'));
-      softAssert(bootIcons.length === 48, `getBootCriticalKeys must include all 48 UI icons, got ${bootIcons.length}`);
+      const bootCritical = getBootCriticalKeys(createDefaultSave());
+      const bootIcons = bootCritical.filter((k) => k.startsWith('icon_'));
+      const tier1Icons = getTier1WarmupKeys(createDefaultSave()).filter((k) => k.startsWith('icon_'));
+      softAssert(
+        bootCritical.length >= 24 && bootCritical.length <= 28 && bootIcons.length >= 16 && bootIcons.length <= 20,
+        `getBootCriticalKeys(default) must stay within 24..28 Citadel keys (got ${bootCritical.length}, icons=${bootIcons.length})`
+      );
+      softAssert(tier1Icons.length === 48, `getTier1WarmupKeys must include all 48 UI icons, got ${tier1Icons.length}`);
 
       const defaultSave = createDefaultSave();
       softAssert(getPrimaryBattlefrontId(defaultSave) === 'elven_greatwood', 'Default primary battlefront must be elven_greatwood');
@@ -2397,14 +2391,17 @@ async function main() {
       softAssert(
         appSrc.includes('scene-fade-overlay') &&
           appSrc.includes('sceneFadeVisible') &&
+          appSrc.includes('getBootCanvasKeys') &&
+          appSrc.includes('getBootDomKeys') &&
+          appSrc.includes('getTier1WarmupKeys') &&
+          appSrc.includes('preloadAudioForBoot') &&
           appSrc.includes('startPostBootIdlePreload') &&
           appSrc.includes('Loading Citadel & Troops...') &&
-          appSrc.includes('Tuning Royal Audio...') &&
           appSrc.includes('Forging Shields & Shadows...') &&
           appSrc.includes('Opening Citadel Gates...') &&
           appSrc.includes('enqueueIdlePreload') &&
           appSrc.includes('setIdlePreloadPaused'),
-        'App.tsx must wire .scene-fade-overlay, startPostBootIdlePreload, multi-stage boot labels, and idle unpacker pause/enqueue'
+        'App.tsx must wire .scene-fade-overlay, parallel Citadel boot keys, post-boot Tier 1 warmup, and idle unpacker pause/enqueue'
       );
       softAssert(
         castleHudSrc.includes('WORLD_THUMB_KEYS[expId]') &&
@@ -2474,9 +2471,9 @@ async function main() {
           cssSrc.includes('.shop-card-equipped-badge') &&
           !/\.shop-card\.in-deck\s*\{[^}]*border-color:\s*rgba\(\s*82\s*,\s*169/.test(cssSrc) &&
           expHudSrc.includes('perk-faction-chip') &&
-          expHudSrc.includes('showFactionCrest') &&
-          expHudSrc.includes('showFactionFrame'),
-        'styles.css & ExpeditionHUD.tsx must define faction frames, equipped check badge, no blue border overwrite, and decree header faction chip'
+          portraitsSrc.includes('showFactionCrest') &&
+          portraitsSrc.includes('showFactionFrame'),
+        'styles.css, Portraits.tsx & ExpeditionHUD.tsx must define faction frames, equipped check badge, no blue border overwrite, and decree header faction chip'
       );
 
       // Track 3: Heroes / Armory Split
@@ -2498,7 +2495,7 @@ async function main() {
           castleHudSrc.includes('shop-card-count-badge') &&
           castleHudSrc.includes('shop-card-upgrade-pip') &&
           castleHudSrc.includes('card-upgrade-table') &&
-          castleHudSrc.includes('★★★★★ MAX LEVEL') &&
+          castleHudSrc.includes('★★★★★ MAX') &&
           castleHudSrc.includes('Unlocks Next!'),
         'CastleHUD.tsx must implement getCardRoleIcon, royal_cleric Heal/HPS, combined squad stats, 5-star pips, portrait ×N, ↑ pip, and 2-col upgrade sheet'
       );
@@ -2695,6 +2692,7 @@ async function main() {
       const castleSceneSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/castleScene.ts'), 'utf8');
       const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
       const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+      const portraitsSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/Portraits.tsx'), 'utf8');
       const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
       const cssSrc = await fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8');
 
@@ -2928,16 +2926,16 @@ async function main() {
         FACTION_MASTERY_DEFS,
         getCardUpgradeCostWithDiscount,
       } = dataMod;
-      const { SPRITE_KEYS, getBootCriticalKeys } = spritesMod;
+      const { SPRITE_KEYS, getBootCriticalKeys, getTier1WarmupKeys } = spritesMod;
 
       const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
       const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
       const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
 
-      // 1. 40 cards & 244 sprites
+      // 1. 40 cards & 257 sprites
       softAssert(ALL_CARD_IDS.length === 40, `ALL_CARD_IDS.length expected 40, got ${ALL_CARD_IDS.length}`);
       softAssert(Object.keys(CARD_DEFS).length === 40, `CARD_DEFS expected 40 entries, got ${Object.keys(CARD_DEFS).length}`);
-      softAssert(SPRITE_KEYS.length === 244, `SPRITE_KEYS.length expected 244, got ${SPRITE_KEYS.length}`);
+      softAssert(SPRITE_KEYS.length === 257, `SPRITE_KEYS.length expected 257, got ${SPRITE_KEYS.length}`);
       softAssert(!engineSrc.includes('getFactionMasteryStatMult'), 'expeditionEngine.ts must completely remove getFactionMasteryStatMult');
 
       // 2. 10 Prestige .webp sprites: dimensions, frame alpha, 0 magenta, 0 VP8L, 0 in getBootCriticalKeys
@@ -3218,7 +3216,7 @@ async function main() {
           /\[data-layout='compact-square'\][\s\S]{0,120}--btn-lip:\s*2px;/.test(cssSrc) &&
           /@media\s*\(max-height:\s*540px\)[\s\S]{0,120}--btn-lip:\s*2px;/.test(cssSrc) &&
           cssSrc.includes('ctaSheenSweep') &&
-          reducedMotionTail.includes('.hero-armory-cta:not(:disabled)::after') &&
+          reducedMotionTail.includes('.castle-actions-dock .btn-primary:not(:disabled)::after') &&
           reducedMotionTail.includes('animation: none;'),
         'styles.css must define 3px --btn-lip, 2px landscape/compact/short overrides, and prefers-reduced-motion sheen gate'
       );
@@ -3241,7 +3239,7 @@ async function main() {
       softAssert(typeof getBattleKeepDrawBox === 'function' && getBattleKeepDrawBox(1).drawW === 224, 'getBattleKeepDrawBox(1).drawW expected 224');
       softAssert(typeof getCommanderAnchorPos === 'function', 'getCommanderAnchorPos must be exported');
       softAssert(
-        animSrc.includes("export type AttackAnimStyle = 'melee' | 'ranged' | 'siege' | 'caster'") &&
+        animSrc.includes("export type AttackAnimStyle = 'melee' | 'ranged' | 'siege' | 'caster' | 'recoil'") &&
           typeof drawAnimatedAttackSprite === 'function',
         'animator.ts must export AttackAnimStyle and drawAnimatedAttackSprite'
       );
@@ -3326,7 +3324,7 @@ async function main() {
         getCardAspectChoice,
         getEffectiveCardDisplay,
       } = dataMod;
-      const { SPRITE_KEYS, getBootCriticalKeys } = spritesMod;
+      const { SPRITE_KEYS, getBootCriticalKeys, getTier1WarmupKeys } = spritesMod;
 
       const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
       const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
@@ -3468,12 +3466,18 @@ async function main() {
         defaultBootKeys.every((k) => !k.startsWith('asc_')),
         `getBootCriticalKeys(createDefaultSave()) must exclude all asc_* sprites, found: ${defaultBootKeys.filter((k) => k.startsWith('asc_')).join(', ')}`
       );
+      svAwkTest.equippedDeck = ['sun_knight', 'guard', 'squire_trio', 'royal_cleric', 'arrow_rain'];
       const awakenedBootKeys = new Set(getBootCriticalKeys(svAwkTest));
       softAssert(
-        awakenedBootKeys.has('asc_paladin_walk') &&
-          awakenedBootKeys.has('asc_paladin_attack') &&
-          !awakenedBootKeys.has('asc_starleaf_walk'),
-        'getBootCriticalKeys(save) must include asc_* sprites strictly for awakenedCards'
+        !awakenedBootKeys.has('asc_paladin_walk') && !awakenedBootKeys.has('asc_paladin_attack'),
+        'getBootCriticalKeys(save) must remain Citadel-only and exclude asc_* sprites'
+      );
+      const awakenedTier1Keys = new Set(getTier1WarmupKeys(svAwkTest));
+      softAssert(
+        awakenedTier1Keys.has('asc_paladin_walk') &&
+          awakenedTier1Keys.has('asc_paladin_attack') &&
+          !awakenedTier1Keys.has('asc_starleaf_walk'),
+        'getTier1WarmupKeys(save) must include asc_* sprites strictly for awakenedCards'
       );
 
       // 3. All 10 public/sprites/asc_*.webp: walk 768x128, attack 768x192, 0 VP8L, 0 strict/soft magenta leaks
@@ -3580,6 +3584,163 @@ async function main() {
           migBad.cardAspectChoice.bogus === undefined,
         `parseAndMigrateSave awakenedCards/cardAspectChoice sanitization mismatch: ${JSON.stringify({ awakenedCards: migBad.awakenedCards, cardAspectChoice: migBad.cardAspectChoice })}`
       );
+    });
+
+    // -------------------------------------------------------------------------
+    // 21. Pass 8 Verification (13 Sprites, 9 Keep Attacks, Faction Turrets,
+    //     Unified Commanders Modal & Track 3 Boot/Code-Splitting)
+    // -------------------------------------------------------------------------
+    await runSuite('21. Pass 8 Verification (13 Sprites, 9 Keep Attacks, Faction Turrets, Unified Commanders & Boot Split)', async () => {
+      const saveMod = await vite.ssrLoadModule('/src/game/saveSchema.ts');
+      const dataMod = await vite.ssrLoadModule('/src/game/data.ts');
+      const spritesMod = await vite.ssrLoadModule('/src/game/sprites.ts');
+      const audioMod = await vite.ssrLoadModule('/src/game/audio.ts');
+      const monarchRenMod = await vite.ssrLoadModule('/src/game/monarchRenderer.ts');
+
+      const { ALL_COMMANDER_IDS, createDefaultSave } = saveMod;
+      const { COMMANDER_DEFS, ROYAL_KITS, CASTLE_BUILDINGS } = dataMod;
+      const {
+        SPRITE_KEYS,
+        FACTION_TURRET_SPRITE_KEYS,
+        getBootCriticalKeys,
+        getBootCanvasKeys,
+        getBootDomKeys,
+        getTier1WarmupKeys,
+      } = spritesMod;
+      const { BOOT_CORE_SFX_KEYS } = audioMod;
+
+      const htmlSrc = await fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8');
+      const appSrc = await fs.readFile(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+      const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+      const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+      const portraitsSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/Portraits.tsx'), 'utf8');
+      const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+      const prewarmSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/arenaPrewarm.ts'), 'utf8');
+      const studioSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/AssetStudio.tsx'), 'utf8');
+
+      // 1. 13 New Sprites (9 cmd_*_ready + 4 tower_turret_*)
+      softAssert(SPRITE_KEYS.length === 257, `SPRITE_KEYS.length expected 257, got ${SPRITE_KEYS.length}`);
+      const newSpriteKeys = [
+        ...ALL_COMMANDER_IDS.filter((id) => id !== 'monarch').map((id) => `cmd_${id}_ready`),
+        'tower_turret_sylvan',
+        'tower_turret_solar',
+        'tower_turret_orcs',
+        'tower_turret_pyre',
+      ];
+      for (const sk of newSpriteKeys) {
+        softAssert(SPRITE_KEYS.includes(sk), `SPRITE_KEYS missing ${sk}`);
+        const pubPath = path.join(ROOT_DIR, 'public/sprites', `${sk}.webp`);
+        const arcPath = path.join(ROOT_DIR, 'asset-archive/sprites', `${sk}.webp`);
+        const pubBuf = await fs.readFile(pubPath).catch(() => null);
+        const arcBuf = await fs.readFile(arcPath).catch(() => null);
+        if (!softAssert(Boolean(pubBuf && pubBuf.length > 0), `Missing public/sprites/${sk}.webp`)) continue;
+        softAssert(Boolean(arcBuf && arcBuf.length > 0), `Missing asset-archive/sprites/${sk}.webp`);
+        softAssert(!pubBuf.includes(Buffer.from('VP8L')), `${sk}.webp must not contain VP8L lossless chunk`);
+        const { data, info } = await sharp(pubBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        softAssert(info.width === 256 && info.height === 256, `${sk}.webp expected 256x256, got ${info.width}x${info.height}`);
+        let strictMag = 0;
+        let softPink = 0;
+        let lowerOpaque = 0;
+        const lowerStart = Math.floor(info.height * 0.72);
+        for (let y = 0; y < info.height; y++) {
+          for (let x = 0; x < info.width; x++) {
+            const p = (y * info.width + x) * 4;
+            const r = data[p];
+            const g = data[p + 1];
+            const b = data[p + 2];
+            const a = data[p + 3];
+            if (a > 20 && y >= lowerStart) lowerOpaque++;
+            if (a > 10 && r > 100 && b > 100 && g < Math.min(r, b) - 35) strictMag++;
+            if (a > 10 && (a < 235 || r > 130) && r > 90 && b > 90 && g < Math.min(r, b) - 18) softPink++;
+          }
+        }
+        softAssert(lowerOpaque >= 40, `${sk}.webp lower 28% opaque count too low (${lowerOpaque})`);
+        softAssert(strictMag === 0 && softPink === 0, `${sk}.webp leaked magenta/pink (strict=${strictMag}, softPink=${softPink})`);
+      }
+
+      // 2. 9 Signature Keep Attacks, Retired ROYAL_KITS Dead Fields & Faction Turrets
+      softAssert(
+        COMMANDER_DEFS.monarch.readySpriteKey === undefined && COMMANDER_DEFS.monarch.keepAttack === undefined,
+        'COMMANDER_DEFS.monarch must omit readySpriteKey and keepAttack'
+      );
+      for (const cid of ALL_COMMANDER_IDS.filter((id) => id !== 'monarch')) {
+        const cdef = COMMANDER_DEFS[cid];
+        softAssert(
+          cdef.readySpriteKey === `cmd_${cid}_ready` && Boolean(cdef.keepAttack),
+          `COMMANDER_DEFS.${cid} must define readySpriteKey and keepAttack`
+        );
+      }
+      for (const [kid, kdef] of Object.entries(ROYAL_KITS)) {
+        softAssert(
+          !('hpBonus' in kdef) && !('moveSpeed' in kdef) && !('attackRange' in kdef),
+          `ROYAL_KITS.${kid} must not define retired hpBonus/moveSpeed/attackRange`
+        );
+      }
+      softAssert(
+        CASTLE_BUILDINGS.forge.shortRole === 'Commander Damage & Royal Weapons' &&
+          typeof monarchRenMod.drawReadyCommanderSprite === 'function',
+        'Royal Forge shortRole & drawReadyCommanderSprite export mismatch'
+      );
+      softAssert(
+        engineSrc.includes('FACTION_TURRET_SPRITE_KEYS[cmdFaction]') &&
+          engineSrc.includes('drawReadyCommanderSprite(ctx, readySprite') &&
+          engineSrc.includes("style === 'axe'"),
+        'expeditionEngine.ts must render faction turrets, Commander standing sprites, and axe projectiles'
+      );
+
+      // 3. Retired Armory + Unified Commanders Modal + Arcane Blessings
+      softAssert(
+        !castleHudSrc.includes('heroesSubView') &&
+          !castleHudSrc.includes('armoryInfo') &&
+          castleHudSrc.includes('CommanderSpotlightPreview') &&
+          castleHudSrc.includes('hero-weapon-selector') &&
+          castleHudSrc.includes('commanders-blessings-section') &&
+          castleHudSrc.includes('Manage Arcane Blessings') &&
+          studioSrc.includes('drawReadyCommanderSprite') &&
+          studioSrc.includes('FACTION_TURRET_SPRITE_KEYS'),
+        'CastleHUD.tsx & AssetStudio.tsx Pass 8 UI/Preview wiring mismatch'
+      );
+
+      // 4. Track 3 Boot Speedup & Code-Splitting
+      const preIdx = htmlSrc.indexOf('https://www.youtube.com');
+      const sdkIdx = htmlSrc.indexOf('https://www.youtube.com/game_api/v1');
+      softAssert(
+        preIdx > 0 && sdkIdx > preIdx && htmlSrc.includes('rel="preconnect"'),
+        'index.html must include preconnect to https://www.youtube.com before YT Playables SDK script'
+      );
+      const defSave = createDefaultSave();
+      const bootKeys = getBootCriticalKeys(defSave);
+      softAssert(
+        bootKeys.length >= 24 &&
+          bootKeys.length <= 28 &&
+          getBootCanvasKeys(defSave).length + getBootDomKeys(defSave).length >= bootKeys.length &&
+          getTier1WarmupKeys(defSave).includes('bg_elven_greatwood') &&
+          BOOT_CORE_SFX_KEYS.length === 4,
+        `Track 3 boot budget mismatch: boot=${bootKeys.length}, sfx=${BOOT_CORE_SFX_KEYS.length}`
+      );
+      const staticEngineImportRe = /^\s*import\s+(?!type\b)[^;]*expeditionEngine/m;
+      softAssert(
+        !staticEngineImportRe.test(appSrc) &&
+          !staticEngineImportRe.test(expHudSrc) &&
+          appSrc.includes("import('./game/expeditionEngine')") &&
+          appSrc.includes("import('./ui/ExpeditionHUD')") &&
+          portraitsSrc.includes('export const CardPortrait') &&
+          prewarmSrc.includes('export function collectArenaOutlineSpecs'),
+        'Track 3 code-splitting extraction & import-type guard failed'
+      );
+      const distAssets = await fs.readdir(path.join(ROOT_DIR, 'dist/assets')).catch(() => []);
+      if (softAssert(distAssets.length > 0, 'dist/assets/ must exist after npm run build')) {
+        const entryJs = distAssets.find((f) => /^index-.*\.js$/.test(f));
+        const engineChunk = distAssets.find((f) => /^expeditionEngine-.*\.js$/.test(f));
+        const hudChunk = distAssets.find((f) => /^ExpeditionHUD-.*\.js$/.test(f));
+        const studioChunk = distAssets.find((f) => /AssetStudio/i.test(f));
+        softAssert(Boolean(entryJs && engineChunk && hudChunk), `Missing split chunks in dist/assets/: ${JSON.stringify(distAssets)}`);
+        softAssert(!studioChunk, `AssetStudio chunk leaked into dist/assets/: ${studioChunk}`);
+        if (entryJs) {
+          const stat = await fs.stat(path.join(ROOT_DIR, 'dist/assets', entryJs));
+          softAssert(stat.size < 780_000, `Entry JS (${stat.size} bytes) must be significantly smaller than 904,509-byte baseline`);
+        }
+      }
     });
   } finally {
     await vite.close();

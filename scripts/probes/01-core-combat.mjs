@@ -1249,8 +1249,8 @@ export async function runCoreCombatProbes(ctx) {
       `parseAndMigrateSave must cap activeRun.waveNumber 150 -> 100, got ${cappedRun.activeRun?.waveNumber}`
     );
 
-    // R3: Battle Keep sprites, SPRITE_KEYS (244), 4 world thumbs, deleted TD sprites, retained turrets & anchors, Prestige sheets lazy-loaded
-    check(SPRITE_KEYS.length === 244, `Expected exact SPRITE_KEYS.length === 244, got ${SPRITE_KEYS.length}`);
+    // R3: Battle Keep sprites, SPRITE_KEYS (257), 4 world thumbs, deleted TD sprites, retained turrets & anchors, Prestige sheets lazy-loaded
+    check(SPRITE_KEYS.length === 257, `Expected exact SPRITE_KEYS.length === 257, got ${SPRITE_KEYS.length}`);
     const defaultBootSet = new Set(getBootCriticalKeys(createDefaultSave()));
     for (const pKey of [
       'unit_arbalest_walk',

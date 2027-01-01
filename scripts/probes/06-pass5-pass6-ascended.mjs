@@ -38,6 +38,8 @@ export async function runPass5Pass6AscendedProbes(ctx) {
     getBootCriticalKeys,
     drawAnimatedWalkSprite,
     drawAnimatedAttackSprite,
+    getOutlinedStaticSprite,
+    CastleDioramaEngine,
   } = ctx;
 
   // =======================================================================
@@ -1115,7 +1117,7 @@ export async function runPass5Pass6AscendedProbes(ctx) {
     check(canAwakenCard('sun_knight', sv).eligible === true, 'canAwakenCard must succeed when all gates are met');
     check(CARD_AWAKENING_COST.coins === 600 && CARD_AWAKENING_COST.wood === 220 && CARD_AWAKENING_COST.stone === 220 && CARD_AWAKENING_COST.gems === 12, 'CARD_AWAKENING_COST mismatch');
 
-    // 3. getBootCriticalKeys gating of asc_* & free A/B aspect swapping
+    // 3. getBootCriticalKeys / getTier1WarmupKeys gating of asc_* & free A/B aspect swapping
     const defaultBoot = getBootCriticalKeys(createDefaultSave());
     check(
       defaultBoot.every((k) => !k.startsWith('asc_')),
@@ -1123,12 +1125,18 @@ export async function runPass5Pass6AscendedProbes(ctx) {
     );
 
     sv.awakenedCards = ['sun_knight'];
+    sv.equippedDeck = ['sun_knight', 'guard', 'squire_trio', 'royal_cleric', 'arrow_rain'];
     const awakenedBoot = new Set(getBootCriticalKeys(sv));
     check(
-      awakenedBoot.has('asc_paladin_walk') &&
-        awakenedBoot.has('asc_paladin_attack') &&
-        !awakenedBoot.has('asc_starleaf_walk'),
-      'getBootCriticalKeys must include asc_* sprites only for awakenedCards'
+      !awakenedBoot.has('asc_paladin_walk') && !awakenedBoot.has('asc_paladin_attack'),
+      'getBootCriticalKeys must stay Citadel-only and exclude asc_* sprites'
+    );
+    const awakenedTier1 = new Set(ctx.getTier1WarmupKeys(sv));
+    check(
+      awakenedTier1.has('asc_paladin_walk') &&
+        awakenedTier1.has('asc_paladin_attack') &&
+        !awakenedTier1.has('asc_starleaf_walk'),
+      'getTier1WarmupKeys must include asc_* sprites strictly for awakenedCards'
     );
 
     check(getCardAspectChoice('sun_knight', sv) === 'A', 'Default aspect choice must be A');
@@ -2193,5 +2201,377 @@ export async function runPass5Pass6AscendedProbes(ctx) {
       soundEngine.playSpellWindup = savedWindup;
       engine.destroy();
     }
+  });
+
+  // =======================================================================
+  // Probe R64: Pass 7 UI, Royal Museum Gallery, Citadel Layering & Sprite/Recoil Polish
+  // =======================================================================
+  await runProbe('Probe R64: Pass 7 UI, Royal Museum, Citadel Layering & Sprite/Recoil Polish', async () => {
+    const [castleHudSrc, cssSrc, castleSceneSrc, engineSrc, animSrc] = await Promise.all([
+      fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8'),
+      fs.readFile(path.join(ROOT_DIR, 'src/styles.css'), 'utf8'),
+      fs.readFile(path.join(ROOT_DIR, 'src/game/castleScene.ts'), 'utf8'),
+      fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8'),
+      fs.readFile(path.join(ROOT_DIR, 'src/game/animator.ts'), 'utf8'),
+    ]);
+
+    // 1. Zero legacy card lv3Trait / lv5Trait copy across all 40 cards
+    const forbiddenTraitTokens = ['Armor reduction', 'Heavy Bolts', 'Mortar', 'Spawns 5'];
+    for (const [cid, def] of Object.entries(CARD_DEFS)) {
+      for (const field of ['lv3Trait', 'lv5Trait']) {
+        const val = String(def[field] ?? '');
+        check(val.length > 0, `${cid}.${field} must be non-empty`);
+        for (const tok of forbiddenTraitTokens) {
+          check(!val.includes(tok), `${cid}.${field} ("${val}") must not contain legacy phrase "${tok}"`);
+        }
+      }
+    }
+
+    // 2. CastleHUD.tsx & styles.css contracts (FactionManaBadge in mini-deck, Coins/Gems in header, Museum Gallery/Hidden Pity/Bottom Tabs, Stars)
+    const sliceBetween = (src, startMarker, endMarker) => {
+      const s = src.indexOf(startMarker);
+      if (s < 0) return '';
+      const e = src.indexOf(endMarker, s);
+      return e > s ? src.slice(s, e) : src.slice(s);
+    };
+
+    const miniSlotBlock = sliceBetween(castleHudSrc, 'mini-deck-slot filled', '</button>');
+    check(
+      miniSlotBlock.includes('mini-deck-mana-badge') &&
+        miniSlotBlock.includes('<FactionManaBadge') &&
+        !miniSlotBlock.includes('mini-deck-mana"') &&
+        !miniSlotBlock.includes('faction-crest-micro'),
+      'CastleHUD.tsx .mini-deck-slot.filled must use .mini-deck-mana-badge with <FactionManaBadge> and remove legacy .mini-deck-mana/.faction-crest-micro'
+    );
+
+    const deckHeaderMeta = sliceBetween(castleHudSrc, 'className="deck-header-meta"', 'className="modal-scroll-body"');
+    check(
+      deckHeaderMeta.includes('deck-header-resources') &&
+        deckHeaderMeta.includes('RESOURCE_META.coins') &&
+        deckHeaderMeta.includes('RESOURCE_META.gems') &&
+        deckHeaderMeta.includes('formatCompactNumber') &&
+        !deckHeaderMeta.includes('RESOURCE_META.wood') &&
+        !deckHeaderMeta.includes('RESOURCE_META.stone'),
+      'CastleHUD.tsx .deck-header-meta must display Coins & Gems (without Wood/Stone) using formatCompactNumber'
+    );
+
+    check(
+      !castleHudSrc.includes('museum-pity-pill') &&
+        !cssSrc.includes('museum-pity-pill') &&
+        /cleared\s*>=\s*50\s*&&\s*this\.relicPityCounter\s*>=\s*4/.test(engineSrc),
+      'UI must remove .museum-pity-pill while expeditionEngine.ts retains silent Wave 50+ 4-dry-boss pity'
+    );
+
+    const museumModalBlock = sliceBetween(castleHudSrc, 'className="modal-card museum-modal"', 'detailRelic &&');
+    const scrollIdx = museumModalBlock.indexOf('className="modal-scroll-body"');
+    const tabsIdx = museumModalBlock.indexOf('className="museum-tabs-bar"');
+    check(
+      scrollIdx > 0 && tabsIdx > scrollIdx && castleHudSrc.includes('selectedMuseumRelicId') && castleHudSrc.includes('selectedCodexPerkId'),
+      'CastleHUD.tsx must place .museum-tabs-bar after .modal-scroll-body and track selectedMuseumRelicId / selectedCodexPerkId'
+    );
+
+    check(
+      castleHudSrc.includes('<th>{level}★</th>') &&
+        castleHudSrc.includes('{!isMaxLevel && <th>{level + 1}★</th>}') &&
+        castleHudSrc.includes('★★★★★ MAX') &&
+        castleHudSrc.includes('<span>★★★: {def.lv3Trait}</span>') &&
+        castleHudSrc.includes('<span>★★★★★: {def.lv5Trait}</span>') &&
+        castleHudSrc.includes("'5★ ✓'") &&
+        castleHudSrc.includes('`Requires 5★ (Now ${level}★)`'),
+      'CastleHUD.tsx card detail milestones/table/awakening gate must use Stars (★)'
+    );
+
+    // 2b. Gate 2 UI fixes: unclipped pinned-footer & short-landscape Faction Hall frames, plus canAwakenCard Stars reason
+    check(
+      /\.armory-info-popup\.has-pinned-footer\s*\{[^}]*overflow:\s*visible\s*;/.test(cssSrc) &&
+        /\.popup-footer\s*\{[^}]*border-bottom-left-radius:\s*inherit\s*;[^}]*border-bottom-right-radius:\s*inherit\s*;/.test(cssSrc),
+      'styles.css .armory-info-popup.has-pinned-footer must use overflow: visible and .popup-footer must inherit bottom radii'
+    );
+    check(
+      /@media\s*\(\s*max-height:\s*540px\s*\)\s*\{[\s\S]*\.building-drawer\.faction-frame-orcs::before\s*\{[^}]*inset:\s*0\s*;[\s\S]*\.building-drawer\.faction-frame-sylvan::before\s*\{[^}]*top:\s*0\s*;[^}]*left:\s*0\s*;[^}]*right:\s*0\s*;[\s\S]*\.building-drawer\.faction-frame-sylvan::after\s*\{[^}]*bottom:\s*0\s*;[^}]*left:\s*0\s*;[^}]*right:\s*0\s*;/.test(cssSrc),
+      'styles.css @media (max-height: 540px) must reset .building-drawer.faction-frame-orcs::before and .building-drawer.faction-frame-sylvan::before/after offsets to 0'
+    );
+    {
+      const svAwkStar = createDefaultSave();
+      svAwkStar.unlockedCards.push('sun_knight');
+      svAwkStar.cardLevels.sun_knight = 4;
+      svAwkStar.ownedRelics = { [CARD_DEFS.sun_knight.ascended.pairedRelicId]: 1 };
+      svAwkStar.resources = { coins: 99999, wood: 99999, stone: 99999, gems: 99999 };
+      const awkCheck = canAwakenCard('sun_knight', svAwkStar);
+      check(
+        awkCheck.eligible === false && awkCheck.reason === 'Requires 5★.',
+        `canAwakenCard below 5★ expected reason 'Requires 5★.', got ${JSON.stringify(awkCheck)}`
+      );
+    }
+
+    // 3. getOutlinedStaticSprite caching with inkAlpha/highlightAlpha & zero canvas state leak
+    const origCreateElement = globalThis.document.createElement;
+    const createdCtxs = [];
+    globalThis.document.createElement = (tag) => {
+      if (tag !== 'canvas') return origCreateElement(tag);
+      const drawCalls = [];
+      let gradientCalls = 0;
+      const base = createMockContext2D();
+      const ctx2d = new Proxy(base, {
+        get(target, prop) {
+          if (prop === 'drawImage') {
+            return (...args) => drawCalls.push(args);
+          }
+          if (prop === 'createLinearGradient') {
+            return (...args) => {
+              gradientCalls++;
+              return target.createLinearGradient(...args);
+            };
+          }
+          if (prop in target) return target[prop];
+          return () => {};
+        },
+        set(target, prop, value) {
+          target[prop] = value;
+          return true;
+        },
+      });
+      createdCtxs.push({ ctx2d, drawCalls, getGradientCalls: () => gradientCalls });
+      return {
+        width: 256,
+        height: 256,
+        getContext: (kind) => (kind === '2d' ? ctx2d : null),
+      };
+    };
+    try {
+      const mockStaticImg = { complete: true, width: 128, height: 128 };
+      const opts = { rimRadius: 0, inkRadius: 1.5, rimAlpha: 0, inkAlpha: 0.78, highlightAlpha: 0 };
+      const e1 = getOutlinedStaticSprite(mockStaticImg, 'r64_building_probe', '#1a110e', opts);
+      check(
+        Boolean(e1 && e1.pad === 8 && e1.cellW === 144 && e1.cellH === 144),
+        `getOutlinedStaticSprite returned invalid entry: ${JSON.stringify(e1)}`
+      );
+      const outRec = createdCtxs[0];
+      check(
+        Boolean(outRec) &&
+          outRec.ctx2d.globalAlpha === 1.0 &&
+          outRec.ctx2d.globalCompositeOperation === 'source-over' &&
+          outRec.drawCalls.length === 9 &&
+          outRec.getGradientCalls() === 0,
+        `getOutlinedStaticSprite zero-rim/zero-highlight leak or extra passes: alpha=${outRec?.ctx2d.globalAlpha}, comp=${outRec?.ctx2d.globalCompositeOperation}, draws=${outRec?.drawCalls.length}, grads=${outRec?.getGradientCalls()}`
+      );
+      const beforeCount = createdCtxs.length;
+      const e1Cached = getOutlinedStaticSprite(mockStaticImg, 'r64_building_probe', '#1a110e', opts);
+      check(
+        e1Cached === e1 && createdCtxs.length === beforeCount,
+        'getOutlinedStaticSprite repeat call with identical opts must hit cache without allocating new canvas'
+      );
+      const eDiffInk = getOutlinedStaticSprite(mockStaticImg, 'r64_building_probe', '#1a110e', {
+        ...opts,
+        inkAlpha: 0.52,
+      });
+      const eDiffHi = getOutlinedStaticSprite(mockStaticImg, 'r64_building_probe', '#1a110e', {
+        ...opts,
+        highlightAlpha: 0.2,
+      });
+      check(
+        Boolean(eDiffInk && eDiffInk !== e1 && eDiffHi && eDiffHi !== e1 && eDiffHi !== eDiffInk),
+        'getOutlinedStaticSprite cache key must distinguish inkAlpha and highlightAlpha'
+      );
+    } finally {
+      globalThis.document.createElement = origCreateElement;
+    }
+
+    // 4. drawClouds removed from castleScene.ts & expeditionEngine.ts
+    check(
+      !castleSceneSrc.includes('drawClouds') &&
+        !engineSrc.includes('drawClouds') &&
+        !engineSrc.includes('initClouds') &&
+        !engineSrc.includes('private clouds'),
+      'drawClouds / initClouds / clouds field must be completely removed from castleScene.ts and expeditionEngine.ts'
+    );
+
+    // 5. Villager/label layering order in castleScene.ts & backward 'recoil' style in animator.ts + expeditionEngine.ts
+    check(
+      /this\.drawDepthSortedWorld\(ctx\);\s*this\.drawLabelsOverlay\(ctx\);\s*this\.drawActorsOverlay\(ctx\);/.test(castleSceneSrc),
+      'castleScene.ts render() must execute drawDepthSortedWorld -> drawLabelsOverlay -> drawActorsOverlay'
+    );
+    const svScene = createDefaultSave();
+    const scene = new CastleDioramaEngine(createMockCanvas(1280, 900), svScene, {
+      onSelectBuilding: () => {},
+    });
+    try {
+      const order = [];
+      const origWorld = scene.drawDepthSortedWorld.bind(scene);
+      const origLabels = scene.drawLabelsOverlay.bind(scene);
+      const origActors = scene.drawActorsOverlay.bind(scene);
+      scene.drawDepthSortedWorld = (c) => {
+        order.push('world');
+        return origWorld(c);
+      };
+      scene.drawLabelsOverlay = (c) => {
+        order.push('labels');
+        return origLabels(c);
+      };
+      scene.drawActorsOverlay = (c) => {
+        order.push('actors');
+        return origActors(c);
+      };
+      scene.render();
+      check(
+        JSON.stringify(order) === JSON.stringify(['world', 'labels', 'actors']),
+        `CastleDioramaEngine.render() runtime draw order expected ['world','labels','actors'], got ${JSON.stringify(order)}`
+      );
+    } finally {
+      scene.destroy();
+    }
+
+    check(
+      animSrc.includes("export type AttackAnimStyle = 'melee' | 'ranged' | 'siege' | 'caster' | 'recoil'") &&
+        /if\s*\(\s*u\.cardId\s*===\s*'orc_bombardier'\s*\|\|\s*u\.cardId\s*===\s*'spartan_ballista'\s*\)\s*\{\s*return\s*'recoil'\s*;\s*\}/.test(engineSrc),
+      'animator.ts & expeditionEngine.ts must define and route orc_bombardier & spartan_ballista to recoil AttackAnimStyle'
+    );
+
+    const makeTransformSpy = () => {
+      const base = createMockContext2D();
+      const translates = [];
+      const rotates = [];
+      const scales = [];
+      const proxy = new Proxy(base, {
+        get(target, prop) {
+          if (prop === 'translate') return (tx, ty) => translates.push([tx, ty]);
+          if (prop === 'rotate') return (r) => rotates.push(r);
+          if (prop === 'scale') return (sx, sy) => scales.push([sx, sy]);
+          if (prop in target) return target[prop];
+          return () => {};
+        },
+        set(target, prop, val) {
+          target[prop] = val;
+          return true;
+        },
+      });
+      return { proxy, translates, rotates, scales };
+    };
+
+    const mockAtkSheet = { width: 768, height: 192, naturalWidth: 768, naturalHeight: 192, complete: true };
+    const spyRight = makeTransformSpy();
+    drawAnimatedAttackSprite(spyRight.proxy, mockAtkSheet, 200, 400, 60, false, 0.42, { attackStyle: 'recoil' });
+    check(
+      spyRight.translates.some(([tx]) => tx === 186) &&
+        spyRight.rotates.some((r) => r < -0.1) &&
+        spyRight.scales.some(([sx, sy]) => sx > 1.1 && sy < 0.9),
+      `recoil style facingRight at p=0.42 must translate backward (tx=186 < 200) with negative tilt & squash (translates=${JSON.stringify(spyRight.translates)}, rotates=${JSON.stringify(spyRight.rotates)}, scales=${JSON.stringify(spyRight.scales)})`
+    );
+
+    const spyLeft = makeTransformSpy();
+    drawAnimatedAttackSprite(spyLeft.proxy, mockAtkSheet, 200, 400, 60, true, 0.42, { attackStyle: 'recoil' });
+    check(
+      spyLeft.translates.some(([tx]) => tx === 214),
+      `recoil style facingLeft at p=0.42 must recoil backward opposite facing (tx=214 > 200), got ${JSON.stringify(spyLeft.translates)}`
+    );
+
+    // 6. Updated sprite sheets validation (dimensions, non-empty frames, body-height parity, 0 VP8L, 0 magenta/soft-pink)
+    const { spriteRegistry } = ctx;
+    const prevBombardier = spriteRegistry.images.get('orc_bombardier_attack');
+    const prevBallista = spriteRegistry.images.get('spartan_ballista_attack');
+    spriteRegistry.images.set('orc_bombardier_attack', mockAtkSheet);
+    spriteRegistry.images.set('spartan_ballista_attack', mockAtkSheet);
+    const svRecoil = createDefaultSave();
+    svRecoil.equippedDeck = ['orc_bombardier', 'spartan_ballista', 'guard', 'squire_trio', 'arrow_rain'];
+    const { engine: engRecoil } = createHeadlessEngine(ExpeditionEngine, svRecoil, 'elven_greatwood', 1);
+    try {
+      engRecoil.pendingSpawns = [];
+      engRecoil.units = [];
+      engRecoil.spawnPlayerCardUnits('orc_bombardier', 0, 210, 760, { ...getCardStatsAtLevel('orc_bombardier', 1), spawnCount: 1 }, true);
+      engRecoil.spawnPlayerCardUnits('spartan_ballista', 0, 260, 760, { ...getCardStatsAtLevel('spartan_ballista', 1), spawnCount: 1 }, true);
+      for (const u of engRecoil.units) {
+        u.state = 'attack';
+        u.attackDuration = 0.5;
+        u.attackElapsed = 0.21; // p = 0.42 fire/recoil phase
+        u.facingLeft = false;
+      }
+      engRecoil.rebuildUnitCaches();
+      const engSpy = makeTransformSpy();
+      engRecoil.drawUnits(engSpy.proxy);
+      check(
+        engSpy.translates.some(([tx]) => Math.abs(tx - (210 - 14)) < 1) &&
+          engSpy.translates.some(([tx]) => Math.abs(tx - (260 - 14)) < 1),
+        `ExpeditionEngine.drawUnits must apply backward recoil translate for orc_bombardier & spartan_ballista (translates=${JSON.stringify(engSpy.translates)})`
+      );
+    } finally {
+      engRecoil.destroy();
+      if (prevBombardier) spriteRegistry.images.set('orc_bombardier_attack', prevBombardier);
+      else spriteRegistry.images.delete('orc_bombardier_attack');
+      if (prevBallista) spriteRegistry.images.set('spartan_ballista_attack', prevBallista);
+      else spriteRegistry.images.delete('spartan_ballista_attack');
+    }
+
+    const inspectSheet = async (relPath, expW, expH, frames, checkSoftPink = true) => {
+      const buf = await fs.readFile(path.join(ROOT_DIR, relPath));
+      check(!buf.includes(Buffer.from('VP8L')), `${relPath} must not contain VP8L lossless chunk`);
+      const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      check(info.width === expW && info.height === expH, `${relPath} expected ${expW}x${expH}, got ${info.width}x${info.height}`);
+      const fw = Math.floor(info.width / frames);
+      const counts = new Array(frames).fill(0);
+      const heights = new Array(frames).fill(0);
+      let strictMag = 0;
+      let softPink = 0;
+      for (let f = 0; f < frames; f++) {
+        let minY = info.height;
+        let maxY = -1;
+        for (let y = 0; y < info.height; y++) {
+          for (let x = f * fw; x < (f + 1) * fw; x++) {
+            const p = (y * info.width + x) * 4;
+            const r = data[p];
+            const g = data[p + 1];
+            const b = data[p + 2];
+            const a = data[p + 3];
+            if (a > 20) {
+              counts[f]++;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+            if (a > 10 && r > 100 && b > 100 && g < Math.min(r, b) - 35) strictMag++;
+            if (a > 10 && r > 90 && b > 90 && g < Math.min(r, b) - 18) softPink++;
+          }
+        }
+        heights[f] = maxY >= minY ? maxY - minY + 1 : 0;
+      }
+      check(counts.every((c) => c >= 50), `${relPath} has sparse/empty frame opaque counts: ${JSON.stringify(counts)}`);
+      check(
+        strictMag === 0 && (!checkSoftPink || softPink === 0),
+        `${relPath} leaked magenta/soft-pink pixels (strict=${strictMag}, softPink=${softPink})`
+      );
+      return heights;
+    };
+
+    const median = (arr) => {
+      const sorted = [...arr].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+    };
+
+    const archWalkH = await inspectSheet('public/sprites/asc_archmage_walk.webp', 768, 128, 6, false);
+    const archAtkH = await inspectSheet('public/sprites/asc_archmage_attack.webp', 768, 192, 4, true);
+    const arcWalkH = await inspectSheet('public/sprites/wiz_arcanist_walk.webp', 768, 128, 6, false);
+    const arcAtkH = await inspectSheet('public/sprites/wiz_arcanist_attack.webp', 768, 192, 4, true);
+    await inspectSheet('public/sprites/asc_juggernaut_walk.webp', 768, 128, 6, true);
+    await inspectSheet('public/sprites/asc_starleaf_walk.webp', 768, 128, 6, true);
+    const bombWalkH = await inspectSheet('public/sprites/orc_bombardier_walk.webp', 768, 128, 6, false);
+    const bombAtkH = await inspectSheet('public/sprites/orc_bombardier_attack.webp', 768, 192, 4, true);
+    const bombArchAtkH = await inspectSheet('asset-archive/sprites/orc_bombardier_attack.webp', 768, 192, 4, true);
+
+    for (const [label, walkH, atkH] of [
+      ['asc_archmage', archWalkH, archAtkH],
+      ['wiz_arcanist', arcWalkH, arcAtkH],
+      ['orc_bombardier', bombWalkH, bombAtkH],
+    ]) {
+      const medWalk = median(walkH);
+      const medAtk = median(atkH);
+      const ratio = medAtk / Math.max(1, medWalk);
+      check(
+        atkH.every((h) => h >= 85) && ratio >= 0.85 && ratio <= 1.25,
+        `${label} walk/attack body-height parity out of range: walk=${JSON.stringify(walkH)} (med=${medWalk}), atk=${JSON.stringify(atkH)} (med=${medAtk}, ratio=${ratio.toFixed(2)})`
+      );
+    }
+    check(
+      JSON.stringify(bombAtkH) === JSON.stringify(bombArchAtkH),
+      `asset-archive/sprites/orc_bombardier_attack.webp frame heights ${JSON.stringify(bombArchAtkH)} must match public/sprites/orc_bombardier_attack.webp ${JSON.stringify(bombAtkH)}`
+    );
   });
 }

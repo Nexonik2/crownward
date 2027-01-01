@@ -196,39 +196,41 @@ export function drawMonarchWithWeapon(
   ctx.restore();
 }
 
-function drawReadyMonarchSprite(
+export interface DrawReadyCommanderOptions {
+  cacheKey?: string;
+  x: number;
+  footY: number;
+  drawSize: number;
+  facingLeft: boolean;
+  elapsed: number;
+  attackProgress?: number;
+  shadowScale?: number;
+  dropOffsetY?: number;
+  squashX?: number;
+  squashY?: number;
+  shimmerProgress?: number;
+  recoilStyle?: 'crossbow' | 'longbow' | 'warstaff' | 'heavy' | 'caster';
+}
+
+export function drawReadyCommanderSprite(
   ctx: CanvasRenderingContext2D,
   readySprite: HTMLImageElement,
-  opts: {
-    kitId: RoyalKitId;
-    cacheKey?: string;
-    x: number;
-    footY: number;
-    drawSize: number;
-    facingLeft: boolean;
-    elapsed: number;
-    attackProgress: number;
-    shadowScale: number;
-    dropOffsetY: number;
-    squashX: number;
-    squashY: number;
-    shimmerProgress: number;
-  }
+  opts: DrawReadyCommanderOptions
 ): void {
   const {
-    kitId,
     cacheKey,
     x,
     footY,
     drawSize,
     facingLeft,
     elapsed,
-    attackProgress,
-    shadowScale,
-    dropOffsetY,
-    squashX,
-    squashY,
-    shimmerProgress,
+    attackProgress = 0,
+    shadowScale = 1.45,
+    dropOffsetY = 0,
+    squashX = 1,
+    squashY = 1,
+    shimmerProgress = 0,
+    recoilStyle = 'crossbow',
   } = opts;
 
   const effectiveShadowScale =
@@ -259,12 +261,16 @@ function drawReadyMonarchSprite(
   let liftY = 0;
   let tilt = 0;
   if (atk > 0) {
-    if (kitId === 'crossbow') {
+    if (recoilStyle === 'crossbow') {
       recoilX = -atkCurve * 3.8 * pxScale;
       tilt = -0.075 * atkCurve;
-    } else if (kitId === 'longbow') {
+    } else if (recoilStyle === 'longbow') {
       recoilX = -atkCurve * 2.8 * pxScale;
       tilt = -0.06 * atkCurve;
+    } else if (recoilStyle === 'heavy') {
+      recoilX = -atkCurve * 4.2 * pxScale;
+      liftY = -atkCurve * 1.6 * pxScale;
+      tilt = -0.1 * atkCurve;
     } else {
       recoilX = atkCurve * 3.0 * pxScale;
       liftY = -atkCurve * 2.2 * pxScale;
@@ -279,7 +285,7 @@ function drawReadyMonarchSprite(
   const drawTop = -size * (236 / 256);
   const outlined = getOutlinedStaticSprite(
     readySprite,
-    cacheKey ?? `${kitId}_ready`,
+    cacheKey ?? `${recoilStyle}_ready`,
     '#ffd54f'
   );
 
@@ -331,6 +337,32 @@ function drawReadyMonarchSprite(
   }
 
   ctx.restore();
+}
+
+function drawReadyMonarchSprite(
+  ctx: CanvasRenderingContext2D,
+  readySprite: HTMLImageElement,
+  opts: {
+    kitId: RoyalKitId;
+    cacheKey?: string;
+    x: number;
+    footY: number;
+    drawSize: number;
+    facingLeft: boolean;
+    elapsed: number;
+    attackProgress: number;
+    shadowScale: number;
+    dropOffsetY: number;
+    squashX: number;
+    squashY: number;
+    shimmerProgress: number;
+  }
+): void {
+  drawReadyCommanderSprite(ctx, readySprite, {
+    ...opts,
+    cacheKey: opts.cacheKey ?? `${opts.kitId}_ready`,
+    recoilStyle: opts.kitId,
+  });
 }
 
 function drawModularCrossbow(

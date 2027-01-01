@@ -1195,120 +1195,6 @@ html.studio-mode #root {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 
-.armory-preview-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 14px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 213, 79, 0.25);
-  flex-wrap: wrap;
-}
-
-.armory-preview-canvas {
-  width: 140px;
-  height: 112px;
-  aspect-ratio: 5 / 4;
-  border-radius: 10px;
-  background: rgba(16, 13, 18, 0.72);
-  border: 1px solid rgba(255, 213, 79, 0.24);
-  flex-shrink: 0;
-}
-
-.armory-preview-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex: 1;
-  min-width: 180px;
-}
-
-.armory-preview-meta .btn {
-  min-height: 44px;
-  min-width: 44px;
-  padding: 8px 14px;
-}
-
-.armory-item-card {
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.armory-item-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.armory-item-sub {
-  font-size: var(--text-xs);
-  line-height: 1.3;
-}
-
-.armory-stat-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.armory-stat-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  color: #e6f2ff;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  white-space: nowrap;
-}
-
-.armory-skill-badge {
-  font-size: 11.5px;
-  line-height: 1.3;
-  padding: 4px 8px;
-  border-radius: 8px;
-  color: #ffe8a3;
-  background: rgba(255, 213, 79, 0.1);
-  border: 1px solid rgba(255, 213, 79, 0.28);
-}
-
-.armory-blessing-preview {
-  font-size: var(--text-xs);
-  line-height: 1.35;
-  color: #e6dcc6;
-}
-
-.armory-item-footer {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.armory-item-card .btn {
-  min-height: 44px;
-  min-width: 44px;
-}
-
-.armory-item-footer .btn {
-  width: 100%;
-}
-
-.armory-lock-badge {
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: #ff9d78;
-  font-size: var(--text-xs);
-  font-weight: 700;
-}
-
 .btn.btn-icon.btn-info-icon {
   --btn-lip-color: rgba(22, 58, 96, 0.9);
   --btn-specular: rgba(207, 232, 255, 0.3);
@@ -1359,7 +1245,7 @@ html.studio-mode #root {
 .armory-info-popup.has-pinned-footer {
   padding: 0;
   gap: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .popup-header {
@@ -1388,71 +1274,11 @@ html.studio-mode #root {
   display: flex;
   gap: 8px;
   padding: 10px 20px max(14px, env(safe-area-inset-bottom));
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
   background: linear-gradient(180deg, rgba(29, 22, 20, 0.94) 0%, rgba(22, 16, 15, 0.99) 100%);
   border-top: 1px solid rgba(255, 224, 150, 0.18);
   box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.42);
-}
-
-.armory-info-lock-badge {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  color: #ff9d78;
-  background: rgba(232, 83, 72, 0.14);
-  border: 1px solid rgba(255, 138, 128, 0.45);
-}
-
-.armory-stat-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.armory-stat-tile {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-}
-
-.armory-stat-label {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-}
-
-.armory-stat-value {
-  font-size: 15px;
-  font-weight: 800;
-  color: #fff6dc;
-}
-
-.armory-info-skill {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: rgba(255, 213, 79, 0.07);
-  border: 1px solid rgba(255, 213, 79, 0.3);
-}
-
-.armory-info-skill-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .armory-info-cd-chip {
@@ -1465,12 +1291,6 @@ html.studio-mode #root {
   color: var(--gold);
   background: rgba(255, 213, 79, 0.16);
   border: 1px solid rgba(255, 213, 79, 0.48);
-}
-
-.armory-info-footnote {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: #cbd5e1;
 }
 
 .perk-confirm-footer {
@@ -3199,6 +3019,28 @@ html.studio-mode #root {
   margin-top: 2px;
 }
 
+.deck-header-resources {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.deck-res-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(14, 11, 14, 0.72);
+  border: 1px solid rgba(235, 194, 102, 0.42);
+  color: var(--parchment);
+  font-size: 11.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .deck-cmd-pill {
   display: inline-flex;
   align-items: center;
@@ -3236,7 +3078,7 @@ html.studio-mode #root {
 .mini-deck-slot {
   position: relative;
   appearance: none;
-  height: 56px;
+  height: 62px;
   border-radius: 10px;
   padding: 3px 2px 2px;
   display: flex;
@@ -3244,7 +3086,7 @@ html.studio-mode #root {
   align-items: center;
   justify-content: space-between;
   gap: 2px;
-  overflow: hidden;
+  overflow: visible;
   font-family: var(--font-ui);
 }
 
@@ -3273,28 +3115,27 @@ html.studio-mode #root {
   justify-content: center;
 }
 
-.mini-deck-mana {
+.mini-deck-mana-badge {
   position: absolute;
-  top: 1px;
+  top: 2px;
   left: 2px;
   z-index: 2;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #3898ff, #1b5ec7);
-  border: 1px solid #bfe3ff;
-  color: #fff;
-  font-size: 9.5px;
-  font-weight: 900;
+  width: 20px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
+}
+
+.mini-deck-mana-badge .faction-mana-badge {
+  width: 100%;
+  height: 100%;
 }
 
 .mini-deck-portrait {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   aspect-ratio: 1 / 1;
   flex-shrink: 0;
   display: flex;
@@ -3320,11 +3161,11 @@ html.studio-mode #root {
 
 @media (min-width: 720px) {
   .mini-deck-slot {
-    height: 68px;
+    height: 74px;
   }
   .mini-deck-portrait {
-    width: 42px;
-    height: 42px;
+    width: 46px;
+    height: 46px;
   }
   .mini-deck-name {
     font-size: 9px;
@@ -3628,6 +3469,7 @@ html.studio-mode #root {
 
 .shop-card {
   position: relative;
+  overflow: visible;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -3667,7 +3509,7 @@ html.studio-mode #root {
 }
 
 .shop-card-top {
-  position: relative;
+  position: static;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -3681,15 +3523,22 @@ html.studio-mode #root {
 
 .shop-card-mana {
   position: absolute;
-  top: -4px;
-  left: -4px;
-  z-index: 2;
-  width: 23px;
-  height: 23px;
+  top: -6px;
+  left: -6px;
+  z-index: 3;
+  width: 28px;
+  height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   pointer-events: none;
+}
+
+.shop-card-portrait-wrap > .shop-card-mana {
+  top: -4px;
+  left: -4px;
+  width: 23px;
+  height: 23px;
 }
 
 .shop-card-portrait-btn {
@@ -3698,8 +3547,9 @@ html.studio-mode #root {
   padding: 0;
   background: transparent;
   cursor: pointer;
-  width: 76px;
-  height: 76px;
+  width: 96px;
+  height: 96px;
+  max-width: 100%;
   aspect-ratio: 1 / 1;
   border-radius: 10px;
   display: flex;
@@ -3710,8 +3560,8 @@ html.studio-mode #root {
 
 @media (min-width: 720px) {
   .shop-card-portrait-btn {
-    width: 84px;
-    height: 84px;
+    width: 110px;
+    height: 110px;
   }
 }
 
@@ -3739,8 +3589,8 @@ html.studio-mode #root {
 
 .shop-card-top .shop-card-info-chip {
   position: absolute;
-  top: 0;
-  right: 0;
+  top: 9px;
+  right: 9px;
 }
 
 .shop-card-info-chip::after {
@@ -4871,6 +4721,10 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
 }
 
 @media (max-width: 429px) {
+  .deck-res-pill {
+    padding: 2px 7px;
+    font-size: 11px;
+  }
   .synergy-full-label {
     display: none;
   }
@@ -5042,19 +4896,9 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   .score-label {
     display: none;
   }
-  .armory-preview-row {
-    flex-wrap: nowrap;
-    gap: 10px;
-    padding: 8px 10px;
-  }
-  .armory-preview-canvas {
-    width: 106px;
-    height: 85px;
-    flex-shrink: 0;
-  }
-  .armory-preview-meta {
-    min-width: 0;
-    flex: 1;
+  .commander-spotlight-canvas {
+    width: 116px;
+    height: 93px;
   }
 }
 
@@ -5787,22 +5631,47 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
 .faction-frame-sylvan::after {
   content: '';
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(32px, 38%);
-  height: 3px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, #4ee5ad 25%, #34d399 75%, transparent);
+  left: -2px;
+  right: -2px;
+  height: 14px;
   pointer-events: none;
   z-index: 1;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    #000 0,
+    #000 12px,
+    transparent 18px,
+    transparent calc(100% - 18px),
+    #000 calc(100% - 12px),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    #000 0,
+    #000 12px,
+    transparent 18px,
+    transparent calc(100% - 18px),
+    #000 calc(100% - 12px),
+    #000 100%
+  );
 }
 
 .faction-frame-sylvan::before {
-  top: -1px;
+  top: -2px;
+  border-top: 3.5px solid #4ee5ad;
+  border-left: 3.5px solid #4ee5ad;
+  border-right: 3.5px solid #4ee5ad;
+  border-top-left-radius: 14px;
+  border-top-right-radius: 14px;
 }
 
 .faction-frame-sylvan::after {
-  bottom: -1px;
+  bottom: -2px;
+  border-bottom: 3.5px solid #34d399;
+  border-left: 3.5px solid #34d399;
+  border-right: 3.5px solid #34d399;
+  border-bottom-left-radius: 14px;
+  border-bottom-right-radius: 14px;
 }
 
 .faction-frame-solar {
@@ -5811,8 +5680,28 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
 }
 
 .faction-frame-orcs {
-  border: 2.5px dashed #c8523b;
+  position: relative;
+  border: 2.5px solid transparent;
   border-radius: 4px;
+}
+
+.faction-frame-orcs::before {
+  content: '';
+  position: absolute;
+  inset: -2.5px;
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: 1;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Crect x='1.25' y='1.25' style='width:calc(100%25 - 2.5px);height:calc(100%25 - 2.5px)' rx='4' ry='4' fill='none' stroke='%23c8523b' stroke-width='2.5' stroke-dasharray='14 6'/%3E%3C/svg%3E");
+}
+
+.is-awakened.faction-frame-orcs::before,
+.is-awakened.faction-frame-sylvan::before,
+.is-awakened.faction-frame-sylvan::after {
+  content: none;
+  display: none;
 }
 
 .faction-frame-pyre {
@@ -5871,8 +5760,36 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
 
 .mini-deck-slot.filled.faction-frame-sylvan::before,
 .mini-deck-slot.filled.faction-frame-sylvan::after {
-  width: 18px;
-  height: 2px;
+  height: 10px;
+  border-width: 2.5px;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    #000 0,
+    #000 8px,
+    transparent 12px,
+    transparent calc(100% - 12px),
+    #000 calc(100% - 8px),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    #000 0,
+    #000 8px,
+    transparent 12px,
+    transparent calc(100% - 12px),
+    #000 calc(100% - 8px),
+    #000 100%
+  );
+}
+
+.mini-deck-slot.filled.faction-frame-sylvan::before {
+  border-top-left-radius: 10px;
+  border-top-right-radius: 10px;
+}
+
+.mini-deck-slot.filled.faction-frame-sylvan::after {
+  border-bottom-left-radius: 10px;
+  border-bottom-right-radius: 10px;
 }
 
 .faction-crest-micro {
@@ -5975,22 +5892,7 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   flex-shrink: 0;
 }
 
-/* ===== Track 3: Heroes / Armory Split & Streamlined Deckbuilder ===== */
-.heroes-armory-header-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.btn-back-heroes {
-  min-height: 38px;
-  padding: 6px 12px;
-  font-size: 12.5px;
-  border-radius: 10px;
-}
-
+/* ===== Unified Commanders Modal, Spotlight & Arcane Blessings ===== */
 .heroes-view-stack {
   display: flex;
   flex-direction: column;
@@ -6010,6 +5912,16 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.commander-spotlight-canvas {
+  width: 140px;
+  height: 112px;
+  aspect-ratio: 5 / 4;
+  border-radius: 10px;
+  background: rgba(16, 13, 18, 0.72);
+  border: 1px solid rgba(255, 213, 79, 0.24);
+  flex-shrink: 0;
 }
 
 .hero-spotlight-portrait-box {
@@ -6070,13 +5982,6 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   border: 1px solid rgba(255, 213, 79, 0.5);
 }
 
-.hero-armory-cta {
-  min-height: 40px;
-  padding: 8px 14px;
-  font-size: 13px;
-  flex-shrink: 0;
-}
-
 .hero-gender-row {
   display: flex;
   gap: 8px;
@@ -6089,17 +5994,70 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   font-size: 12px;
 }
 
+.hero-weapon-selector {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.btn.hero-weapon-btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  text-align: left;
+  min-width: 0;
+}
+
+.hero-weapon-btn-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-weapon-btn-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.btn.hero-weapon-btn.is-equipped .hero-weapon-btn-meta {
+  color: #fff3c4;
+}
+
+.btn.hero-weapon-btn.is-locked {
+  opacity: 0.72;
+}
+
 .hero-forge-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  justify-content: space-between;
+  gap: 4px 10px;
   font-size: 12px;
   color: var(--parchment);
   padding: 6px 10px;
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.28);
   border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.hero-keep-attack-stats {
+  font-size: 11.5px;
+  color: #e6f2ff;
+  white-space: nowrap;
 }
 
 .hero-skills-grid {
@@ -6172,6 +6130,83 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   opacity: 0.78;
 }
 
+.blessings-section-panel {
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 213, 79, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scroll-margin-top: 8px;
+}
+
+.blessing-item-card {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.blessing-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.blessing-item-desc {
+  font-size: 12px;
+  line-height: 1.38;
+  color: #f0e3c9;
+}
+
+.blessing-item-footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+}
+
+.blessing-item-footer .btn {
+  width: 100%;
+  min-height: 40px;
+}
+
+.blessing-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #ffab91;
+  background: rgba(232, 83, 72, 0.14);
+  border: 1px solid rgba(255, 138, 128, 0.38);
+  white-space: nowrap;
+}
+
+.spire-blessings-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(179, 136, 255, 0.1);
+  border: 1px solid rgba(179, 136, 255, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.spire-blessings-count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #e9d5ff;
+}
+
+.spire-blessings-cta {
+  width: 100%;
+  min-height: 40px;
+}
+
 @media (max-width: 599px) {
   .hero-spotlight-card {
     flex-direction: column;
@@ -6181,6 +6216,9 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   }
   .hero-spotlight-visual {
     justify-content: flex-start;
+  }
+  .hero-weapon-selector {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -6268,6 +6306,11 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
 .card-star-pips.is-max {
   color: #ffd54f;
   text-shadow: 0 0 8px rgba(255, 213, 79, 0.58);
+}
+
+.card-star-pips.is-locked-dim {
+  opacity: 0.42;
+  color: var(--muted);
 }
 
 .shop-card-upgrade-pip {
@@ -6935,6 +6978,22 @@ table.card-upgrade-table tbody tr:last-child td {
     padding: 8px 10px 10px;
   }
 
+  .building-drawer.faction-frame-orcs::before {
+    inset: 0;
+  }
+
+  .building-drawer.faction-frame-sylvan::before {
+    top: 0;
+    left: 0;
+    right: 0;
+  }
+
+  .building-drawer.faction-frame-sylvan::after {
+    bottom: 0;
+    left: 0;
+    right: 0;
+  }
+
   .building-drawer .building-header {
     gap: 8px;
     margin-bottom: 5px;
@@ -7158,14 +7217,14 @@ table.card-upgrade-table tbody tr:last-child td {
     gap: 10px;
   }
 
+  .commander-spotlight-canvas {
+    width: 112px;
+    height: 90px;
+  }
+
   .hero-spotlight-portrait-box {
     width: 72px;
     height: 72px;
-  }
-
-  .hero-armory-cta {
-    min-height: 36px;
-    padding: 6px 12px;
   }
 
   .pause-skill-summary {
@@ -7640,15 +7699,16 @@ table.card-upgrade-table tbody tr:last-child td {
 .museum-tabs-bar {
   display: flex;
   gap: 8px;
-  padding: 8px clamp(16px, 2vmin, 28px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(0, 0, 0, 0.22);
+  padding: 8px clamp(16px, 2vmin, 28px) max(10px, env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(255, 224, 150, 0.18);
+  background: linear-gradient(180deg, rgba(29, 22, 20, 0.94) 0%, rgba(22, 16, 15, 0.99) 100%);
+  box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.42);
   flex-shrink: 0;
 }
 
 .museum-tabs-bar .btn {
   flex: 1;
-  min-height: 40px;
+  min-height: 42px;
   font-size: 13px;
 }
 
@@ -7687,19 +7747,6 @@ table.card-upgrade-table tbody tr:last-child td {
   font-weight: 700;
 }
 
-.museum-pity-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 800;
-  background: rgba(97, 200, 255, 0.12);
-  border: 1px solid rgba(97, 200, 255, 0.42);
-  color: #bae6fd;
-}
-
 .museum-world-group {
   margin-bottom: 14px;
 }
@@ -7715,36 +7762,123 @@ table.card-upgrade-table tbody tr:last-child td {
   font-size: 13.5px;
 }
 
-.museum-relics-grid {
+.museum-relics-grid,
+.museum-codex-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
 }
 
-.museum-relic-card {
-  gap: 8px;
+@media (min-width: 560px) {
+  .museum-relics-grid,
+  .museum-codex-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 760px) {
+  .museum-relics-grid,
+  .museum-codex-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+.museum-relic-tile,
+.museum-codex-tile {
+  position: relative;
+  appearance: none;
+  color: var(--parchment);
+  font-family: var(--font-ui);
+  text-align: center;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 8px 10px;
+  min-height: 118px;
+  cursor: pointer;
   border-width: 1.5px;
+  transition: transform 0.1s ease, filter 0.12s ease, border-color 0.12s ease;
 }
 
-.museum-relic-card.is-locked {
-  opacity: 0.78;
+.museum-relic-tile:hover,
+.museum-codex-tile:hover {
+  filter: brightness(1.1);
+  transform: translateY(-2px);
+}
+
+.museum-relic-tile:active,
+.museum-codex-tile:active {
+  transform: translateY(var(--btn-press-y));
+}
+
+.museum-relic-tile.is-locked,
+.museum-codex-tile.is-undiscovered {
+  opacity: 0.74;
   background: rgba(18, 14, 15, 0.65);
 }
 
-.museum-relic-card.is-equipped {
+.museum-relic-tile.is-equipped {
   border-color: var(--gold);
-  box-shadow: 0 0 16px rgba(255, 213, 79, 0.24);
+  box-shadow: 0 0 16px rgba(255, 213, 79, 0.28);
 }
 
-.museum-relic-head {
-  display: flex;
+.museum-tile-equipped-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffd54f, #e5a920);
+  border: 1.5px solid #fff3c4;
+  color: #211507;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+.museum-tile-catalyst-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: rgba(14, 11, 16, 0.85);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  color: rgba(253, 224, 71, 0.75);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.museum-tile-catalyst-dot.is-owned {
+  border-color: #fde047;
+  color: #fde047;
+}
+
+.museum-tile-catalyst-dot.is-awakened {
+  background: linear-gradient(180deg, #fde047, #f59e0b);
+  border-color: #fffbeb;
+  color: #241403;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
 }
 
 .relic-medallion {
-  width: 48px;
-  height: 48px;
+  width: 56px;
+  height: 56px;
   border-radius: 14px;
   display: flex;
   align-items: center;
@@ -7753,6 +7887,12 @@ table.card-upgrade-table tbody tr:last-child td {
   border: 2px solid rgba(255, 255, 255, 0.28);
   background: radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.18), rgba(14, 11, 18, 0.78));
   box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.55);
+}
+
+.relic-medallion.is-large {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
 }
 
 .relic-medallion.perk-rarity-uncommon {
@@ -7775,18 +7915,16 @@ table.card-upgrade-table tbody tr:last-child td {
   box-shadow: 0 0 14px rgba(251, 191, 36, 0.45), inset 0 0 12px rgba(251, 191, 36, 0.24);
 }
 
-.museum-relic-title-block {
-  min-width: 0;
-  flex: 1;
-}
-
-.museum-relic-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 13.5px;
+.museum-tile-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.2;
   color: var(--parchment);
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .museum-relic-lv-badge {
@@ -7816,6 +7954,7 @@ table.card-upgrade-table tbody tr:last-child td {
 .museum-relic-meta-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 3px;
 }
@@ -7858,45 +7997,38 @@ table.card-upgrade-table tbody tr:last-child td {
 }
 
 .museum-relic-desc {
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.45;
   color: #f3e5c7;
 }
 
 .museum-relic-next {
-  font-size: 11px;
-  color: #9ee8b5;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(56, 201, 107, 0.1);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  font-size: 12px;
+  line-height: 1.4;
+  color: #bbf7d0;
 }
 
 .museum-relic-hint {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
   font-weight: 700;
   color: #ffe082;
-  padding: 4px 8px;
-  border-radius: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
   background: rgba(255, 213, 79, 0.08);
-  border: 1px solid rgba(255, 213, 79, 0.24);
-}
-
-.museum-relic-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 4px;
-}
-
-.museum-relic-actions .btn {
-  flex: 1;
-  min-height: 36px;
-  padding: 5px 8px;
-  font-size: 12px;
+  border: 1px solid rgba(255, 213, 79, 0.28);
 }
 
 .museum-relic-upgrade-btn {
-  flex: 1.5 !important;
+  flex: 1.4 !important;
   flex-wrap: wrap;
   gap: 4px 6px !important;
 }
@@ -7917,30 +8049,27 @@ table.card-upgrade-table tbody tr:last-child td {
   text-transform: uppercase;
 }
 
-.museum-codex-card {
-  gap: 6px;
-}
-
-.museum-codex-card.is-undiscovered {
-  opacity: 0.72;
-}
-
-.museum-codex-card-head {
+.museum-codex-emblem {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 2px solid rgba(251, 191, 36, 0.65);
+  background: radial-gradient(circle at 30% 25%, rgba(255, 232, 163, 0.16), rgba(14, 11, 18, 0.8));
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.55);
 }
 
-.museum-codex-tags {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 2px;
+.museum-codex-emblem.is-large {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
 }
 
 .museum-codex-badge {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
   padding: 2px 7px;
   border-radius: 999px;
@@ -7978,15 +8107,17 @@ table.card-upgrade-table tbody tr:last-child td {
     max-height: min(68dvh, 460px);
   }
   .museum-tabs-bar {
-    padding: 6px 12px;
+    padding: 6px 12px max(8px, env(safe-area-inset-bottom));
   }
   .museum-tabs-bar .btn {
     font-size: 12px;
     padding: 6px 8px;
-    min-height: 38px;
+    min-height: 40px;
   }
-  .museum-relics-grid {
-    grid-template-columns: 1fr;
+  .museum-relics-grid,
+  .museum-codex-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 }
 
@@ -7999,10 +8130,10 @@ table.card-upgrade-table tbody tr:last-child td {
     max-height: 145px;
   }
   .museum-tabs-bar {
-    padding: 5px 14px;
+    padding: 5px 14px max(6px, env(safe-area-inset-bottom));
   }
   .museum-tabs-bar .btn {
-    min-height: 34px;
+    min-height: 36px;
     font-size: 12px;
     padding: 4px 10px;
   }
@@ -8010,8 +8141,9 @@ table.card-upgrade-table tbody tr:last-child td {
     padding: 6px 10px;
     margin-bottom: 8px;
   }
-  .museum-relics-grid {
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  .museum-relics-grid,
+  .museum-codex-grid {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 7px;
   }
 }
@@ -8144,7 +8276,6 @@ table.card-upgrade-table tbody tr:last-child td {
 .building-drawer .btn-primary:not(:disabled)::after,
 .modal-footer .btn-green:not(:disabled)::after,
 .modal-footer .btn-primary:not(:disabled)::after,
-.hero-armory-cta:not(:disabled)::after,
 .commander-skill-btn.is-ready::after,
 .perk-card.perk-rarity-heroic:not(.is-ascended)::after,
 .relic-discovered-chip::after,
@@ -8195,7 +8326,6 @@ table.card-upgrade-table tbody tr:last-child td {
   .building-drawer .btn-primary:not(:disabled)::after,
   .modal-footer .btn-green:not(:disabled)::after,
   .modal-footer .btn-primary:not(:disabled)::after,
-  .hero-armory-cta:not(:disabled)::after,
   .commander-skill-btn.is-ready::after,
   .perk-card.perk-rarity-heroic:not(.is-ascended)::after,
   .relic-discovered-chip::after,
@@ -8620,7 +8750,14 @@ table.stats-table tbody tr.is-awakened {
     left: -5px;
   }
 
-  .shop-card-mana {
+  .shop-card-top > .shop-card-mana {
+    width: 32px;
+    height: 32px;
+    top: -6px;
+    left: -6px;
+  }
+
+  .shop-card-portrait-wrap > .shop-card-mana {
     width: 29px;
     height: 29px;
     top: -5px;
@@ -8632,10 +8769,9 @@ table.stats-table tbody tr.is-awakened {
     height: 33px;
   }
 
-  .mini-deck-mana {
-    min-width: 19px;
-    height: 19px;
-    font-size: 11.5px;
+  .mini-deck-mana-badge {
+    width: 23px;
+    height: 23px;
   }
 
   .mini-deck-slot.filled .faction-crest-micro {

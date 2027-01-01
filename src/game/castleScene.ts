@@ -2,6 +2,7 @@ import {
   advanceWalkState,
   DEFAULT_VILLAGER_WALK_ANIM,
   drawAnimatedWalkSprite,
+  getOutlinedStaticSprite,
   Point2D,
   WalkAnimState,
 } from './animator';
@@ -1729,9 +1730,9 @@ export class CastleDioramaEngine {
     this.drawDustPuffs(ctx);
     this.drawDepthSortedWorld(ctx);
     this.drawLabelsOverlay(ctx);
+    this.drawActorsOverlay(ctx);
     this.drawComicBubbles(ctx);
     this.drawUpgradeSparks(ctx);
-    this.drawClouds(ctx);
 
     ctx.restore();
   }
@@ -1907,9 +1908,9 @@ export class CastleDioramaEngine {
     ctx.restore();
   }
 
-  private drawDepthSortedWorld(ctx: CanvasRenderingContext2D): void {
-    type DrawItem = { y: number; draw: () => void };
-    const items: DrawItem[] = [];
+  private drawActorsOverlay(ctx: CanvasRenderingContext2D): void {
+    type ActorDrawItem = { y: number; draw: () => void };
+    const items: ActorDrawItem[] = [];
 
     // 1. Peaceful walking medieval townsfolk NPCs along painted cobblestone paths
     for (const npc of this.npcs) {
@@ -1964,7 +1965,17 @@ export class CastleDioramaEngine {
       });
     }
 
-    // 3. All 6 Castle Buildings
+    items.sort((a, b) => a.y - b.y);
+    for (const item of items) {
+      item.draw();
+    }
+  }
+
+  private drawDepthSortedWorld(ctx: CanvasRenderingContext2D): void {
+    type DrawItem = { y: number; draw: () => void };
+    const items: DrawItem[] = [];
+
+    // 1. All 6 Castle Buildings
     const ids = Object.keys(CASTLE_BUILDINGS) as CastleBuildingId[];
     for (const id of ids) {
       const def = CASTLE_BUILDINGS[id];
@@ -1975,7 +1986,7 @@ export class CastleDioramaEngine {
       });
     }
 
-    // 4. All 5 Faction Halls / Locked Empty Stone Pads
+    // 2. All 5 Faction Halls / Locked Empty Stone Pads
     for (const fid of ALL_FACTION_IDS) {
       const m = FACTION_MONUMENTS[fid];
       if (!m) continue;
@@ -2142,11 +2153,11 @@ export class CastleDioramaEngine {
         const padWorldX = SHADOW_PAD * (dw / sprite.width);
         const padWorldY = SHADOW_PAD * (dh / sprite.height);
         ctx.save();
-        ctx.globalAlpha = 0.34;
+        ctx.globalAlpha = 0.40;
         ctx.drawImage(
           shadowCanvas,
-          drawX + 5 - padWorldX,
-          drawY + 3 - padWorldY,
+          drawX + 6 - padWorldX,
+          drawY + 4 - padWorldY,
           dw + padWorldX * 2,
           dh + padWorldY * 2
         );
@@ -2157,7 +2168,20 @@ export class CastleDioramaEngine {
         this.drawSilhouetteGlow(ctx, sprite, m.spriteKey, m.accentColor, drawX, drawY, dw, dh, 4.5, 0.65);
         this.drawSilhouetteGlow(ctx, sprite, m.spriteKey, '#fff8e7', drawX, drawY, dw, dh, 2.0, 0.4);
       }
-      ctx.drawImage(sprite, drawX, drawY, dw, dh);
+      const outlined = getOutlinedStaticSprite(sprite, m.spriteKey, '#1a110e', {
+        rimRadius: 0,
+        inkRadius: 1.5,
+        rimAlpha: 0,
+        inkAlpha: 0.78,
+        highlightAlpha: 0,
+      });
+      if (outlined) {
+        const padX = outlined.pad * (dw / sprite.width);
+        const padY = outlined.pad * (dh / sprite.height);
+        ctx.drawImage(outlined.canvas, drawX - padX, drawY - padY, dw + padX * 2, dh + padY * 2);
+      } else {
+        ctx.drawImage(sprite, drawX, drawY, dw, dh);
+      }
     } else {
       ctx.fillStyle = m.accentColor;
       ctx.strokeStyle = '#2a1d17';
@@ -2168,22 +2192,43 @@ export class CastleDioramaEngine {
       ctx.stroke();
     }
 
-    // Subtle orbiting/floating faction mote near top of monument
-    const moteAng = this.elapsed * 1.9 + x * 0.02;
-    const moteX = x + Math.cos(moteAng) * 18;
-    const moteY = footY - drawnHeight * 0.72 + Math.sin(moteAng * 1.4) * 5;
-    ctx.save();
-    ctx.fillStyle = m.accentColor;
-    ctx.globalAlpha = 0.28 + Math.sin(this.elapsed * 4.2 + y) * 0.12;
-    ctx.beginPath();
-    ctx.arc(moteX, moteY, 6.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fff8e7';
-    ctx.globalAlpha = 0.9;
-    ctx.beginPath();
-    ctx.arc(moteX, moteY, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    // Subtle orbiting/floating faction motes near top of monument
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reduceMotion) {
+      const moteAng = this.elapsed * 1.9 + x * 0.02;
+      const moteX = x + Math.cos(moteAng) * 18;
+      const moteY = footY - drawnHeight * 0.72 + Math.sin(moteAng * 1.4) * 5;
+      ctx.save();
+      ctx.fillStyle = m.accentColor;
+      ctx.globalAlpha = 0.28 + Math.sin(this.elapsed * 4.2 + y) * 0.12;
+      ctx.beginPath();
+      ctx.arc(moteX, moteY, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff8e7';
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.arc(moteX, moteY, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Second softer counter-orbiting faction-tinted mote
+      const mote2Ang = -this.elapsed * 1.35 + x * 0.03 + 2.2;
+      const mote2X = x + Math.cos(mote2Ang) * 22;
+      const mote2Y = footY - drawnHeight * 0.62 + Math.sin(mote2Ang * 1.2) * 4.5;
+      ctx.fillStyle = m.accentColor;
+      ctx.globalAlpha = 0.2 + Math.cos(this.elapsed * 3.4 + x) * 0.08;
+      ctx.beginPath();
+      ctx.arc(mote2X, mote2Y, 5.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff8e7';
+      ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      ctx.arc(mote2X, mote2Y, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   private drawLockedBuildingPad(ctx: CanvasRenderingContext2D, id: CastleBuildingId): void {
@@ -2253,6 +2298,7 @@ export class CastleDioramaEngine {
 
     const spriteKey = getCastleBuildingSpriteKey(id, lv);
     const sprite = spriteRegistry.get(spriteKey);
+    let drawnWidth = targetBaseWidth;
     let drawnHeight = targetBaseWidth;
     let footY = y + targetBaseWidth * 0.1;
     if (sprite && sprite.width > 0) {
@@ -2260,6 +2306,7 @@ export class CastleDioramaEngine {
       const scale = targetBaseWidth / metric.baseFootprintPx;
       const dw = sprite.width * scale;
       const dh = sprite.height * scale;
+      drawnWidth = dw;
       drawnHeight = dh;
       const cxNorm = metric.baseCenterNormX ?? metric.anchorNormX;
       const cyNorm = metric.baseCenterNormY ?? Math.max(0.5, metric.anchorNormFootY - 0.08);
@@ -2272,11 +2319,11 @@ export class CastleDioramaEngine {
         const padWorldX = SHADOW_PAD * (dw / sprite.width);
         const padWorldY = SHADOW_PAD * (dh / sprite.height);
         ctx.save();
-        ctx.globalAlpha = 0.34;
+        ctx.globalAlpha = 0.40;
         ctx.drawImage(
           shadowCanvas,
-          drawX + 5 - padWorldX,
-          drawY + 3 - padWorldY,
+          drawX + 6 - padWorldX,
+          drawY + 4 - padWorldY,
           dw + padWorldX * 2,
           dh + padWorldY * 2
         );
@@ -2324,26 +2371,26 @@ export class CastleDioramaEngine {
         );
       }
 
-      ctx.drawImage(sprite, drawX, drawY, dw, dh);
+      const outlined = getOutlinedStaticSprite(sprite, spriteKey, '#1a110e', {
+        rimRadius: 0,
+        inkRadius: 1.5,
+        rimAlpha: 0,
+        inkAlpha: 0.78,
+        highlightAlpha: 0,
+      });
+      if (outlined) {
+        const padX = outlined.pad * (dw / sprite.width);
+        const padY = outlined.pad * (dh / sprite.height);
+        ctx.drawImage(outlined.canvas, drawX - padX, drawY - padY, dw + padX * 2, dh + padY * 2);
+      } else {
+        ctx.drawImage(sprite, drawX, drawY, dw, dh);
+      }
     } else {
       ctx.fillStyle = '#d4b483';
       ctx.fillRect(x - targetBaseWidth * 0.35, y - 72, targetBaseWidth * 0.7, 72);
     }
 
-    if (id === 'spire' && lv >= 2) {
-      const orbY = footY - drawnHeight * 0.74 + Math.sin(this.elapsed * 3.5) * 5;
-      ctx.fillStyle = 'rgba(97, 200, 255, 0.35)';
-      ctx.beginPath();
-      ctx.arc(x, orbY, 14 + lv * 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    if (id === 'forge' && lv >= 2) {
-      const spark = (this.elapsed * 24) % 24;
-      ctx.fillStyle = `rgba(255, 168, 64, ${1 - spark / 24})`;
-      ctx.beginPath();
-      ctx.arc(x + 18, footY - drawnHeight * 0.68 - spark, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    this.drawBuildingAmbientVfx(ctx, id, lv, x, footY, drawnWidth, drawnHeight);
   }
 
   private drawUpgradeSparks(ctx: CanvasRenderingContext2D): void {
@@ -2356,6 +2403,145 @@ export class CastleDioramaEngine {
       ctx.fill();
       ctx.restore();
     }
+  }
+
+  private drawBuildingAmbientVfx(
+    ctx: CanvasRenderingContext2D,
+    id: CastleBuildingId,
+    lv: number,
+    x: number,
+    footY: number,
+    dw: number,
+    dh: number
+  ): void {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    ctx.save();
+    if (id === 'forge') {
+      const chimneyX = x + dw * 0.14;
+      const chimneyY = footY - dh * 0.74;
+      for (let i = 0; i < 3; i++) {
+        const phase = (this.elapsed * 0.42 + i * 0.33) % 1;
+        const px = chimneyX + Math.sin(this.elapsed * 2.1 + i * 2.3) * (3 + phase * 6);
+        const py = chimneyY - phase * (28 + lv * 3);
+        const r = 4.2 + phase * 6.5;
+        ctx.fillStyle = '#e7dfd4';
+        ctx.globalAlpha = (1 - phase) * (0.28 + Math.min(0.14, (lv - 1) * 0.035));
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const emberCount = lv >= 2 ? 3 : 1;
+      for (let i = 0; i < emberCount; i++) {
+        const phase = (this.elapsed * 0.78 + i * 0.37) % 1;
+        const ex = chimneyX - 2 + Math.cos(this.elapsed * 3.8 + i * 1.9) * 5;
+        const ey = chimneyY - 2 - phase * (24 + lv * 3.5);
+        ctx.fillStyle = i % 2 === 0 ? '#ffa840' : '#ffd26a';
+        ctx.globalAlpha = (1 - phase) * (lv >= 2 ? 0.85 : 0.6);
+        ctx.beginPath();
+        ctx.arc(ex, ey, 2.2 + (lv >= 2 ? 0.6 : 0), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (id === 'spire') {
+      const crownY = footY - dh * 0.76;
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.2);
+      ctx.fillStyle = '#61c8ff';
+      ctx.globalAlpha = (lv >= 2 ? 0.22 : 0.14) + pulse * 0.1;
+      ctx.beginPath();
+      ctx.arc(x, crownY, (lv >= 2 ? 12 + lv * 1.6 : 10) + pulse * 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      const moteCount = lv >= 2 ? 3 : 2;
+      for (let i = 0; i < moteCount; i++) {
+        const ang = this.elapsed * (1.7 + i * 0.25) + (i * Math.PI * 2) / moteCount;
+        const mx = x + Math.cos(ang) * (15 + lv * 1.4);
+        const my = crownY + Math.sin(ang * 1.35) * 6.5;
+        ctx.fillStyle = '#8be4ff';
+        ctx.globalAlpha = 0.36;
+        ctx.beginPath();
+        ctx.arc(mx, my, 4.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#eefaff';
+        ctx.globalAlpha = 0.92;
+        ctx.beginPath();
+        ctx.arc(mx, my, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (id === 'treasury') {
+      const cycle = (this.elapsed * 0.55) % 2.4;
+      if (cycle < 1.0) {
+        const glint = Math.sin(cycle * Math.PI);
+        const gx = x - dw * 0.12;
+        const gy = footY - dh * 0.68;
+        const arm = 4.5 + glint * 5.0;
+        ctx.fillStyle = '#fff5bd';
+        ctx.globalAlpha = 0.25 + glint * 0.7;
+        ctx.beginPath();
+        ctx.moveTo(gx, gy - arm);
+        ctx.lineTo(gx + arm * 0.26, gy - arm * 0.26);
+        ctx.lineTo(gx + arm, gy);
+        ctx.lineTo(gx + arm * 0.26, gy + arm * 0.26);
+        ctx.lineTo(gx, gy + arm);
+        ctx.lineTo(gx - arm * 0.26, gy + arm * 0.26);
+        ctx.lineTo(gx - arm, gy);
+        ctx.lineTo(gx - arm * 0.26, gy - arm * 0.26);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (id === 'keep') {
+      for (let i = 0; i < 2; i++) {
+        const ang = this.elapsed * (0.95 + i * 0.35) + i * 3.1;
+        const kx = x + (i === 0 ? -dw * 0.19 : dw * 0.21) + Math.cos(ang) * 9;
+        const ky = footY - dh * (0.72 + i * 0.06) + Math.sin(ang * 1.4) * 5;
+        ctx.fillStyle = '#ffe58f';
+        ctx.globalAlpha = 0.26 + 0.14 * Math.sin(this.elapsed * 2.8 + i);
+        ctx.beginPath();
+        ctx.arc(kx, ky, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fffbe6';
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.arc(kx, ky, 1.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (id === 'warCollege') {
+      const cycle = (this.elapsed * 0.48 + 0.7) % 2.6;
+      if (cycle < 1.0) {
+        const glint = Math.sin(cycle * Math.PI);
+        const px = x + dw * 0.04;
+        const py = footY - dh * 0.79;
+        const arm = 3.5 + glint * 4.0;
+        ctx.fillStyle = '#ffeaa7';
+        ctx.globalAlpha = 0.22 + glint * 0.62;
+        ctx.beginPath();
+        ctx.moveTo(px, py - arm);
+        ctx.lineTo(px + arm * 0.24, py - arm * 0.24);
+        ctx.lineTo(px + arm, py);
+        ctx.lineTo(px + arm * 0.24, py + arm * 0.24);
+        ctx.lineTo(px, py + arm);
+        ctx.lineTo(px - arm * 0.24, py + arm * 0.24);
+        ctx.lineTo(px - arm, py);
+        ctx.lineTo(px - arm * 0.24, py - arm * 0.24);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (id === 'masons') {
+      const phase = (this.elapsed * 0.38) % 1;
+      const dx = x - dw * 0.14 + Math.sin(this.elapsed * 1.9) * 5;
+      const dy = footY - dh * 0.46 - phase * 22;
+      ctx.fillStyle = '#f3e3c9';
+      ctx.globalAlpha = (1 - phase) * 0.55;
+      ctx.beginPath();
+      ctx.arc(dx, dy, 2.4 + phase * 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private getBaseShadowCanvas(
@@ -2578,18 +2764,6 @@ export class CastleDioramaEngine {
       ctx.textBaseline = 'middle';
       ctx.fillText(b.symbol, 0, -1.5);
       ctx.restore();
-    }
-  }
-
-  private drawClouds(ctx: CanvasRenderingContext2D): void {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-    for (let i = 0; i < 5; i++) {
-      const cx = ((this.elapsed * (9 + i * 3) + i * 540) % 2700) - 900;
-      const cy = 95 + i * 245;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, 105, 32, 0, 0, Math.PI * 2);
-      ctx.ellipse(cx + 52, cy - 10, 68, 26, 0, 0, Math.PI * 2);
-      ctx.fill();
     }
   }
 }
