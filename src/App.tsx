@@ -71,6 +71,7 @@ import {
   getTier1WarmupKeys,
   SPRITE_KEYS,
   spriteRegistry,
+  WORLD_THUMB_KEYS,
 } from './game/sprites';
 import { ytPlayables } from './platform/ytPlayables';
 import { CastleHUD } from './ui/CastleHUD';
@@ -1904,166 +1905,177 @@ const GameApp: React.FC = () => {
       />
 
       {/* Celebratory "New Unlock!" Modal */}
-      {unlockModalData && (
-        <div
-          className="modal-backdrop"
-          style={{ zIndex: 60 }}
-          onClick={() => {
-            soundEngine.playUiTap('modal_close');
-            setUnlockModalData(null);
-          }}
-        >
+      {unlockModalData && (() => {
+        const totalUnlockCount =
+          unlockModalData.worlds.length +
+          unlockModalData.factions.length +
+          unlockModalData.commanders.length +
+          unlockModalData.cards.length;
+        const isSingleUnlock = totalUnlockCount === 1;
+        const featureWorldSpan =
+          unlockModalData.worlds.length === 1 &&
+          totalUnlockCount >= 3 &&
+          totalUnlockCount % 2 === 1;
+
+        return (
           <div
-            className="modal-card"
-            style={{ maxWidth: 460 }}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label="New Unlock"
+            className="modal-backdrop"
+            style={{ zIndex: 60 }}
+            onClick={() => {
+              soundEngine.playUiTap('modal_close');
+              setUnlockModalData(null);
+            }}
           >
-            <div className="modal-header">
-              <h2
-                className="title-serif"
-                style={{ color: 'var(--gold)', display: 'inline-flex', alignItems: 'center', gap: 8 }}
-              >
-                <GameIcon id="unlock" size={24} /> New Unlock!
-              </h2>
-              <button
-                type="button"
-                className="btn btn-icon btn-close"
-                aria-label="Close New Unlock celebration"
-                onClick={() => {
-                  soundEngine.playUiTap('modal_close');
-                  setUnlockModalData(null);
-                }}
-              >
-                ✕
-              </button>
-            </div>
+            <div
+              className={
+                isSingleUnlock
+                  ? 'modal-card unlock-modal-card is-single'
+                  : 'modal-card unlock-modal-card'
+              }
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label="New Unlock"
+            >
+              <div className="modal-header unlock-modal-header">
+                <div className="unlock-modal-title-wrap">
+                  <h2 className="title-serif unlock-modal-title">
+                    <GameIcon id="unlock" size={24} /> New Unlock!
+                  </h2>
+                  {totalUnlockCount > 1 && (
+                    <span className="unlock-count-pill">{totalUnlockCount} Unlocked</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-close"
+                  aria-label="Close New Unlock celebration"
+                  onClick={() => {
+                    soundEngine.playUiTap('modal_close');
+                    setUnlockModalData(null);
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
 
-            <div className="modal-scroll-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {unlockModalData.worlds.map((worldId) => {
-                const exp = EXPEDITIONS[worldId];
-                return (
-                  <div
-                    key={worldId}
-                    className="select-card"
-                    style={{ display: 'flex', alignItems: 'center', gap: 12 }}
-                  >
-                    <GameIcon id={exp.spriteKey as GameIconId} size={36} />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 11, fontWeight: 800, color: '#93c5fd', textTransform: 'uppercase' }}>
-                        New Battlefront Unlocked
+              <div className="modal-scroll-body">
+                <div className="unlock-grid">
+                  {unlockModalData.worlds.map((worldId) => {
+                    const exp = EXPEDITIONS[worldId];
+                    return (
+                      <div
+                        key={worldId}
+                        className={
+                          featureWorldSpan
+                            ? 'unlock-tile is-world is-featured-span'
+                            : 'unlock-tile is-world'
+                        }
+                        style={{ '--unlock-accent': '#60a5fa' } as React.CSSProperties}
+                      >
+                        <div className="unlock-tile-media is-world">
+                          <img
+                            src={`./sprites/${WORLD_THUMB_KEYS[worldId]}.webp`}
+                            alt={exp.name}
+                            className="unlock-world-thumb"
+                            draggable={false}
+                          />
+                        </div>
+                        <div className="unlock-tile-body">
+                          <div className="unlock-tile-kicker">New Battlefront Unlocked</div>
+                          <strong className="unlock-tile-title">
+                            World {exp.worldNumber} · {exp.name}
+                          </strong>
+                          <div className="unlock-tile-meta">{exp.subtitle}</div>
+                        </div>
                       </div>
-                      <strong style={{ fontSize: 15, color: 'var(--gold)' }}>
-                        World {exp.worldNumber} · {exp.name}
-                      </strong>
-                      <div className="muted-text" style={{ fontSize: 12 }}>
-                        {exp.subtitle}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
 
-              {unlockModalData.factions.map((fid) => {
-                const faction = FACTION_DEFS[fid];
-                return (
-                  <div
-                    key={fid}
-                    className="select-card"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                      borderColor: faction.accentColor,
-                    }}
-                  >
-                    <GameIcon id={faction.icon} size={36} />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 11, fontWeight: 800, color: faction.accentColor, textTransform: 'uppercase' }}>
-                        New Faction &amp; Citadel Hall
+                  {unlockModalData.factions.map((fid) => {
+                    const faction = FACTION_DEFS[fid];
+                    return (
+                      <div
+                        key={fid}
+                        className="unlock-tile is-faction"
+                        style={{ '--unlock-accent': faction.accentColor } as React.CSSProperties}
+                      >
+                        <div className="unlock-tile-media is-faction">
+                          <GameIcon id={faction.icon} size={34} />
+                        </div>
+                        <div className="unlock-tile-body">
+                          <div className="unlock-tile-kicker">New Faction &amp; Citadel Hall</div>
+                          <strong className="unlock-tile-title">{faction.name}</strong>
+                          <div className="unlock-tile-meta">Trait: {faction.traitName}</div>
+                        </div>
                       </div>
-                      <strong style={{ fontSize: 15 }}>{faction.name}</strong>
-                      <div className="muted-text" style={{ fontSize: 12 }}>
-                        Trait: {faction.traitName}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
 
-              {unlockModalData.commanders.map((cid) => {
-                const cmd = COMMANDER_DEFS[cid];
-                return (
-                  <div
-                    key={cid}
-                    className="select-card"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                      borderColor: cmd.accentColor,
-                    }}
-                  >
-                    <CommanderPortrait commanderId={cid} size={48} />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 11, fontWeight: 800, color: cmd.accentColor, textTransform: 'uppercase' }}>
-                        New Commander
+                  {unlockModalData.commanders.map((cid) => {
+                    const cmd = COMMANDER_DEFS[cid];
+                    return (
+                      <div
+                        key={cid}
+                        className="unlock-tile is-commander"
+                        style={{ '--unlock-accent': cmd.accentColor } as React.CSSProperties}
+                      >
+                        <div className="unlock-tile-media is-portrait">
+                          <CommanderPortrait commanderId={cid} size={56} />
+                        </div>
+                        <div className="unlock-tile-body">
+                          <div className="unlock-tile-kicker">New Commander</div>
+                          <strong className="unlock-tile-title">{cmd.name}</strong>
+                          <div className="unlock-tile-meta">
+                            {FACTION_DEFS[cmd.factionId].name} · {cmd.activeName}
+                          </div>
+                        </div>
                       </div>
-                      <strong style={{ fontSize: 15 }}>{cmd.name}</strong>
-                      <div className="muted-text" style={{ fontSize: 12 }}>
-                        {FACTION_DEFS[cmd.factionId].name} · {cmd.activeName}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
 
-              {unlockModalData.cards.map((cardId) => {
-                const card = CARD_DEFS[cardId];
-                return (
-                  <div
-                    key={cardId}
-                    className="select-card"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                      borderColor: card.accentColor,
-                    }}
-                  >
-                    <CardPortrait cardId={cardId} size={48} />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 11, fontWeight: 800, color: card.accentColor, textTransform: 'uppercase' }}>
-                        {card.requiresHallLevel === 4 ? 'Prestige Card Unlocked' : 'New Starter Card'}
+                  {unlockModalData.cards.map((cardId) => {
+                    const card = CARD_DEFS[cardId];
+                    return (
+                      <div
+                        key={cardId}
+                        className="unlock-tile is-card"
+                        style={{ '--unlock-accent': card.accentColor } as React.CSSProperties}
+                      >
+                        <div className="unlock-tile-media is-card">
+                          <CardPortrait cardId={cardId} size={56} fluid />
+                        </div>
+                        <div className="unlock-tile-body">
+                          <div className="unlock-tile-kicker">
+                            {card.requiresHallLevel === 4 ? 'Prestige Card Unlocked' : 'New Starter Card'}
+                          </div>
+                          <strong className="unlock-tile-title">{card.name}</strong>
+                          <div className="unlock-tile-meta">
+                            {FACTION_DEFS[card.faction].name} · {card.manaCost} Mana {card.roleTag}
+                          </div>
+                        </div>
                       </div>
-                      <strong style={{ fontSize: 15 }}>{card.name}</strong>
-                      <div className="muted-text" style={{ fontSize: 12 }}>
-                        {FACTION_DEFS[card.faction].name} · {card.manaCost} Mana {card.roleTag}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              </div>
 
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ width: '100%' }}
-                onClick={() => {
-                  soundEngine.playUiTap('modal_close');
-                  setUnlockModalData(null);
-                }}
-              >
-                Awesome!
-              </button>
+              <div className="modal-footer unlock-modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-primary unlock-modal-cta"
+                  onClick={() => {
+                    soundEngine.playUiTap('modal_close');
+                    setUnlockModalData(null);
+                  }}
+                >
+                  Awesome!
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* User or System Pause Overlay */}
       {(userPaused || systemPaused) && (
@@ -2403,22 +2415,21 @@ const GameApp: React.FC = () => {
       {import.meta.env.DEV && (
         <>
           <button
-            className="btn btn-icon"
-            style={{
-              position: 'absolute',
-              top: 56,
-              right: 12,
-              padding: '3px 7px',
-              zIndex: 20,
-              fontSize: 9.5,
-              opacity: 0.5,
-            }}
+            className={
+              scene === 'expedition'
+                ? 'btn btn-icon dev-yt-btn is-battle'
+                : 'btn btn-icon dev-yt-btn is-castle'
+            }
             onClick={() => setShowDevPanel((v) => !v)}
           >
             YT SDK
           </button>
           {showDevPanel && (
-            <div className="dev-drawer">
+            <div
+              className={
+                scene === 'expedition' ? 'dev-drawer is-battle' : 'dev-drawer is-castle'
+              }
+            >
               <strong>YT Playables Test</strong>
               <button
                 className="btn"

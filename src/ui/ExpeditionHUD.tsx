@@ -501,6 +501,43 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   const activeArchetype = activeArchetypeId
     ? activeArchetypes.find((s) => s.archetypeId === activeArchetypeId) ?? null
     : null;
+  const dockTutorialInTray = hud.layoutMode === 'landscape-dock';
+  const tutorialHintBanner =
+    tutorialActive && hud.showDeployHint ? (
+      <div className="deploy-hint-banner is-tutorial-step" role="status">
+        <span className="tutorial-step-badge">2/4 · DEPLOY</span>
+        <span className="tutorial-hint-text">
+          Drag a glowing card onto the open Left Lane (or tap card → tap lane)
+        </span>
+        <button
+          type="button"
+          className="tutorial-skip-btn"
+          onClick={() => {
+            soundEngine.playUiTap('modal_close');
+            onCompleteTutorial?.();
+          }}
+        >
+          Skip
+        </button>
+      </div>
+    ) : tutorialActive && hud.showSkillHint && !hud.showDeployHint ? (
+      <div className="deploy-hint-banner is-tutorial-step is-skill-step" role="status">
+        <span className="tutorial-step-badge">3/4 · FREE SKILL</span>
+        <span className="tutorial-hint-text">
+          Tap {hud.skill1ShortLabel} (0 Mana) — auto-aims at the biggest enemy pack!
+        </span>
+        <button
+          type="button"
+          className="tutorial-skip-btn"
+          onClick={() => {
+            soundEngine.playUiTap('modal_close');
+            onCompleteTutorial?.();
+          }}
+        >
+          Skip
+        </button>
+      </div>
+    ) : null;
 
   return (
     <div className="hud-overlay expedition-hud" data-layout={hud.layoutMode}>
@@ -598,115 +635,123 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
           </div>
         </div>
 
-        {/* Synergy Pills tucked cleanly below primary row (corners on mobile, clear of Enemy Gate) */}
+        {/* Synergy Pills tucked along vertical side-rails (left on desktop; split left/right on mobile, clear of Enemy Gate) */}
         {(tier2PlusSynergies.length > 0 || activeArchetypes.length > 0) && (
           <div className="battle-synergy-strip">
-            {tier2PlusSynergies.map((syn) => {
-              const fd = FACTION_DEFS[syn.factionId];
-              const isOpen = activeSynergy?.factionId === syn.factionId;
-              return (
-                <button
-                  key={syn.factionId}
-                  type="button"
-                  className={`hud-pill synergy-hud-pill pointer-auto faction-${syn.factionId} tier-${syn.tier}`}
-                  style={
-                    {
-                      '--syn-accent': fd.accentColor,
-                      '--syn-text': fd.textColor,
-                    } as React.CSSProperties
-                  }
-                  aria-expanded={isOpen}
-                  aria-label={`${fd.traitName} (${syn.count}/6)`}
-                  onPointerEnter={(e) => {
-                    if (e.pointerType !== 'touch') setHoverSynergyFaction(syn.factionId);
-                  }}
-                  onPointerLeave={(e) => {
-                    if (e.pointerType !== 'touch') {
-                      setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur));
-                    }
-                  }}
-                  onFocus={() => setHoverSynergyFaction(syn.factionId)}
-                  onBlur={() =>
-                    setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur))
-                  }
-                  onClick={() => {
-                    setHoverSynergyFaction(null);
-                    setOpenArchetypeId(null);
-                    setHoverArchetypeId(null);
-                    setOpenSynergyFaction((cur) => {
-                      const next = cur === syn.factionId ? null : syn.factionId;
-                      if (next !== null) {
-                        setWaveIntelOpen(false);
-                        setWaveIntelHover(false);
-                        setDecreesOpen(false);
+            {tier2PlusSynergies.length > 0 && (
+              <div className="synergy-rail synergy-rail-factions">
+                {tier2PlusSynergies.map((syn) => {
+                  const fd = FACTION_DEFS[syn.factionId];
+                  const isOpen = activeSynergy?.factionId === syn.factionId;
+                  return (
+                    <button
+                      key={syn.factionId}
+                      type="button"
+                      className={`hud-pill synergy-hud-pill pointer-auto faction-${syn.factionId} tier-${syn.tier}`}
+                      style={
+                        {
+                          '--syn-accent': fd.accentColor,
+                          '--syn-text': fd.textColor,
+                        } as React.CSSProperties
                       }
-                      return next;
-                    });
-                  }}
-                >
-                  <GameIcon id={fd.icon} size={14} />
-                  <span className="synergy-full-label">
-                    {fd.traitName} ({syn.tier})
-                  </span>
-                  <span className="synergy-compact-label">{syn.count}/6</span>
-                </button>
-              );
-            })}
-            {activeArchetypes.map((syn) => {
-              const ad = ARCHETYPE_SYNERGY_DEFS[syn.archetypeId];
-              const isOpen = activeArchetype?.archetypeId === syn.archetypeId;
-              return (
-                <button
-                  key={`arch-${syn.archetypeId}`}
-                  type="button"
-                  className={`hud-pill synergy-hud-pill archetype-hud-pill pointer-auto ${
-                    isOpen ? 'is-open' : ''
-                  }`}
-                  style={
-                    {
-                      '--syn-accent': ad.accentColor,
-                      '--syn-text': ad.accentColor,
-                    } as React.CSSProperties
-                  }
-                  aria-expanded={isOpen}
-                  aria-label={`${ad.name} (${syn.count}/${syn.threshold})`}
-                  onPointerEnter={(e) => {
-                    if (e.pointerType !== 'touch') setHoverArchetypeId(syn.archetypeId);
-                  }}
-                  onPointerLeave={(e) => {
-                    if (e.pointerType !== 'touch') {
-                      setHoverArchetypeId((cur) => (cur === syn.archetypeId ? null : cur));
-                    }
-                  }}
-                  onFocus={() => setHoverArchetypeId(syn.archetypeId)}
-                  onBlur={() =>
-                    setHoverArchetypeId((cur) => (cur === syn.archetypeId ? null : cur))
-                  }
-                  onClick={() => {
-                    setHoverArchetypeId(null);
-                    setOpenSynergyFaction(null);
-                    setHoverSynergyFaction(null);
-                    setOpenArchetypeId((cur) => {
-                      const next = cur === syn.archetypeId ? null : syn.archetypeId;
-                      if (next !== null) {
-                        setWaveIntelOpen(false);
-                        setWaveIntelHover(false);
-                        setDecreesOpen(false);
+                      aria-expanded={isOpen}
+                      aria-label={`${fd.traitName} (${syn.count}/6)`}
+                      onPointerEnter={(e) => {
+                        if (e.pointerType !== 'touch') setHoverSynergyFaction(syn.factionId);
+                      }}
+                      onPointerLeave={(e) => {
+                        if (e.pointerType !== 'touch') {
+                          setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur));
+                        }
+                      }}
+                      onFocus={() => setHoverSynergyFaction(syn.factionId)}
+                      onBlur={() =>
+                        setHoverSynergyFaction((cur) => (cur === syn.factionId ? null : cur))
                       }
-                      return next;
-                    });
-                  }}
-                >
-                  <GameIcon id={ad.icon} size={14} />
-                  <span className="synergy-full-label">
-                    {ad.name} ({syn.count}/{syn.threshold})
-                  </span>
-                  <span className="synergy-compact-label">
-                    {syn.count}/{syn.threshold}
-                  </span>
-                </button>
-              );
-            })}
+                      onClick={() => {
+                        setHoverSynergyFaction(null);
+                        setOpenArchetypeId(null);
+                        setHoverArchetypeId(null);
+                        setOpenSynergyFaction((cur) => {
+                          const next = cur === syn.factionId ? null : syn.factionId;
+                          if (next !== null) {
+                            setWaveIntelOpen(false);
+                            setWaveIntelHover(false);
+                            setDecreesOpen(false);
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      <GameIcon id={fd.icon} size={14} />
+                      <span className="synergy-full-label">
+                        {fd.traitName} ({syn.tier})
+                      </span>
+                      <span className="synergy-compact-label">{syn.count}/6</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {activeArchetypes.length > 0 && (
+              <div className="synergy-rail synergy-rail-archetypes">
+                {activeArchetypes.map((syn) => {
+                  const ad = ARCHETYPE_SYNERGY_DEFS[syn.archetypeId];
+                  const isOpen = activeArchetype?.archetypeId === syn.archetypeId;
+                  return (
+                    <button
+                      key={`arch-${syn.archetypeId}`}
+                      type="button"
+                      className={`hud-pill synergy-hud-pill archetype-hud-pill pointer-auto ${
+                        isOpen ? 'is-open' : ''
+                      }`}
+                      style={
+                        {
+                          '--syn-accent': ad.accentColor,
+                          '--syn-text': ad.accentColor,
+                        } as React.CSSProperties
+                      }
+                      aria-expanded={isOpen}
+                      aria-label={`${ad.name} (${syn.count}/${syn.threshold})`}
+                      onPointerEnter={(e) => {
+                        if (e.pointerType !== 'touch') setHoverArchetypeId(syn.archetypeId);
+                      }}
+                      onPointerLeave={(e) => {
+                        if (e.pointerType !== 'touch') {
+                          setHoverArchetypeId((cur) => (cur === syn.archetypeId ? null : cur));
+                        }
+                      }}
+                      onFocus={() => setHoverArchetypeId(syn.archetypeId)}
+                      onBlur={() =>
+                        setHoverArchetypeId((cur) => (cur === syn.archetypeId ? null : cur))
+                      }
+                      onClick={() => {
+                        setHoverArchetypeId(null);
+                        setOpenSynergyFaction(null);
+                        setHoverSynergyFaction(null);
+                        setOpenArchetypeId((cur) => {
+                          const next = cur === syn.archetypeId ? null : syn.archetypeId;
+                          if (next !== null) {
+                            setWaveIntelOpen(false);
+                            setWaveIntelHover(false);
+                            setDecreesOpen(false);
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      <GameIcon id={ad.icon} size={14} />
+                      <span className="synergy-full-label">
+                        {ad.name} ({syn.count}/{syn.threshold})
+                      </span>
+                      <span className="synergy-compact-label">
+                        {syn.count}/{syn.threshold}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -976,51 +1021,13 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
         )}
       </div>
 
+      {/* Hoisted Tutorial Hint Banner (outside .battle-bottom-tray backdrop-filter) */}
+      {hud.phase === 'wave' && !dockTutorialInTray && tutorialHintBanner}
+
       {/* Bottom Clash-Style Hand & Mana Tray */}
       {hud.phase === 'wave' && (
         <div className="battle-bottom-tray pointer-auto">
-          {hud.showDeployHint &&
-            (tutorialActive ? (
-              <div className="deploy-hint-banner is-tutorial-step" role="status">
-                <span className="tutorial-step-badge">2/4 · DEPLOY</span>
-                <span className="tutorial-hint-text">
-                  Drag a glowing card onto the open Left Lane (or tap card → tap lane)
-                </span>
-                <button
-                  type="button"
-                  className="tutorial-skip-btn"
-                  onClick={() => {
-                    soundEngine.playUiTap('modal_close');
-                    onCompleteTutorial?.();
-                  }}
-                >
-                  Skip
-                </button>
-              </div>
-            ) : (
-              <div className="deploy-hint-banner">
-                <GameIcon id="pointer" size={16} />
-                <span>Drag a card onto a lane — or tap card then tap lane</span>
-              </div>
-            ))}
-          {tutorialActive && hud.showSkillHint && !hud.showDeployHint && (
-            <div className="deploy-hint-banner is-tutorial-step is-skill-step" role="status">
-              <span className="tutorial-step-badge">3/4 · FREE SKILL</span>
-              <span className="tutorial-hint-text">
-                Tap {hud.skill1ShortLabel} (0 Mana) — auto-aims at the biggest enemy pack!
-              </span>
-              <button
-                type="button"
-                className="tutorial-skip-btn"
-                onClick={() => {
-                  soundEngine.playUiTap('modal_close');
-                  onCompleteTutorial?.();
-                }}
-              >
-                Skip
-              </button>
-            </div>
-          )}
+          {dockTutorialInTray && tutorialHintBanner}
           {/* Mana Bar Row */}
           <div
             className={`mana-bar-wrap ${hud.mana >= hud.maxMana - 0.01 ? 'is-full' : ''}`}

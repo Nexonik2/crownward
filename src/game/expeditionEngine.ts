@@ -10147,11 +10147,12 @@ export class ExpeditionEngine {
       const drawW = Math.max(halfW * 2.15, 178);
       const rawH = drawW * (img.height / img.width);
       const drawH = Math.max(96, Math.min(128, rawH));
-      ctx.fillStyle = 'rgba(14, 10, 8, 0.34)';
+      const barricadeBaseY = RIVER_CENTER_Y + 26;
+      ctx.fillStyle = 'rgba(14, 10, 8, 0.32)';
       ctx.beginPath();
-      ctx.ellipse(bx, RIVER_CENTER_Y + 14, drawW * 0.45, 16, 0, 0, Math.PI * 2);
+      ctx.ellipse(bx, barricadeBaseY - 4, drawW * 0.44, 12, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.drawImage(img, bx - drawW * 0.5, RIVER_CENTER_Y - 2 - drawH * 0.5, drawW, drawH);
+      ctx.drawImage(img, bx - drawW * 0.5, barricadeBaseY - drawH, drawW, drawH);
     } else if (this.expeditionId === 'elven_greatwood') {
       // Fallback: Fallen mossy timber & vines barricade
       ctx.fillStyle = '#5b3f28';
@@ -10748,13 +10749,13 @@ export class ExpeditionEngine {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      ctx.fillStyle = 'rgba(0,0,0,0.32)';
-      ctx.beginPath();
-      ctx.ellipse(b.x, b.y + 18, b.radius * 1.1, b.radius * 0.45, 0, 0, Math.PI * 2);
-      ctx.fill();
-
       const bScale = isCompactBattleViewport(this.viewportW, this.viewportH) ? 1.22 : 1.0;
       const dh = b.drawSize * bScale;
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.beginPath();
+      ctx.ellipse(b.x, b.y + Math.round(dh * 0.18), b.radius * 1.1, b.radius * 0.42, 0, 0, Math.PI * 2);
+      ctx.fill();
+
       const img = spriteRegistry.get(b.spriteKey) ?? spriteRegistry.get(b.fallbackSpriteKey);
       const dw =
         img && img.width > 0 && img.height > 0 ? dh * (img.width / img.height) : dh;
@@ -11640,13 +11641,13 @@ export class ExpeditionEngine {
     ctx.save();
     ctx.globalAlpha = alpha;
     // Soft grounded shadow under prop base
-    ctx.fillStyle = 'rgba(12, 9, 7, 0.3)';
+    ctx.fillStyle = 'rgba(12, 9, 7, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(x, footY - size * 0.06, size * 0.38, size * 0.11, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, footY - size * 0.04, size * 0.34, size * 0.075, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.translate(x, footY);
     if (flipX) ctx.scale(-1, 1);
-    ctx.drawImage(img, -size * 0.5, -size * 0.9, size, size);
+    ctx.drawImage(img, -size * 0.5, -size, size, size);
     ctx.restore();
   }
 
@@ -11722,12 +11723,12 @@ export class ExpeditionEngine {
       if (framing) {
         const leftLayer1X = Math.min(156, drawX - 18);
         const rightLayer1X = Math.max(684, drawX + targetW + 18);
-        this.drawFramingProp(ctx, framing.flankKey, leftLayer1X, baseY - targetH * 0.18, 132, false, 0.98);
+        this.drawFramingProp(ctx, framing.flankKey, leftLayer1X, baseY - targetH * 0.14, 132, false, 0.98);
         this.drawFramingProp(
           ctx,
           framing.flankKey,
           rightLayer1X,
-          baseY - targetH * 0.18,
+          baseY - targetH * 0.14,
           132,
           true,
           0.98
@@ -11735,22 +11736,23 @@ export class ExpeditionEngine {
       }
 
       // Layer 2: Multi-stop ground-contact ambient occlusion band + dark portal threshold shadows
-      const aoGrad = ctx.createLinearGradient(0, baseY - 12, 0, baseY + 22);
-      aoGrad.addColorStop(0, 'rgba(12, 9, 7, 0.44)');
-      aoGrad.addColorStop(0.45, 'rgba(12, 9, 7, 0.24)');
+      const aoGrad = ctx.createLinearGradient(0, baseY - 10, 0, baseY + 11);
+      aoGrad.addColorStop(0, 'rgba(12, 9, 7, 0.36)');
+      aoGrad.addColorStop(0.45, 'rgba(12, 9, 7, 0.16)');
       aoGrad.addColorStop(1, 'rgba(12, 9, 7, 0)');
       ctx.fillStyle = aoGrad;
       ctx.beginPath();
-      ctx.roundRect(drawX - 24, baseY - 12, targetW + 48, 34, 16);
+      ctx.roundRect(drawX + 6, baseY - 10, targetW - 12, 21, 10);
       ctx.fill();
 
-      for (const lx of LANE_X) {
-        const portalGrad = ctx.createRadialGradient(lx, baseY + 4, 8, lx, baseY + 4, 54);
-        portalGrad.addColorStop(0, 'rgba(10, 8, 6, 0.48)');
+      for (const lane of [0, 1] as const) {
+        const lx = this.getLaneX(lane, baseY);
+        const portalGrad = ctx.createRadialGradient(lx, baseY + 1, 6, lx, baseY + 1, 42);
+        portalGrad.addColorStop(0, 'rgba(10, 8, 6, 0.30)');
         portalGrad.addColorStop(1, 'rgba(10, 8, 6, 0)');
         ctx.fillStyle = portalGrad;
         ctx.beginPath();
-        ctx.ellipse(lx, baseY + 4, 54, 18, 0, 0, Math.PI * 2);
+        ctx.ellipse(lx, baseY + 1, 42, 9, 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -11777,11 +11779,11 @@ export class ExpeditionEngine {
         const leftBaseX = Math.min(180, drawX + 38);
         const rightFlankX = Math.max(672, drawX + targetW - 6);
         const rightBaseX = Math.max(660, drawX + targetW - 38);
-        this.drawFramingProp(ctx, framing.flankKey, leftFlankX, baseY + 8, 118, false);
-        this.drawFramingProp(ctx, framing.baseKey, leftBaseX, baseY + 22, 76, false);
-        this.drawFramingProp(ctx, framing.flankKey, rightFlankX, baseY + 8, 118, true);
-        this.drawFramingProp(ctx, framing.baseKey, rightBaseX, baseY + 22, 76, true);
-        this.drawFramingProp(ctx, framing.baseKey, 420, baseY + 20, 72, false);
+        this.drawFramingProp(ctx, framing.flankKey, leftFlankX, baseY + 6, 118, false);
+        this.drawFramingProp(ctx, framing.baseKey, leftBaseX, baseY + 10, 76, false);
+        this.drawFramingProp(ctx, framing.flankKey, rightFlankX, baseY + 6, 118, true);
+        this.drawFramingProp(ctx, framing.baseKey, rightBaseX, baseY + 10, 76, true);
+        this.drawFramingProp(ctx, framing.baseKey, 420, baseY + 8, 72, false);
       }
 
       barY = Math.max(108, drawY + 48);
@@ -12003,19 +12005,6 @@ export class ExpeditionEngine {
       if (t.hp <= 0) continue;
       ctx.save();
 
-      // Ground shadow
-      ctx.fillStyle = 'rgba(0,0,0,0.34)';
-      ctx.beginPath();
-      ctx.ellipse(t.x, t.y + 18, t.radius * 1.18, t.radius * 0.48, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Subtle red base ring
-      ctx.strokeStyle = 'rgba(255, 88, 80, 0.78)';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.ellipse(t.x, t.y + 16, t.radius * 1.05, t.radius * 0.44, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
       const baseH = isCompactBattleViewport(this.viewportW, this.viewportH)
         ? Math.round(112 * 1.2)
         : 112;
@@ -12024,6 +12013,36 @@ export class ExpeditionEngine {
         img && img.width > 0 && img.height > 0
           ? Math.round(baseH * (img.width / Math.max(1, img.height)))
           : baseH;
+      const towerFootY = t.y + Math.round(baseH * 0.2);
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(
+        t.x,
+        towerFootY,
+        Math.max(t.radius * 1.12, w * 0.34),
+        Math.round(baseH * 0.105),
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      // Subtle red base ring
+      ctx.strokeStyle = 'rgba(255, 88, 80, 0.78)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(
+        t.x,
+        towerFootY - 1,
+        Math.max(t.radius * 1.02, w * 0.31),
+        Math.round(baseH * 0.095),
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
       if (img && img.width > 0) {
         ctx.drawImage(img, t.x - w / 2, t.y - baseH * 0.76, w, baseH);
         if (t.hitFlash > 0) {
@@ -12100,7 +12119,7 @@ export class ExpeditionEngine {
 
     ctx.fillStyle = 'rgba(0,0,0,0.32)';
     ctx.beginPath();
-    ctx.ellipse(KEEP_X, KEEP_Y + 34, 108, 36, 0, 0, Math.PI * 2);
+    ctx.ellipse(KEEP_X, KEEP_Y + 58, 106 * keepScale, 20 * keepScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
     const keepRec = this.keepRecoil > 0 ? Math.sin((this.keepRecoil / 0.18) * Math.PI) : 0;
@@ -12156,8 +12175,8 @@ export class ExpeditionEngine {
     // Subtle biome base framing props tucked around Royal Keep corners
     const keepFraming = GATE_FRAMING_BY_WORLD[this.expeditionId];
     if (keepFraming) {
-      this.drawFramingProp(ctx, keepFraming.baseKey, KEEP_X - 88, KEEP_Y + 46, 64, false, 0.96);
-      this.drawFramingProp(ctx, keepFraming.baseKey, KEEP_X + 88, KEEP_Y + 46, 64, true, 0.96);
+      this.drawFramingProp(ctx, keepFraming.baseKey, KEEP_X - 88, KEEP_Y + 64, 64, false, 0.96);
+      this.drawFramingProp(ctx, keepFraming.baseKey, KEEP_X + 88, KEEP_Y + 64, 64, true, 0.96);
     }
 
     // Flanking Outpost Turrets (Masons Lv 2+)
@@ -12189,7 +12208,7 @@ export class ExpeditionEngine {
         const tx = this.getLaneX(lane, 1065);
         ctx.fillStyle = 'rgba(0,0,0,0.28)';
         ctx.beginPath();
-        ctx.ellipse(tx, baseY, 34 * s, 13 * s, 0, 0, Math.PI * 2);
+        ctx.ellipse(tx, baseY + 4, 34 * s, 12 * s, 0, 0, Math.PI * 2);
         ctx.fill();
         const tRec =
           this.turretRecoil[lane] > 0 ? Math.sin((this.turretRecoil[lane] / 0.18) * Math.PI) : 0;
