@@ -2061,10 +2061,16 @@ export async function runHudAudioMobileProbes(ctx) {
       'ExpeditionHUD.tsx + styles.css must compact synergy strip to crest + {syn.count}/6 below 430px'
     );
     check(
-      expHudSrc.includes("spawnCount > 1 ? 'is-count' : ''") &&
-        /@media\s*\(\s*max-width:\s*559px\s*\)\s*\{[\s\S]*?\.battle-card-badge:not\(\.is-count\)\s*\{\s*display:\s*none\s*;/.test(cssSrc) &&
+      expHudSrc.includes('battle-card-role-icon') &&
+        expHudSrc.includes('ROLE_META[def.primaryRole]') &&
+        /def\.kind\s*!==\s*['"]spell['"][\s\S]{0,200}battle-card-role-icon[\s\S]{0,120}size=\{14\}/.test(expHudSrc) &&
+        /\.battle-card-role-icon\s*\{[^}]*top:\s*3px\s*;[^}]*right:\s*3px\s*;/.test(cssSrc) &&
+        !/\.battle-card-role-icon\s*\{[^}]*display:\s*none/.test(cssSrc) &&
+        !/\.battle-card-badge:not\(\.is-count\)\s*\{\s*display:\s*none\s*;/.test(cssSrc) &&
+        expHudSrc.includes('battle-card-badge is-count') &&
+        /\.battle-card-badge\.is-count\s*\{[^}]*bottom:\s*2px\s*;[^}]*right:\s*2px\s*;/.test(cssSrc) &&
         /@media\s*\(\s*max-width:\s*559px\s*\)\s*\{[\s\S]*?\.battle-card-name\s*\{[^}]*-webkit-line-clamp:\s*2/.test(cssSrc),
-      'Mobile battle hand (< 560px) must hide non-count role badges, keep xN badges, and allow 2-line .battle-card-name'
+      'Battle hand must render 14px .battle-card-role-icon top-right for troops & buildings (omitted for spells) across all viewports, keep .battle-card-badge.is-count at bottom:2px;right:2px;, and allow 2-line .battle-card-name'
     );
     check(
       castleHudSrc.includes('castle-audio-popover') &&
@@ -2538,7 +2544,8 @@ export async function runHudAudioMobileProbes(ctx) {
     const filterMatches = [];
     for (const f of allSrc) {
       const text = await fs.readFile(f, 'utf8');
-      if (/ctx\.filter\b/.test(text)) filterMatches.push(path.relative(ROOT_DIR, f));
+      const codeOnly = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+      if (/ctx\.filter\b/.test(codeOnly)) filterMatches.push(path.relative(ROOT_DIR, f));
     }
     check(filterMatches.length === 0, `Zero ctx.filter allowed in src/, found in: ${filterMatches.join(', ')}`);
 

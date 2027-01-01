@@ -552,16 +552,20 @@ export async function runBalancePass1Pass2Probes(ctx) {
   });
 
   // =======================================================================
-  // Probe R32: Pass 1 — isSwarm Tagging & Boss/Miniboss Draft Slot 3
+  // Probe R32: Pass 1 + Pass 9 — Canonical primaryRole Swarm/Tank & Slot 3 Non-Double Faction
   // =======================================================================
-  await runProbe('Probe R32: isSwarm (spawnCount>=3 && manaCost<=2) & Slot 3 Non-Double Faction', async () => {
+  await runProbe('Probe R32: Canonical primaryRole (swarm/tank), guard role_juggernaut & Slot 3 Non-Double Faction', async () => {
     const swarmCards = Object.values(CARD_DEFS)
-      .filter((d) => d.kind === 'unit' && d.spawnCount >= 3 && d.manaCost <= 2)
+      .filter((d) => d.primaryRole === 'swarm')
       .map((d) => d.id)
       .sort();
     check(
       JSON.stringify(swarmCards) === JSON.stringify(['elf_sprites', 'goblin_swarm', 'squire_trio', 'wiz_sparks']),
-      `Swarm cards expected ['elf_sprites','goblin_swarm','squire_trio','wiz_sparks'], got ${JSON.stringify(swarmCards)}`
+      `primaryRole === 'swarm' expected ['elf_sprites','goblin_swarm','squire_trio','wiz_sparks'], got ${JSON.stringify(swarmCards)}`
+    );
+    check(
+      CARD_DEFS.sapper_duo.primaryRole === 'striker' && CARD_DEFS.guard.primaryRole === 'tank',
+      `sapper_duo must be 'striker' (got ${CARD_DEFS.sapper_duo.primaryRole}) and guard must be 'tank' (got ${CARD_DEFS.guard.primaryRole})`
     );
 
     const sv = createDefaultSave();
@@ -574,7 +578,7 @@ export async function runBalancePass1Pass2Probes(ctx) {
         engine.rollPerkChoices(true, false);
         check(
           !engine.perkChoices.some((c) => c.perk.id === 'role_swarm_rush'),
-          'Deck without spawnCount>=3 && manaCost<=2 must not be offered role_swarm_rush'
+          'Deck without primaryRole === swarm must not be offered role_swarm_rush'
         );
       }
 
@@ -594,7 +598,7 @@ export async function runBalancePass1Pass2Probes(ctx) {
         }
       }
 
-      // Verify role_swarm_rush applies +10%/lv atkSpd & +8%/lv moveSpd ONLY to isSwarm cards
+      // Verify role_swarm_rush applies +10%/lv atkSpd & +8%/lv moveSpd ONLY to primaryRole === 'swarm' cards
       engine.ownedPerks.clear();
       engine.ownedPerks.set('role_swarm_rush', 2); // +20% atkSpd, +16% moveSpd
       const sqStats = getCardStatsAtLevel('squire_trio', 1);
@@ -610,6 +614,20 @@ export async function runBalancePass1Pass2Probes(ctx) {
           Math.abs(sunU.speed - sunStats.speed) < 0.01 &&
           Math.abs(sunU.attackCooldown - sunStats.attackCooldown) < 0.001,
         `role_swarm_rush Lv2 must buff squire_trio (+16% spd, +20% atkSpd) and leave sun_knight unchanged`
+      );
+
+      // Verify role_juggernaut applies +18%/lv Max HP to guard (primaryRole === 'tank') and NOT sun_knight (primaryRole === 'striker')
+      engine.ownedPerks.clear();
+      engine.ownedPerks.set('role_juggernaut', 1); // +18% Max HP
+      const guardStats = getCardStatsAtLevel('guard', 1);
+      engine.units = [];
+      engine.spawnPlayerCardUnits('guard', 0, 210, 760, { ...guardStats, spawnCount: 1 }, true);
+      engine.spawnPlayerCardUnits('sun_knight', 0, 210, 760, { ...sunStats, spawnCount: 1 }, true);
+      const guardU = engine.units[0];
+      const sunU2 = engine.units[1];
+      check(
+        guardU.maxHp === Math.round(guardStats.hp * 1.18) && sunU2.maxHp === sunStats.hp,
+        `role_juggernaut Lv1 must buff guard (${guardU.maxHp} vs ${Math.round(guardStats.hp * 1.18)}) and leave striker sun_knight (${sunU2.maxHp} vs ${sunStats.hp}) unchanged`
       );
     } finally {
       engine.destroy();

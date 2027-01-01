@@ -17,8 +17,10 @@ import {
   EXPEDITIONS,
   FACTION_DEFS,
   FACTION_MASTERY_DEFS,
+  getAlchemistModifierById,
   getBattleKeepSpriteKey,
   getCardUpgradeCostWithDiscount,
+  getCurseDefById,
   getExpeditionMilestoneUnlocks,
   getNewBuildingsUnlockedAtKeepLevel,
   isBuildingUnlocked,
@@ -1849,6 +1851,7 @@ const GameApp: React.FC = () => {
             <Suspense fallback={null}>
               <LazyExpeditionHUD
                 hud={expeditionHud}
+                equippedDeck={save.equippedDeck}
                 audioMuted={effectiveMuted}
                 canFullscreen={canFullscreen}
                 isFullscreen={isFullscreen}
@@ -1877,6 +1880,15 @@ const GameApp: React.FC = () => {
                   expEngineRef.current?.pickPerk(id);
                   if (!saveRef.current.tutorialCompleted) handleCompleteTutorial();
                 }}
+                onSelectLabCard={(cid) => expEngineRef.current?.selectAlchemistCard(cid)}
+                onSelectLabBuff={(bid) => expEngineRef.current?.selectAlchemistBuff(bid)}
+                onSelectLabDrawback={(did) => expEngineRef.current?.selectAlchemistDrawback(did)}
+                onConfirmLabMutation={(cid, bid, did) =>
+                  expEngineRef.current?.confirmAlchemistMutation(cid, bid, did)
+                }
+                onSkipLab={() => expEngineRef.current?.skipAlchemistLab()}
+                onPickCurse={(cid) => expEngineRef.current?.pickCurse(cid)}
+                onSkipCurse={() => expEngineRef.current?.skipCurseDraft()}
                 onCashOut={() => expEngineRef.current?.cashOutAndReturn()}
                 onReturnToCastle={handleReturnToCastle}
               />
@@ -2106,6 +2118,65 @@ const GameApp: React.FC = () => {
                       </div>
                     </div>
                   )}
+                  {scene === 'expedition' &&
+                    expeditionHud &&
+                    expeditionHud.cardMutations &&
+                    expeditionHud.cardMutations.length > 0 && (
+                      <div className="pause-run-summary-box">
+                        <div className="pause-run-summary-head">
+                          <strong>
+                            Mutated Cards ({expeditionHud.cardMutations.length})
+                          </strong>
+                          <span className="pause-run-summary-tag is-lab">Alchemist Lab</span>
+                        </div>
+                        <div className="pause-run-summary-list">
+                          {expeditionHud.cardMutations.map((mut) => {
+                            const card = CARD_DEFS[mut.cardId];
+                            const buff = getAlchemistModifierById(mut.buffId);
+                            const drawback = getAlchemistModifierById(mut.drawbackId);
+                            return (
+                              <div key={mut.cardId} className="pause-run-summary-row">
+                                <strong>{card?.name ?? mut.cardId}:</strong>{' '}
+                                <span className="pause-mut-buff">
+                                  {buff?.shortDesc ?? mut.buffId}
+                                </span>{' '}
+                                ·{' '}
+                                <span className="pause-mut-drawback">
+                                  {drawback?.shortDesc ?? mut.drawbackId}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  {scene === 'expedition' &&
+                    expeditionHud &&
+                    expeditionHud.activeCurses &&
+                    expeditionHud.activeCurses.length > 0 && (
+                      <div className="pause-run-summary-box">
+                        <div className="pause-run-summary-head">
+                          <strong>
+                            Active Curses ({expeditionHud.activeCurses.length}/6)
+                          </strong>
+                          <span className="pause-run-summary-tag is-curse">
+                            +{expeditionHud.curseLootBonusPct}% Loot · +{expeditionHud.curseRelicBonusPct}% Relic
+                          </span>
+                        </div>
+                        <div className="pause-run-summary-list">
+                          {expeditionHud.activeCurses.map((cid) => {
+                            const curse = getCurseDefById(cid);
+                            if (!curse) return null;
+                            return (
+                              <div key={cid} className="pause-run-summary-row">
+                                <GameIcon id={curse.icon} size={12} />{' '}
+                                <strong>{curse.name}:</strong> {curse.shortDesc}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   {(() => {
                     const musicPct = Math.round(
                       Math.max(0, Math.min(1, effectiveMusicVolume)) * 100

@@ -2471,6 +2471,70 @@ html.studio-mode #root {
   line-height: 1.2;
 }
 
+.battle-card-role-icon {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 3;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: rgba(14, 11, 14, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.battle-card-portrait-wrap .battle-card-badge.is-count {
+  top: auto;
+  bottom: 2px;
+  right: 2px;
+  pointer-events: none;
+}
+
+.mutation-pip {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  z-index: 3;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fde047 0%, #a855f7 68%, #581c87 100%);
+  border: 1.5px solid #fef08a;
+  color: #fffbeb;
+  font-size: 9.5px;
+  font-weight: 900;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 8px rgba(168, 85, 247, 0.8);
+  pointer-events: none;
+}
+
+.mutation-pip.is-mini {
+  width: 13px;
+  height: 13px;
+  font-size: 8px;
+}
+
+.battle-card.is-mutated {
+  box-shadow:
+    0 var(--card-lip) 0 rgba(16, 11, 9, 0.94),
+    0 0 0 1.5px rgba(192, 132, 252, 0.82),
+    0 0 12px rgba(168, 85, 247, 0.42),
+    inset 0 1px 0 rgba(254, 240, 138, 0.36);
+}
+
+.next-card-box.is-mutated {
+  position: relative;
+  border-color: rgba(192, 132, 252, 0.72);
+}
+
 .battle-card-portrait-wrap {
   position: relative;
   width: clamp(58px, 14.5vw, 72px);
@@ -4224,6 +4288,8 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   left: 0;
   width: min(336px, calc(100vw - 24px));
   max-width: 100%;
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
   z-index: 29;
   padding: 11px 14px;
   display: flex;
@@ -4545,7 +4611,8 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
   z-index: 2;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 6px;
   padding-top: 2px;
 }
 
@@ -4620,23 +4687,23 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
     gap: 6px;
   }
   .perk-card {
-    padding: 7px 10px;
-    gap: 4px;
+    padding: 6px 9px;
+    gap: 3px;
     border-radius: 12px;
   }
   .perk-watermark {
-    width: 66px;
-    height: 66px;
+    width: 60px;
+    height: 60px;
     top: -4px;
     right: -4px;
-    opacity: 0.28;
+    opacity: 0.26;
   }
   .perk-title-row {
-    gap: 5px;
-    padding-right: 36px;
+    gap: 4px;
+    padding-right: 34px;
   }
   .perk-title {
-    font-size: 14px;
+    font-size: 13.5px;
     line-height: 1.15;
   }
   .perk-inline-tag {
@@ -4644,12 +4711,16 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
     padding: 1px 6px;
   }
   .perk-desc-panel {
-    padding: 5px 8px;
+    padding: 4px 7px;
     border-radius: 8px;
   }
   .perk-desc {
-    font-size: 11.5px;
-    line-height: 1.3;
+    font-size: 11px;
+    line-height: 1.26;
+  }
+  .perk-affected-pill {
+    font-size: 9.5px;
+    padding: 1px 6px;
   }
   .boon-progress-block {
     gap: 2px;
@@ -4775,9 +4846,6 @@ table.stats-table tbody tr.locked-row .stats-row-portrait-btn {
     padding: 4px 6px;
     font-size: 11px;
     gap: 3px;
-  }
-  .battle-card-badge:not(.is-count) {
-    display: none;
   }
   .battle-card-name {
     display: -webkit-box;
@@ -6776,8 +6844,11 @@ table.card-upgrade-table tbody tr:last-child td {
   min-height: 0;
 }
 
-.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-card-badge:not(.is-count) {
-  display: none;
+.hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-card-role-icon {
+  width: 16px;
+  height: 16px;
+  top: 2px;
+  right: 2px;
 }
 
 .hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-card-cost {
@@ -6951,8 +7022,11 @@ table.card-upgrade-table tbody tr:last-child td {
   gap: 2px;
 }
 
-.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-card-badge:not(.is-count) {
-  display: none;
+.hud-overlay.expedition-hud[data-layout='compact-square'] .battle-card-role-icon {
+  width: 16px;
+  height: 16px;
+  top: 2px;
+  right: 2px;
 }
 
 .hud-overlay.expedition-hud[data-layout='compact-square'] .battle-card-portrait-wrap {
@@ -8852,5 +8926,626 @@ table.stats-table tbody tr.is-awakened {
   .mini-deck-avg-pill .game-icon {
     width: 16px !important;
     height: 16px !important;
+  }
+}
+
+/* ===== Pass 9: Canonical Keywords, Archetypes, Decree Deck-Match, Alchemist Lab & Curses ===== */
+.card-detail-role-chip.is-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 13, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.card-detail-keyword-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.card-detail-keyword-chip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(235, 194, 102, 0.24);
+  font-size: 11.5px;
+}
+
+.card-detail-keyword-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 213, 79, 0.14);
+  border: 1px solid rgba(255, 213, 79, 0.45);
+  color: #fde68a;
+  font-weight: 800;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.card-detail-keyword-desc {
+  color: #e4d8c0;
+  line-height: 1.3;
+}
+
+.synergy-pill.archetype-pill.is-near {
+  background: rgba(255, 255, 255, 0.05);
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--syn-accent, #ffffff) 48%, transparent);
+  color: color-mix(in srgb, var(--syn-text, #cbd5e1) 82%, #ffffff 18%);
+}
+
+.synergy-pill.archetype-pill.is-active,
+.archetype-hud-pill {
+  background: color-mix(in srgb, var(--syn-accent, #60a5fa) 22%, rgba(16, 13, 18, 0.92));
+  border-width: 1.5px;
+  border-color: var(--syn-accent, #60a5fa);
+  color: #f8fafc;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--syn-accent, #60a5fa) 28%, transparent);
+}
+
+.archetype-status-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.archetype-status-badge.is-active {
+  background: rgba(56, 201, 107, 0.2);
+  border-color: rgba(74, 222, 128, 0.65);
+  color: #86efac;
+}
+
+.perk-affected-pill {
+  position: relative;
+  z-index: 3;
+  appearance: none;
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 22, 34, 0.9);
+  border: 1px solid rgba(147, 197, 253, 0.56);
+  color: #bfdbfe;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: filter 0.12s ease, border-color 0.12s ease;
+}
+
+.perk-affected-pill:hover,
+.perk-affected-pill.is-open {
+  filter: brightness(1.16);
+  border-color: #fde047;
+  color: #fef08a;
+}
+
+.perk-affected-pill.is-global {
+  background: rgba(24, 20, 14, 0.88);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.perk-affected-popover {
+  position: absolute;
+  bottom: 32px;
+  left: 8px;
+  right: 8px;
+  z-index: 8;
+  max-height: calc(100% - 38px);
+  overflow-y: auto;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(14, 12, 18, 0.97);
+  border: 1.5px solid rgba(147, 197, 253, 0.65);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.72);
+}
+
+.perk-affected-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.perk-affected-card-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(147, 197, 253, 0.42);
+  color: #e0f2fe;
+}
+
+.perk-affected-card-chip.is-commander {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+
+.perk-affected-empty {
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.3;
+}
+
+.wave-intel-act-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+}
+
+.wave-intel-act-badge {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fde047;
+}
+
+.wave-intel-act-summary {
+  font-size: 11px;
+  color: #e9dec5;
+  line-height: 1.3;
+}
+
+.wave-intel-curses {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.wave-intel-curses-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #fca5a5;
+}
+
+.wave-intel-curses-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wave-intel-curse-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  color: #fecaca;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+/* ===== Royal Alchemist Lab Modal ===== */
+.lab-modal-card {
+  width: min(760px, 100%);
+  background: linear-gradient(180deg, #2b2131 0%, #1d1622 60%, #151019 100%);
+  border-color: rgba(192, 132, 252, 0.65);
+}
+
+.lab-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lab-card-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (min-width: 680px) {
+  .lab-card-strip {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+.lab-card-btn {
+  position: relative;
+  appearance: none;
+  font-family: var(--font-ui);
+  color: var(--parchment);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  padding: 5px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.lab-card-btn:hover {
+  filter: brightness(1.12);
+}
+
+.lab-card-btn.is-selected {
+  border-color: #fde047;
+  background: rgba(251, 191, 36, 0.16);
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.42);
+}
+
+.lab-card-btn.is-mutated {
+  border-color: rgba(192, 132, 252, 0.72);
+}
+
+.lab-card-portrait-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lab-card-name {
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lab-remutate-tag {
+  font-size: 8.5px;
+  font-weight: 800;
+  color: #e9d5ff;
+  background: rgba(147, 51, 234, 0.35);
+  border: 1px solid rgba(192, 132, 252, 0.55);
+  padding: 0 5px;
+  border-radius: 999px;
+}
+
+.lab-selected-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 12.5px;
+  color: #fff6dc;
+}
+
+.lab-existing-note {
+  font-size: 11px;
+  color: #e9d5ff;
+  font-weight: 700;
+}
+
+.lab-modifiers-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .lab-modifiers-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.lab-mod-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lab-mod-col-title {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lab-mod-col-title.is-buff {
+  color: #86efac;
+}
+
+.lab-mod-col-title.is-drawback {
+  color: #fca5a5;
+}
+
+.lab-mod-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lab-mod-btn {
+  appearance: none;
+  font-family: var(--font-ui);
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(18, 14, 22, 0.85);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  color: var(--parchment);
+  cursor: pointer;
+  min-height: 46px;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.08s ease;
+}
+
+.lab-mod-btn.is-buff.is-selected {
+  border-color: #4ade80;
+  background: rgba(22, 101, 52, 0.42);
+  box-shadow: 0 0 12px rgba(74, 222, 128, 0.35);
+}
+
+.lab-mod-btn.is-drawback.is-selected {
+  border-color: #f87171;
+  background: rgba(127, 29, 29, 0.44);
+  box-shadow: 0 0 12px rgba(248, 113, 113, 0.35);
+}
+
+.lab-mod-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.lab-mod-copy strong {
+  font-size: 12.5px;
+  color: #fff6dc;
+}
+
+.lab-mod-copy span {
+  font-size: 11px;
+  color: #d7ccb8;
+  line-height: 1.25;
+}
+
+.lab-footer-preview {
+  flex: 1;
+  font-size: 11.5px;
+  text-align: center;
+  color: #e9dec5;
+}
+
+/* ===== Royal Trials / Stacking Curses Modal ===== */
+.curse-modal-card {
+  width: min(760px, 100%);
+  background: linear-gradient(180deg, #34201c 0%, #221514 60%, #170e0e 100%);
+  border-color: rgba(248, 113, 113, 0.65);
+}
+
+.curse-count-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.curse-upside-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  margin-bottom: 10px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.curse-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 640px) {
+  .curse-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.curse-card {
+  appearance: none;
+  font-family: var(--font-ui);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: rgba(18, 12, 13, 0.86);
+  border: 2px solid rgba(248, 113, 113, 0.42);
+  color: var(--parchment);
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.curse-card.is-selected {
+  border-color: #fde047;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.45);
+  transform: translateY(-2px);
+}
+
+.curse-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.curse-icon-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.curse-card-title {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  color: #fecaca;
+}
+
+.curse-card-desc {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #efe3cc;
+  flex: 1;
+}
+
+.curse-card-upside {
+  font-size: 11px;
+  font-weight: 800;
+  color: #86efac;
+}
+
+/* ===== Pause Modal Mutated Cards & Active Curses Summary ===== */
+.pause-run-summary-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  text-align: left;
+  font-size: 11.5px;
+}
+
+.pause-run-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pause-run-summary-tag {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.pause-run-summary-tag.is-lab {
+  background: rgba(168, 85, 247, 0.24);
+  border: 1px solid rgba(192, 132, 252, 0.55);
+  color: #e9d5ff;
+}
+
+.pause-run-summary-tag.is-curse {
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+
+.pause-run-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 92px;
+  overflow-y: auto;
+}
+
+.pause-run-summary-row {
+  font-size: 11px;
+  line-height: 1.3;
+  color: #e6dac2;
+}
+
+.pause-mut-buff {
+  color: #86efac;
+  font-weight: 700;
+}
+
+.pause-mut-drawback {
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+@media (max-height: 540px) {
+  .lab-modal-body {
+    gap: 6px;
+  }
+  .lab-card-strip {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .lab-card-btn {
+    padding: 3px 2px;
+  }
+  .lab-modifiers-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .lab-mod-btn {
+    padding: 5px 8px;
+    min-height: 36px;
+  }
+  .curse-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .curse-card {
+    padding: 7px 9px;
+    gap: 4px;
+  }
+  .curse-upside-banner {
+    padding: 5px 8px;
+    margin-bottom: 6px;
+    font-size: 11px;
+  }
+  .hud-overlay.expedition-hud[data-layout='landscape-dock'] .battle-synergy-strip .synergy-compact-label {
+    display: none;
+  }
+}
+
+@media (max-width: 639px) {
+  .lab-footer-preview {
+    display: none;
   }
 }

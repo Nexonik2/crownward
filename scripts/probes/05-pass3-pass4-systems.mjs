@@ -297,7 +297,7 @@ export async function runPass3Pass4SystemsProbes(ctx) {
     // Short role labels strip ×N
     check(getShortRoleLabel(CARD_DEFS.squire_trio) === 'Swarm', `squire_trio role expected 'Swarm', got '${getShortRoleLabel(CARD_DEFS.squire_trio)}'`);
     check(getShortRoleLabel(CARD_DEFS.guard) === 'Tank', `guard role expected 'Tank', got '${getShortRoleLabel(CARD_DEFS.guard)}'`);
-    check(getShortRoleLabel(CARD_DEFS.sun_knight) === 'Charger', `sun_knight role expected 'Charger', got '${getShortRoleLabel(CARD_DEFS.sun_knight)}'`);
+    check(getShortRoleLabel(CARD_DEFS.sun_knight) === 'Striker', `sun_knight role expected 'Striker', got '${getShortRoleLabel(CARD_DEFS.sun_knight)}'`);
     for (const cid of ALL_CARD_IDS) {
       const short = getShortRoleLabel(CARD_DEFS[cid]);
       check(
@@ -452,12 +452,14 @@ export async function runPass3Pass4SystemsProbes(ctx) {
 
       engFrenzy.currentWave.isBoss = false;
       engFrenzy.waveElapsed = 35;
+      engFrenzy.overtimeActive = true;
       check(
         Math.abs(engFrenzy.getManaRegenRate() - 0.682 * 1.9) < 1e-6 &&
-          engFrenzy.getFrenzyReason() === 'Overtime + Royal Frenzy',
-        `Overtime + Royal Frenzy additive mismatch: rate=${engFrenzy.getManaRegenRate()}, reason='${engFrenzy.getFrenzyReason()}'`
+          engFrenzy.getFrenzyReason() === 'Mana Surge + Royal Frenzy',
+        `Mana Surge + Royal Frenzy additive mismatch: rate=${engFrenzy.getManaRegenRate()}, reason='${engFrenzy.getFrenzyReason()}'`
       );
 
+      engFrenzy.overtimeActive = false;
       engFrenzy.waveElapsed = 0;
       engFrenzy.timeWarpTimer = 2.0;
       check(

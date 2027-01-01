@@ -1,4 +1,4 @@
-import type { GameIconId } from '../ui/GameIcon';
+import type { GameIconId, WebpGameIconId } from '../ui/GameIcon';
 import type { DamageSoundType } from './audio';
 import type { SpriteKey } from './sprites';
 import {
@@ -15,8 +15,54 @@ import {
   ResourceKey,
   Resources,
   RoyalKitId,
+  RunCardMutation,
   SaveDataV1,
 } from './saveSchema';
+
+// ===== R1: Canonical Roles & Traits =====
+export type CardPrimaryRole =
+  | 'tank'
+  | 'swarm'
+  | 'ranged'
+  | 'striker'
+  | 'support'
+  | 'spell'
+  | 'building';
+
+export type CardTraitKeyword = 'river' | 'siege' | 'aoe' | 'healer' | 'piercing';
+
+export interface RoleMetaDef {
+  id: CardPrimaryRole;
+  label: string;
+  shortLabel: string;
+  icon: WebpGameIconId;
+  accentColor: string;
+}
+
+export const ROLE_META: Record<CardPrimaryRole, RoleMetaDef> = {
+  tank: { id: 'tank', label: 'Tank', shortLabel: 'Tank', icon: 'shield', accentColor: '#60a5fa' },
+  swarm: { id: 'swarm', label: 'Swarm', shortLabel: 'Swarm', icon: 'paw', accentColor: '#34d399' },
+  ranged: { id: 'ranged', label: 'Ranged', shortLabel: 'Ranged', icon: 'bow', accentColor: '#fbbf24' },
+  striker: { id: 'striker', label: 'Striker', shortLabel: 'Striker', icon: 'bolt', accentColor: '#f87171' },
+  support: { id: 'support', label: 'Support', shortLabel: 'Support', icon: 'heal_gold', accentColor: '#a78bfa' },
+  spell: { id: 'spell', label: 'Spell', shortLabel: 'Spell', icon: 'spark', accentColor: '#c084fc' },
+  building: { id: 'building', label: 'Building', shortLabel: 'Bldg', icon: 'keep', accentColor: '#94a3b8' },
+};
+
+export interface TraitMetaDef {
+  id: CardTraitKeyword;
+  label: string;
+  desc: string;
+  icon: WebpGameIconId;
+}
+
+export const TRAIT_META: Record<CardTraitKeyword, TraitMetaDef> = {
+  river: { id: 'river', label: 'River', desc: 'Crosses river lanes directly (ignores bridges)', icon: 'feather' },
+  siege: { id: 'siege', label: 'Siege', desc: 'Prioritizes Towers & Enemy Gates with bonus siege force', icon: 'gate' },
+  aoe: { id: 'aoe', label: 'AoE', desc: 'Deals splash damage to clustered enemies', icon: 'blast' },
+  healer: { id: 'healer', label: 'Healer', desc: 'Restores ally HP in combat', icon: 'heal_gold' },
+  piercing: { id: 'piercing', label: 'Piercing', desc: 'Bolts pass through multiple enemies in a line', icon: 'swords' },
+};
 
 export type EnemyType = 'goblin' | 'orc' | 'sapper' | 'archer' | 'boss';
 
@@ -936,11 +982,11 @@ export function getPerkDescAtLevel(
       return `Wizards: +${18 * lv}% Attack Speed · On Death: Fire Blast (65% Attack Damage AoE)`;
     // ===== Role Boons (6) =====
     case 'role_swarm_rush':
-      return `Swarm Cards ×3+: +${10 * lv}% Attack Speed, +${8 * lv}% Move Speed`;
+      return `Swarm: +${10 * lv}% Attack Speed, +${8 * lv}% Move Speed`;
     case 'role_eagle_eye':
       return `Ranged & Sniper Towers: +${15 * lv}% Range, +${14 * lv}% Damage`;
     case 'role_juggernaut':
-      return `Heavy Units 250+ HP: +${18 * lv}% Max HP + Knockback Resistance`;
+      return `Tanks: +${18 * lv}% Max HP + Knockback Resistance`;
     case 'role_spellweaver':
       return `Spells (Every 3rd Cast): +1 Mana Refund, +${14 * lv}% Spell Damage`;
     case 'role_field_medic':
@@ -955,7 +1001,15 @@ export function getPerkDescAtLevel(
 }
 
 export type PerkCategory = 'universal' | 'faction' | 'role';
-export type DeckRoleTag = 'swarm' | 'ranged' | 'tank' | 'spell' | 'healer' | 'building';
+export type DeckRoleTag =
+  | 'swarm'
+  | 'ranged'
+  | 'tank'
+  | 'striker'
+  | 'support'
+  | 'spell'
+  | 'healer'
+  | 'building';
 
 export interface PerkDef {
   id: string;
@@ -2281,17 +2335,29 @@ export function getRelicDefById(id: string): RelicDef | undefined {
   return RELIC_BY_ID.get(id);
 }
 
-export function getRelicDropChance(waveNumber: number): number {
+export function getRelicDropChance(
+  waveNumber: number,
+  activeCurseCount = 0,
+  includeActBonus = false
+): number {
   const w = Math.floor(waveNumber);
-  if (w < 30) return 0;
-  if (w < 40) return 0.03;
-  if (w < 50) return 0.05;
-  if (w < 60) return 0.14;
-  if (w < 70) return 0.2;
-  if (w < 80) return 0.28;
-  if (w < 90) return 0.36;
-  if (w < 100) return 0.44;
-  return 0.52;
+  let base = 0;
+  if (w < 30) base = 0;
+  else if (w < 40) base = 0.03;
+  else if (w < 50) base = 0.05;
+  else if (w < 60) base = 0.14;
+  else if (w < 70) base = 0.2;
+  else if (w < 80) base = 0.28;
+  else if (w < 90) base = 0.36;
+  else if (w < 100) base = 0.44;
+  else base = 0.52;
+
+  if (activeCurseCount <= 0 && !includeActBonus) {
+    return base;
+  }
+  const actBonus = includeActBonus ? getWaveActInfo(w).actRelicBonus : 0;
+  const curseBonus = Math.max(0, Math.floor(activeCurseCount)) * CURSE_RELIC_BONUS_PER_STACK;
+  return Math.min(MAX_RELIC_DROP_CHANCE, base + actBonus + curseBonus);
 }
 
 export function getRelicsForWorld(worldId: ExpeditionId): RelicDef[] {
@@ -2584,6 +2650,583 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
   },
 };
 
+export interface AffectedDeckCardsResult {
+  isGlobal: boolean;
+  matchedCardIds: CardId[];
+  totalDeckSize: number;
+  commanderMatched?: boolean;
+}
+
+const DAMAGING_SKILL_COMMANDER_SET = new Set<CommanderId>([
+  'monarch',
+  'lyra',
+  'solon',
+  'tinkerspark',
+  'ignis',
+  'vex',
+]);
+
+const GLOBAL_PERK_IDS = new Set<string>([
+  'mana_spring',
+  'keep_masonry',
+  'bountiful_tithe',
+  'frenzy_surge',
+  'treasury_grant_coins',
+  'treasury_grant_gems',
+  'treasury_grant_masonry',
+  'grant_mana_drop',
+  'grant_supply_cache',
+  'grant_war_funds',
+]);
+
+export function getAffectedDeckCardsForPerk(
+  perkId: string,
+  deck: readonly CardId[],
+  activeCommander?: CommanderId
+): AffectedDeckCardsResult {
+  const totalDeckSize = deck.length;
+  if (GLOBAL_PERK_IDS.has(perkId)) {
+    return { isGlobal: true, matchedCardIds: [], totalDeckSize };
+  }
+
+  let commanderMatched = false;
+  if (perkId === 'spell_surge' || perkId === 'asc_wiz_arcane_echo') {
+    commanderMatched = activeCommander ? DAMAGING_SKILL_COMMANDER_SET.has(activeCommander) : false;
+  }
+
+  const matchedCardIds: CardId[] = [];
+  for (const id of deck) {
+    const def = CARD_DEFS[id];
+    if (!def) continue;
+    let matches = false;
+    switch (perkId) {
+      case 'ambush_deployment':
+        matches = def.kind !== 'spell';
+        break;
+      case 'vanguard_steel':
+      case 'siege_breaker':
+        matches = def.kind === 'unit' && !def.isHealer;
+        break;
+      case 'iron_bastion':
+      case 'battle_haste':
+        matches = def.kind === 'unit';
+        break;
+      case 'spell_surge':
+        matches = def.kind === 'spell';
+        break;
+      case 'frost_shields':
+        matches = id === 'guard' || id === 'warlord';
+        break;
+      case 'twin_bolts':
+        matches = id === 'crossbow';
+        break;
+      case 'heavy_impact':
+        matches =
+          def.kind === 'unit' &&
+          def.primaryRole !== 'ranged' &&
+          def.primaryRole !== 'support' &&
+          !def.isSapper;
+        break;
+      case 'splitting_sappers':
+        matches = id === 'sapper_duo';
+        break;
+      case 'crownward_emblem':
+        matches = def.faction === 'crownward';
+        break;
+      case 'orc_emblem':
+        matches = def.faction === 'orcs';
+        break;
+      case 'elf_emblem':
+        matches = def.faction === 'sylvan';
+        break;
+      case 'spartan_emblem':
+        matches = def.faction === 'solar';
+        break;
+      case 'wizard_emblem':
+        matches = def.faction === 'pyre';
+        break;
+      // Faction Boons
+      case 'human_aegis_nova':
+        matches = def.faction === 'crownward' && def.kind === 'unit';
+        break;
+      case 'human_divine_mend':
+        matches = id === 'royal_cleric' || id === 'human_shrine';
+        break;
+      case 'human_lance_impact':
+        matches = id === 'guard' || id === 'squire_trio' || id === 'sun_knight';
+        break;
+      case 'orc_bloodlust_leech':
+        matches = def.faction === 'orcs' && def.kind === 'unit';
+        break;
+      case 'orc_volatile_kegs':
+        matches = id === 'sapper_duo' || id === 'barrel_roll';
+        break;
+      case 'orc_ironhide_charge':
+        matches = id === 'orc_brute' || id === 'warlord';
+        break;
+      case 'elf_ricochet_marks':
+      case 'elf_crit_burst':
+        matches = def.faction === 'sylvan';
+        break;
+      case 'elf_forest_stride':
+        matches = def.faction === 'sylvan' && def.kind === 'unit';
+        break;
+      case 'spartan_sun_shatter':
+      case 'spartan_phalanx_wall':
+        matches = def.faction === 'solar' && def.kind === 'unit';
+        break;
+      case 'spartan_siege_salvo':
+        matches =
+          def.faction === 'solar' &&
+          Boolean(
+            def.traits?.includes('piercing') ||
+              def.traits?.includes('siege') ||
+              def.isPiercing ||
+              def.targetGateOnly
+          );
+        break;
+      case 'wiz_chain_sparks':
+      case 'wiz_phoenix_rekindle':
+        matches = def.faction === 'pyre' && def.kind === 'unit';
+        break;
+      case 'wiz_ember_overflow':
+        matches = def.kind === 'spell' || (def.faction === 'pyre' && def.kind === 'unit');
+        break;
+      // Role Boons
+      case 'role_swarm_rush':
+        matches = def.primaryRole === 'swarm';
+        break;
+      case 'role_eagle_eye':
+        matches =
+          def.primaryRole === 'ranged' || id === 'elf_watchtower' || id === 'spartan_turret';
+        break;
+      case 'role_juggernaut':
+        matches = def.primaryRole === 'tank';
+        break;
+      case 'role_spellweaver':
+        matches = def.primaryRole === 'spell';
+        break;
+      case 'role_field_medic':
+        matches =
+          Boolean(def.traits?.includes('healer')) ||
+          (def.faction === 'crownward' && def.kind === 'unit') ||
+          id === 'human_shrine';
+        break;
+      case 'role_architect':
+        matches = def.primaryRole === 'building';
+        break;
+      // Ascended Boons
+      case 'asc_human_holy_aura':
+        matches = def.faction === 'crownward' && def.kind === 'unit';
+        break;
+      case 'asc_human_crown_judgment':
+        matches = def.faction === 'crownward';
+        break;
+      case 'asc_elf_phantom_volley':
+      case 'asc_elf_heartwood_snare':
+        matches = def.faction === 'sylvan';
+        break;
+      case 'asc_spartan_testudo_deflect':
+      case 'asc_spartan_sun_phalanx':
+        matches = def.faction === 'solar' && def.kind === 'unit';
+        break;
+      case 'asc_orc_unstoppable_stampede':
+      case 'asc_orc_scrap_encore':
+        matches = def.faction === 'orcs' && def.kind === 'unit';
+        break;
+      case 'asc_wiz_arcane_echo':
+        matches = def.kind === 'spell';
+        break;
+      case 'asc_wiz_supernova_conflux':
+        matches = def.faction === 'pyre' && def.kind === 'unit';
+        break;
+      case 'asc_mix_dawnstar_wardens':
+        matches = def.primaryRole === 'ranged';
+        break;
+      case 'asc_mix_aegis_phalanx':
+        matches = (def.faction === 'crownward' || def.faction === 'solar') && def.kind === 'unit';
+        break;
+      case 'asc_mix_brimstone_warband':
+        matches = (def.faction === 'orcs' || def.faction === 'pyre') && def.kind === 'unit';
+        break;
+      case 'asc_mix_sun_piercer':
+        matches = def.faction === 'sylvan' || (def.faction === 'solar' && def.kind === 'unit');
+        break;
+      case 'asc_mix_volatile_vanguard':
+        matches = def.faction === 'crownward' && def.kind === 'unit';
+        break;
+      case 'asc_mix_spellblade_swarm':
+        matches = def.primaryRole === 'spell' || def.primaryRole === 'swarm';
+        break;
+      case 'asc_mix_siege_engineers':
+        matches = def.primaryRole === 'building' || def.primaryRole === 'ranged';
+        break;
+      case 'asc_mix_titans_bastion':
+        matches = def.kind === 'unit' && (def.primaryRole === 'tank' || def.baseHp >= 250);
+        break;
+      default:
+        break;
+    }
+    if (matches) {
+      matchedCardIds.push(id);
+    }
+  }
+
+  return {
+    isGlobal: false,
+    matchedCardIds,
+    totalDeckSize,
+    commanderMatched: commanderMatched || undefined,
+  };
+}
+
+// ===== R3: Archetype Synergies =====
+export type ArchetypeId = 'swarm' | 'building' | 'spell' | 'tank' | 'ranged' | 'striker';
+
+export interface ArchetypeSynergyDef {
+  id: ArchetypeId;
+  name: string;
+  roleLabel: string;
+  threshold: 3 | 4;
+  icon: WebpGameIconId;
+  accentColor: string;
+  desc: string;
+}
+
+export interface ActiveArchetypeSynergy {
+  archetypeId: ArchetypeId;
+  count: number;
+  threshold: 3 | 4;
+  active: boolean;
+}
+
+export const ARCHETYPE_ORDER: ArchetypeId[] = [
+  'swarm',
+  'building',
+  'spell',
+  'tank',
+  'ranged',
+  'striker',
+];
+
+export const ARCHETYPE_SYNERGY_DEFS: Record<ArchetypeId, ArchetypeSynergyDef> = {
+  swarm: {
+    id: 'swarm',
+    name: 'Overwhelm',
+    roleLabel: 'Swarm',
+    threshold: 3,
+    icon: 'paw',
+    accentColor: '#34d399',
+    desc: 'Every 3rd Swarm card played spawns +1 bonus unit for free + Swarm units gain +12% Move Speed.',
+  },
+  building: {
+    id: 'building',
+    name: 'Fortress Grid',
+    roleLabel: 'Building',
+    threshold: 3,
+    icon: 'keep',
+    accentColor: '#94a3b8',
+    desc: 'Allied Buildings last +35% longer and deploying any Building emits a 115px shockwave (knockback + 1.0s Stun).',
+  },
+  spell: {
+    id: 'spell',
+    name: 'Arcane Echo',
+    roleLabel: 'Spell',
+    threshold: 3,
+    icon: 'spark',
+    accentColor: '#c084fc',
+    desc: 'Every 3rd Spell cast refunds +1 Mana and trims 2.0s off Commander Active Cooldown.',
+  },
+  tank: {
+    id: 'tank',
+    name: 'Bulwark Line',
+    roleLabel: 'Tank',
+    threshold: 4,
+    icon: 'shield',
+    accentColor: '#60a5fa',
+    desc: 'Tanks gain +15% Armor (within 0.65 cap) and emit a spawn Taunt Pulse (120px enemy -25% Attack Speed for 2.5s).',
+  },
+  ranged: {
+    id: 'ranged',
+    name: 'Killzone Volley',
+    roleLabel: 'Ranged',
+    threshold: 4,
+    icon: 'bow',
+    accentColor: '#fbbf24',
+    desc: 'Ranged units gain +15% Range and deal +20% Bonus Damage vs. slowed, stunned, or marked enemies.',
+  },
+  striker: {
+    id: 'striker',
+    name: 'Blitz Assault',
+    roleLabel: 'Striker',
+    threshold: 4,
+    icon: 'bolt',
+    accentColor: '#f87171',
+    desc: 'Opening Surge (3s): +20% Move Speed & first hit impact burst (+25% DMG + knockback), plus +25% DMG vs. Enemy Guard Towers & Gates.',
+  },
+};
+
+export function computeArchetypeSynergies(
+  deck: readonly CardId[]
+): ActiveArchetypeSynergy[] {
+  const counts: Record<ArchetypeId, number> = {
+    swarm: 0,
+    building: 0,
+    spell: 0,
+    tank: 0,
+    ranged: 0,
+    striker: 0,
+  };
+  for (const id of deck) {
+    const def = CARD_DEFS[id];
+    if (!def) continue;
+    const role = def.primaryRole;
+    if (role !== 'support' && role in counts) {
+      counts[role as ArchetypeId]++;
+    }
+  }
+  return ARCHETYPE_ORDER.map((archetypeId) => {
+    const threshold = ARCHETYPE_SYNERGY_DEFS[archetypeId].threshold;
+    const count = counts[archetypeId];
+    return {
+      archetypeId,
+      count,
+      threshold,
+      active: count >= threshold,
+    };
+  })
+    .filter((s) => s.count > 0)
+    .sort((a, b) => {
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      const ratioA = a.count / a.threshold;
+      const ratioB = b.count / b.threshold;
+      if (ratioB !== ratioA) return ratioB - ratioA;
+      return b.count - a.count;
+    });
+}
+
+// ===== R4: Alchemist Lab, Curses & 5-Act Escalation =====
+export type AlchemistScope = 'unit' | 'spell' | 'building';
+
+export interface AlchemistModifierDef {
+  id: string;
+  kind: 'buff' | 'drawback';
+  scope: AlchemistScope;
+  name: string;
+  shortDesc: string;
+  icon: WebpGameIconId;
+  conflictsWith?: string[];
+}
+
+export const ALCHEMIST_BUFF_DEFS: AlchemistModifierDef[] = [
+  // Unit Buffs (7)
+  { id: 'u_mana_minus1', kind: 'buff', scope: 'unit', name: 'Condensed Brew', shortDesc: '-1 Mana (min 1)', icon: 'mana', conflictsWith: ['d_u_mana_plus1'] },
+  { id: 'u_plus1_spawn', kind: 'buff', scope: 'unit', name: 'Twin Vial', shortDesc: '+1 Spawn Count', icon: 'paw' },
+  { id: 'u_dmg_45', kind: 'buff', scope: 'unit', name: 'Fury Serum', shortDesc: '+45% Attack Damage', icon: 'swords' },
+  { id: 'u_hp_55', kind: 'buff', scope: 'unit', name: 'Titan Tonic', shortDesc: '+55% Max HP', icon: 'shield', conflictsWith: ['d_u_hp_minus22'] },
+  { id: 'u_ignite', kind: 'buff', scope: 'unit', name: 'Ember Coating', shortDesc: 'Attacks Ignite (18% DMG/s, 3s)', icon: 'flame' },
+  { id: 'u_spd_35', kind: 'buff', scope: 'unit', name: 'Quicksilver', shortDesc: '+35% Move Speed', icon: 'feather', conflictsWith: ['d_u_spd_minus18'] },
+  { id: 'u_death_kb', kind: 'buff', scope: 'unit', name: 'Volatile Exit', shortDesc: 'On KO: Shockwave Knockback', icon: 'blast' },
+  // Spell Buffs (4)
+  { id: 's_mana_minus1', kind: 'buff', scope: 'spell', name: 'Arcane Distillate', shortDesc: '-1 Mana (min 1)', icon: 'mana' },
+  { id: 's_echo_60', kind: 'buff', scope: 'spell', name: 'Echo Flask', shortDesc: '60% Chance to Double Cast', icon: 'spark' },
+  { id: 's_rad45_dmg35', kind: 'buff', scope: 'spell', name: 'Volatile Brew', shortDesc: '+45% Radius & +35% Damage', icon: 'blast', conflictsWith: ['d_s_rad_minus20'] },
+  { id: 's_stun_18', kind: 'buff', scope: 'spell', name: 'Concussive Mix', shortDesc: 'Applies 1.8s Stun on hit', icon: 'bolt' },
+  // Building Buffs (4)
+  { id: 'b_mana_minus1', kind: 'buff', scope: 'building', name: 'Prefab Mortar', shortDesc: '-1 Mana (min 1)', icon: 'mana', conflictsWith: ['d_b_mana_plus1'] },
+  { id: 'b_life_hp60', kind: 'buff', scope: 'building', name: 'Reinforced Timber', shortDesc: '+60% Lifetime & Max HP', icon: 'keep', conflictsWith: ['d_b_hp_minus30'] },
+  { id: 'b_pulse_45', kind: 'buff', scope: 'building', name: 'Overclocked Core', shortDesc: '+45% Pulse / Fire Speed', icon: 'gear' },
+  { id: 'b_expire_guards', kind: 'buff', scope: 'building', name: 'Garrison Blueprint', shortDesc: 'Spawns 2 Royal Guards on Expire', icon: 'shield' },
+];
+
+export const ALCHEMIST_DRAWBACK_DEFS: AlchemistModifierDef[] = [
+  // Unit Drawbacks (5)
+  { id: 'd_u_hp_minus22', kind: 'drawback', scope: 'unit', name: 'Brittle Glass', shortDesc: '-22% Max HP', icon: 'warning', conflictsWith: ['u_hp_55'] },
+  { id: 'd_u_spd_minus18', kind: 'drawback', scope: 'unit', name: 'Lead Boots', shortDesc: '-18% Move Speed', icon: 'warning', conflictsWith: ['u_spd_35'] },
+  { id: 'd_u_mana_plus1', kind: 'drawback', scope: 'unit', name: 'Heavy Formula', shortDesc: '+1 Mana Cost', icon: 'warning', conflictsWith: ['u_mana_minus1'] },
+  { id: 'd_u_atkspd_minus20', kind: 'drawback', scope: 'unit', name: 'Thick Viscosity', shortDesc: '-20% Attack Speed', icon: 'warning' },
+  { id: 'd_u_open_dmg20', kind: 'drawback', scope: 'unit', name: 'Exposed Primer', shortDesc: '+20% Damage Taken (first 3s)', icon: 'flame' },
+  // Spell Drawbacks (3)
+  { id: 'd_s_delay_06', kind: 'drawback', scope: 'spell', name: 'Slow Fuse', shortDesc: '+0.6s Cast Delay', icon: 'hourglass' },
+  { id: 'd_s_rad_minus20', kind: 'drawback', scope: 'spell', name: 'Tightened Vial', shortDesc: '-20% Blast Radius', icon: 'warning', conflictsWith: ['s_rad45_dmg35'] },
+  { id: 'd_s_keep_hp3', kind: 'drawback', scope: 'spell', name: 'Blood Catalyst', shortDesc: 'Costs 3% Current Keep HP', icon: 'flame' },
+  // Building Drawbacks (3)
+  { id: 'd_b_hp_minus30', kind: 'drawback', scope: 'building', name: 'Hollow Masonry', shortDesc: '-30% Max HP', icon: 'warning', conflictsWith: ['b_life_hp60'] },
+  { id: 'd_b_mana_plus1', kind: 'drawback', scope: 'building', name: 'Stone Surcharge', shortDesc: '+1 Mana Cost', icon: 'warning', conflictsWith: ['b_mana_minus1'] },
+  { id: 'd_b_backhalf_only', kind: 'drawback', scope: 'building', name: 'Rear Anchor', shortDesc: 'Back-half deploy only', icon: 'warning' },
+];
+
+const ALCHEMIST_MOD_BY_ID = new Map<string, AlchemistModifierDef>(
+  [...ALCHEMIST_BUFF_DEFS, ...ALCHEMIST_DRAWBACK_DEFS].map((m) => [m.id, m])
+);
+
+export function getAlchemistModifierById(id: string): AlchemistModifierDef | undefined {
+  return ALCHEMIST_MOD_BY_ID.get(id);
+}
+
+function shuffleArray<T>(arr: readonly T[]): T[] {
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+function getCardAlchemistScope(cardId: CardId): AlchemistScope {
+  const def = CARD_DEFS[cardId];
+  if (!def) return 'unit';
+  if (def.kind === 'spell') return 'spell';
+  if (def.kind === 'building') return 'building';
+  return 'unit';
+}
+
+export function rollAlchemistOffersForCard(
+  cardId: CardId,
+  existingMutation?: RunCardMutation | null
+): { buffs: AlchemistModifierDef[]; drawbacks: AlchemistModifierDef[] } {
+  const def = CARD_DEFS[cardId];
+  const scope = getCardAlchemistScope(cardId);
+  const allowMinusMana = (def?.manaCost ?? 2) > 1;
+  let eligibleBuffs = ALCHEMIST_BUFF_DEFS.filter(
+    (b) => b.scope === scope && (allowMinusMana || !b.id.endsWith('_mana_minus1'))
+  );
+  if (existingMutation && eligibleBuffs.length > 3) {
+    const alt = eligibleBuffs.filter((b) => b.id !== existingMutation.buffId);
+    if (alt.length >= 3) eligibleBuffs = alt;
+  }
+  const buffs = shuffleArray(eligibleBuffs).slice(0, 3);
+  const eligibleDrawbacks = ALCHEMIST_DRAWBACK_DEFS.filter((d) => d.scope === scope);
+  const drawbacks = shuffleArray(eligibleDrawbacks).slice(0, 3);
+  return { buffs, drawbacks };
+}
+
+export function getFilteredDrawbacksForBuff(
+  cardId: CardId,
+  buffId: string,
+  candidateDrawbacks: AlchemistModifierDef[]
+): AlchemistModifierDef[] {
+  const scope = getCardAlchemistScope(cardId);
+  const buff = getAlchemistModifierById(buffId);
+  const buffConflicts = new Set(buff?.conflictsWith ?? []);
+  return candidateDrawbacks.filter(
+    (d) =>
+      d.kind === 'drawback' &&
+      d.scope === scope &&
+      !buffConflicts.has(d.id) &&
+      !d.conflictsWith?.includes(buffId)
+  );
+}
+
+export interface CurseDef {
+  id: string;
+  name: string;
+  shortDesc: string;
+  icon: 'warning' | 'flame';
+}
+
+export const CURSE_DEFS: CurseDef[] = [
+  { id: 'curse_swift_march', name: 'Swift March', shortDesc: 'Enemies gain +14% Move Speed', icon: 'warning' },
+  { id: 'curse_iron_hide', name: 'Iron Hide', shortDesc: 'Enemies gain +18% Max HP', icon: 'warning' },
+  { id: 'curse_relentless_tide', name: 'Relentless Tide', shortDesc: 'Normal enemies gain +1 extra unit per cluster (cap +2)', icon: 'warning' },
+  { id: 'curse_siege_pressure', name: 'Siege Pressure', shortDesc: 'Enemy Sappers & Siege deal +30% damage to Keep & Buildings', icon: 'flame' },
+  { id: 'curse_thorn_brambles', name: 'Thorn Brambles', shortDesc: 'Allied melee units take 12 reflected damage on every 3rd hit', icon: 'flame' },
+  { id: 'curse_heavy_coffers', name: 'Heavy Coffers', shortDesc: 'Enemies deal +15% Attack Damage', icon: 'warning' },
+  { id: 'curse_volatile_elites', name: 'Volatile Elites', shortDesc: 'Bosses & Elites explode on KO (110px AoE damage)', icon: 'flame' },
+  { id: 'curse_vanguard_escort', name: 'Vanguard Escort', shortDesc: 'Enemy waves spawn 15% faster + Guard Towers +20% HP', icon: 'warning' },
+];
+
+export const MAX_ACTIVE_CURSES = 6;
+export const CURSE_WAVES: readonly number[] = [15, 30, 45, 60, 75, 90];
+export const CURSE_LOOT_BONUS_PER_STACK = 0.10;
+export const CURSE_RELIC_BONUS_PER_STACK = 0.02;
+export const MAX_RELIC_DROP_CHANCE = 0.75;
+
+const CURSE_BY_ID = new Map<string, CurseDef>(CURSE_DEFS.map((c) => [c.id, c]));
+
+export function getCurseDefById(id: string): CurseDef | undefined {
+  return CURSE_BY_ID.get(id);
+}
+
+export interface WaveActInfo {
+  actNumber: 1 | 2 | 3 | 4 | 5;
+  name: string;
+  waveRangeLabel: string;
+  summary: string;
+  eliteCountRange: [number, number];
+  arenaCycleMult: number;
+  visitingSquadRatio: number;
+  dualMinibossWaves: readonly number[];
+  actRelicBonus: number;
+}
+
+export function getWaveActInfo(waveNumber: number): WaveActInfo {
+  const w = Math.max(1, Math.floor(waveNumber));
+  if (w <= 20) {
+    return {
+      actNumber: 1,
+      name: 'Act I: Skirmish',
+      waveRangeLabel: 'Waves 1–20',
+      summary: 'Standard waves and biome hazards.',
+      eliteCountRange: [0, 0],
+      arenaCycleMult: 1.0,
+      visitingSquadRatio: 0,
+      dualMinibossWaves: [85, 95],
+      actRelicBonus: 0,
+    };
+  }
+  if (w <= 40) {
+    return {
+      actNumber: 2,
+      name: 'Act II: Elites',
+      waveRangeLabel: 'Waves 21–40',
+      summary: '1–2 golden Elites/wave (+45% HP + trait; +0.8 Mana & Coins on KO).',
+      eliteCountRange: [1, 2],
+      arenaCycleMult: 1.0,
+      visitingSquadRatio: 0,
+      dualMinibossWaves: [85, 95],
+      actRelicBonus: 0,
+    };
+  }
+  if (w <= 60) {
+    return {
+      actNumber: 3,
+      name: 'Act III: Overdrive',
+      waveRangeLabel: 'Waves 41–60',
+      summary: 'Elites + 25% faster arena mechanic cycles.',
+      eliteCountRange: [1, 2],
+      arenaCycleMult: 0.75,
+      visitingSquadRatio: 0,
+      dualMinibossWaves: [85, 95],
+      actRelicBonus: 0,
+    };
+  }
+  if (w <= 80) {
+    return {
+      actNumber: 4,
+      name: 'Act IV: Cross-Biome Raids',
+      waveRangeLabel: 'Waves 61–80',
+      summary: 'Elites + Overdrive + 25% visiting biome squads.',
+      eliteCountRange: [1, 2],
+      arenaCycleMult: 0.75,
+      visitingSquadRatio: 0.25,
+      dualMinibossWaves: [85, 95],
+      actRelicBonus: 0,
+    };
+  }
+  return {
+    actNumber: 5,
+    name: 'Act V: Sovereign Ascent',
+    waveRangeLabel: 'Waves 81–100',
+    summary: 'All escalations + dual Minibosses on W85/W95 + +8% Relic odds.',
+    eliteCountRange: [1, 2],
+    arenaCycleMult: 0.75,
+    visitingSquadRatio: 0.25,
+    dualMinibossWaves: [85, 95],
+    actRelicBonus: 0.08,
+  };
+}
+
 export interface ActiveSynergy {
   factionId: FactionId;
   count: number;
@@ -2624,6 +3267,8 @@ export interface CardDef {
   id: CardId;
   faction: FactionId;
   name: string;
+  primaryRole: CardPrimaryRole;
+  traits?: CardTraitKeyword[];
   roleTag: string;
   manaCost: number;
   kind: 'unit' | 'spell' | 'building';
@@ -2703,6 +3348,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'guard',
     faction: 'crownward',
     name: 'Royal Guard',
+    primaryRole: 'tank',
     roleTag: 'Tank ×2',
     manaCost: 3,
     kind: 'unit',
@@ -2737,6 +3383,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'squire_trio',
     faction: 'crownward',
     name: 'Squire Squad',
+    primaryRole: 'swarm',
     roleTag: 'Swarm ×4',
     manaCost: 2,
     kind: 'unit',
@@ -2773,7 +3420,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'royal_cleric',
     faction: 'crownward',
     name: 'Royal Cleric',
-    roleTag: 'Healer',
+    primaryRole: 'support',
+    traits: ['healer'],
+    roleTag: 'Support',
     manaCost: 3,
     kind: 'unit',
     unitKind: 'archer',
@@ -2810,7 +3459,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'sun_knight',
     faction: 'crownward',
     name: 'Sun Knight',
-    roleTag: 'Charger ×3',
+    primaryRole: 'striker',
+    roleTag: 'Striker ×3',
     manaCost: 5,
     kind: 'unit',
     unitKind: 'guard',
@@ -2866,15 +3516,17 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'arrow_rain',
     faction: 'crownward',
     name: 'Arrow Rain',
+    primaryRole: 'spell',
+    traits: ['aoe'],
     roleTag: 'Spell',
-    manaCost: 3,
+    manaCost: 2,
     kind: 'spell',
     spellIcon: 'bow',
     spellSpriteKey: 'spell_arrow_rain',
     accentColor: '#4aa8ff',
     spawnCount: 1,
     baseHp: 0,
-    baseDamage: 94,
+    baseDamage: 84,
     speed: 0,
     attackRange: 0,
     sightRange: 0,
@@ -2883,7 +3535,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     radius: 0,
     drawSize: 0,
     spellRadius: 136,
-    spellSlowFactor: 0.42,
+    spellSlowFactor: 0.5,
     spellSlowDuration: 3.5,
     upgradeCosts: [
       { coins: 45, gems: 0 },
@@ -2893,14 +3545,16 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     ],
     lv3Trait: '+22% Volley radius',
     lv5Trait: '+30% Damage',
-    desc: 'Volley anywhere on the map, damaging and slowing foes.',
+    desc: 'Volley anywhere on the map, dealing damage and slowing foes by 50% (3.5s).',
   },
   frost_nova: {
     id: 'frost_nova',
     faction: 'crownward',
     name: 'Frost Nova',
+    primaryRole: 'spell',
+    traits: ['aoe'],
     roleTag: 'Spell',
-    manaCost: 4,
+    manaCost: 3,
     kind: 'spell',
     spellIcon: 'ice',
     spellSpriteKey: 'spell_frost_nova',
@@ -2926,14 +3580,16 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 185, gems: 3 },
       { coins: 290, gems: 5 },
     ],
-    lv3Trait: '+0.8s Freeze duration',
+    lv3Trait: '+0.8s Freeze duration (3.2s)',
     lv5Trait: '+35% Damage',
-    desc: 'Freezes enemies solid anywhere and shatters armor.',
+    desc: 'Freezes enemies solid anywhere (2.4s) and shatters armor for 4.0s.',
   },
   human_shrine: {
     id: 'human_shrine',
     faction: 'crownward',
     name: 'Sanctuary Shrine',
+    primaryRole: 'building',
+    traits: ['healer'],
     roleTag: 'Building',
     manaCost: 4,
     kind: 'building',
@@ -2968,7 +3624,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'human_arbalest',
     faction: 'crownward',
     name: 'Royal Arbalest',
-    roleTag: 'Piercing',
+    primaryRole: 'ranged',
+    traits: ['piercing'],
+    roleTag: 'Ranged',
     manaCost: 4,
     kind: 'unit',
     unitKind: 'archer',
@@ -3006,6 +3664,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'elf_sprites',
     faction: 'sylvan',
     name: 'Forest Sprites',
+    primaryRole: 'swarm',
     roleTag: 'Swarm ×4',
     manaCost: 2,
     kind: 'unit',
@@ -3041,7 +3700,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'elf_archer',
     faction: 'sylvan',
     name: 'Elf Archer',
-    roleTag: 'Sniper',
+    primaryRole: 'ranged',
+    roleTag: 'Ranged',
     manaCost: 3,
     kind: 'unit',
     unitKind: 'archer',
@@ -3094,7 +3754,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'elf_dancer',
     faction: 'sylvan',
     name: 'Blade Dancer',
-    roleTag: 'Assassin',
+    primaryRole: 'striker',
+    roleTag: 'Striker',
     manaCost: 3,
     kind: 'unit',
     unitKind: 'goblin',
@@ -3129,7 +3790,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'elf_stag',
     faction: 'sylvan',
     name: 'Stag Rider',
-    roleTag: 'River-Leap',
+    primaryRole: 'striker',
+    traits: ['river'],
+    roleTag: 'Striker',
     manaCost: 4,
     kind: 'unit',
     unitKind: 'orc',
@@ -3167,7 +3830,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'elf_treant',
     faction: 'sylvan',
     name: 'Moss Treant',
-    roleTag: 'Titan',
+    primaryRole: 'tank',
+    roleTag: 'Tank',
     manaCost: 5,
     kind: 'unit',
     unitKind: 'boss',
@@ -3205,15 +3869,17 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'elf_volley',
     faction: 'sylvan',
     name: "Hunter's Volley",
+    primaryRole: 'spell',
+    traits: ['aoe'],
     roleTag: 'Spell',
-    manaCost: 3,
+    manaCost: 2,
     kind: 'spell',
     spellIcon: 'target',
     spellSpriteKey: 'spell_elf_volley',
     accentColor: '#34d399',
     spawnCount: 1,
     baseHp: 0,
-    baseDamage: 88,
+    baseDamage: 78,
     speed: 0,
     attackRange: 0,
     sightRange: 0,
@@ -3231,12 +3897,13 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     ],
     lv3Trait: 'Applies full 3 Marks on hit',
     lv5Trait: '+30% Damage',
-    desc: 'Emerald arrow storm that marks every hit enemy for crits!',
+    desc: "Emerald arrow storm that applies 2 Hunter's Marks (3 at 3★) for crits!",
   },
   elf_watchtower: {
     id: 'elf_watchtower',
     faction: 'sylvan',
     name: 'Starleaf Watchtower',
+    primaryRole: 'building',
     roleTag: 'Building',
     manaCost: 3,
     kind: 'building',
@@ -3272,6 +3939,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'elf_shadow_archer',
     faction: 'sylvan',
     name: 'Dark Elf Ranger',
+    primaryRole: 'ranged',
     roleTag: 'Ranged',
     manaCost: 4,
     kind: 'unit',
@@ -3309,6 +3977,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'spartan_hoplites',
     faction: 'solar',
     name: 'Hoplite Duo',
+    primaryRole: 'tank',
     roleTag: 'Tank ×2',
     manaCost: 3,
     kind: 'unit',
@@ -3344,6 +4013,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'spartan_javelin',
     faction: 'solar',
     name: 'Javelin Throwers',
+    primaryRole: 'ranged',
     roleTag: 'Ranged ×2',
     manaCost: 3,
     kind: 'unit',
@@ -3379,7 +4049,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'spartan_captain',
     faction: 'solar',
     name: 'Golden Captain',
-    roleTag: 'Bruiser',
+    primaryRole: 'tank',
+    roleTag: 'Tank',
     manaCost: 4,
     kind: 'unit',
     unitKind: 'orc',
@@ -3434,7 +4105,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'spartan_chariot',
     faction: 'solar',
     name: 'Sun Chariot',
-    roleTag: 'Siege Ram',
+    primaryRole: 'striker',
+    traits: ['siege'],
+    roleTag: 'Striker',
     manaCost: 5,
     kind: 'unit',
     unitKind: 'sapper',
@@ -3473,7 +4146,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'spartan_ballista',
     faction: 'solar',
     name: 'Sun Ballista',
-    roleTag: 'Piercing',
+    primaryRole: 'ranged',
+    traits: ['piercing'],
+    roleTag: 'Ranged',
     manaCost: 5,
     kind: 'unit',
     unitKind: 'archer',
@@ -3510,8 +4185,10 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'spartan_flare',
     faction: 'solar',
     name: 'Solar Flare',
+    primaryRole: 'spell',
+    traits: ['aoe'],
     roleTag: 'Spell',
-    manaCost: 4,
+    manaCost: 3,
     kind: 'spell',
     spellIcon: 'sun',
     spellSpriteKey: 'spell_spartan_flare',
@@ -3534,14 +4211,15 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
       { coins: 180, gems: 3 },
       { coins: 280, gems: 5 },
     ],
-    lv3Trait: '+0.8s Stun duration',
+    lv3Trait: '+0.8s Stun duration (2.4s)',
     lv5Trait: '+30% Damage',
-    desc: 'Dazzles foes with a golden flash and shatters their armor!',
+    desc: 'Stuns foes (1.6s), shatters armor (4.0s), and grants allies +18% Haste (3s)!',
   },
   spartan_turret: {
     id: 'spartan_turret',
     faction: 'solar',
     name: 'Sunfire Turret',
+    primaryRole: 'building',
     roleTag: 'Building',
     manaCost: 4,
     kind: 'building',
@@ -3579,6 +4257,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'spartan_oracle',
     faction: 'solar',
     name: 'Sun-Herald Oracle',
+    primaryRole: 'support',
     roleTag: 'Support',
     manaCost: 4,
     kind: 'unit',
@@ -3615,6 +4294,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'goblin_swarm',
     faction: 'orcs',
     name: 'Goblin Mob',
+    primaryRole: 'swarm',
     roleTag: 'Swarm ×4',
     manaCost: 2,
     kind: 'unit',
@@ -3649,6 +4329,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'crossbow',
     faction: 'orcs',
     name: 'Crossbow Ranger',
+    primaryRole: 'ranged',
     roleTag: 'Ranged',
     manaCost: 3,
     kind: 'unit',
@@ -3683,7 +4364,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'sapper_duo',
     faction: 'orcs',
     name: 'Powder Sappers',
-    roleTag: 'Siege ×2',
+    primaryRole: 'striker',
+    traits: ['siege'],
+    roleTag: 'Striker ×2',
     manaCost: 3,
     kind: 'unit',
     unitKind: 'sapper',
@@ -3721,7 +4404,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'orc_brute',
     faction: 'orcs',
     name: 'Iron Brute',
-    roleTag: 'Bruiser',
+    primaryRole: 'tank',
+    roleTag: 'Tank',
     manaCost: 5,
     kind: 'unit',
     unitKind: 'orc',
@@ -3775,7 +4459,8 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'warlord',
     faction: 'orcs',
     name: 'Siege Champion',
-    roleTag: 'Titan',
+    primaryRole: 'tank',
+    roleTag: 'Tank',
     manaCost: 6,
     kind: 'unit',
     unitKind: 'boss',
@@ -3812,15 +4497,17 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'barrel_roll',
     faction: 'orcs',
     name: 'Barrel Roll',
+    primaryRole: 'spell',
+    traits: ['aoe'],
     roleTag: 'Spell',
-    manaCost: 3,
+    manaCost: 2,
     kind: 'spell',
     spellIcon: 'keg',
     spellSpriteKey: 'spell_barrel_roll',
     accentColor: '#c8523b',
     spawnCount: 1,
     baseHp: 0,
-    baseDamage: 102,
+    baseDamage: 86,
     speed: 0,
     attackRange: 0,
     sightRange: 0,
@@ -3838,12 +4525,13 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     ],
     lv3Trait: 'Goblin Count: ×2 → ×3',
     lv5Trait: '+30% Damage',
-    desc: 'Bowls foes back and pops 2 Goblin Raiders onto the spot!',
+    desc: 'Bowls foes back and pops 2 Goblin Raiders (3 at 3★) onto the spot!',
   },
   orc_hut: {
     id: 'orc_hut',
     faction: 'orcs',
     name: 'Goblin War-Hut',
+    primaryRole: 'building',
     roleTag: 'Building',
     manaCost: 4,
     kind: 'building',
@@ -3878,7 +4566,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'orc_bombardier',
     faction: 'orcs',
     name: 'Keg Bombardier',
-    roleTag: 'Ranged AoE',
+    primaryRole: 'ranged',
+    traits: ['aoe'],
+    roleTag: 'Ranged',
     manaCost: 4,
     kind: 'unit',
     unitKind: 'archer',
@@ -3916,6 +4606,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'wiz_sparks',
     faction: 'pyre',
     name: 'Fire Imps',
+    primaryRole: 'swarm',
     roleTag: 'Swarm ×4',
     manaCost: 2,
     kind: 'unit',
@@ -3951,7 +4642,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'wiz_pyro',
     faction: 'pyre',
     name: 'Fire Mage',
-    roleTag: 'Ranged AoE',
+    primaryRole: 'ranged',
+    traits: ['aoe'],
+    roleTag: 'Ranged',
     manaCost: 3,
     kind: 'unit',
     unitKind: 'archer',
@@ -4005,6 +4698,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'wiz_prism',
     faction: 'pyre',
     name: 'Arcane Prism',
+    primaryRole: 'support',
     roleTag: 'Support',
     manaCost: 3,
     kind: 'unit',
@@ -4041,6 +4735,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'wiz_golem',
     faction: 'pyre',
     name: 'Ember Golem',
+    primaryRole: 'tank',
     roleTag: 'Tank',
     manaCost: 5,
     kind: 'unit',
@@ -4078,7 +4773,9 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'wiz_phoenix',
     faction: 'pyre',
     name: 'Phoenix Bot',
-    roleTag: 'River-Glide',
+    primaryRole: 'striker',
+    traits: ['river'],
+    roleTag: 'Striker',
     manaCost: 6,
     kind: 'unit',
     unitKind: 'boss',
@@ -4117,8 +4814,10 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'wiz_fireball',
     faction: 'pyre',
     name: 'Comet Strike',
+    primaryRole: 'spell',
+    traits: ['aoe'],
     roleTag: 'Spell',
-    manaCost: 4,
+    manaCost: 3,
     kind: 'spell',
     spellIcon: 'blast',
     spellSpriteKey: 'spell_wiz_meteor',
@@ -4143,12 +4842,13 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     ],
     lv3Trait: 'Ember patch: 3s → 5s',
     lv5Trait: '+35% Damage',
-    desc: 'Drops a cartoon comet that blasts foes and leaves glowing embers!',
+    desc: 'Drops a comet leaving an ember zone (flat + 2.2% Max HP/s; 1.1%/s vs Bosses)!',
   },
   wiz_manawell: {
     id: 'wiz_manawell',
     faction: 'pyre',
     name: 'Arcane Mana Well',
+    primaryRole: 'building',
     roleTag: 'Building',
     manaCost: 5,
     kind: 'building',
@@ -4183,6 +4883,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     id: 'wiz_arcanist',
     faction: 'pyre',
     name: 'Void Arcanist',
+    primaryRole: 'ranged',
     roleTag: 'Ranged',
     manaCost: 4,
     kind: 'unit',
@@ -4768,6 +5469,15 @@ export function generateLaneWave(
       { lane: offLane, enemyType: 'sapper', count: 1 + Math.min(2, Math.floor(tier / 3)), delay: 6.5, interval: 2.1 },
       { lane: mainLane, enemyType: 'goblin', count: 3 + Math.min(5, tier), delay: 8.5, interval: 0.6 }
     );
+    if (w === 85 || w === 95) {
+      clusters.push({
+        lane: offLane,
+        enemyType: 'boss',
+        count: 1,
+        delay: 4.5,
+        interval: 2.0,
+      });
+    }
   } else {
     const gobCount = 3 + Math.min(7, Math.floor(w * 0.14) + (h1 % 2));
     clusters.push({

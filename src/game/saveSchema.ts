@@ -249,8 +249,65 @@ export interface SavedRunCheckpoint {
   harvested: Resources;
   bankedHarvested?: Resources; // Pass 4: cumulative loot already credited to save.resources
   phoenixFeatherUsed?: boolean; // Pass 4: once-per-run Phoenix Feather revive consumed
+  cardMutations?: RunCardMutation[]; // Pass 9: Alchemist Lab mutations (at most 1 active mutation per cardId)
+  activeCurses?: string[]; // Pass 9: Active Curse IDs (max 6, deduplicated VALID_CURSE_IDS)
+  swiftClearManaBonus?: number; // Pass 9: Pending +0.5 Swift Clear starting mana carryover into waveNumber
   runScore: number;
   enemiesKilled: number;
+}
+
+export const VALID_CURSE_IDS = [
+  'curse_swift_march',
+  'curse_iron_hide',
+  'curse_relentless_tide',
+  'curse_siege_pressure',
+  'curse_thorn_brambles',
+  'curse_heavy_coffers',
+  'curse_volatile_elites',
+  'curse_vanguard_escort',
+] as const;
+
+export const VALID_ALCHEMIST_BUFF_IDS = [
+  'u_mana_minus1',
+  'u_plus1_spawn',
+  'u_dmg_45',
+  'u_hp_55',
+  'u_ignite',
+  'u_spd_35',
+  'u_death_kb',
+  's_mana_minus1',
+  's_echo_60',
+  's_rad45_dmg35',
+  's_stun_18',
+  'b_mana_minus1',
+  'b_life_hp60',
+  'b_pulse_45',
+  'b_expire_guards',
+] as const;
+
+export const VALID_ALCHEMIST_DRAWBACK_IDS = [
+  'd_u_hp_minus22',
+  'd_u_spd_minus18',
+  'd_u_mana_plus1',
+  'd_u_atkspd_minus20',
+  'd_u_open_dmg20',
+  'd_s_delay_06',
+  'd_s_rad_minus20',
+  'd_s_keep_hp3',
+  'd_b_hp_minus30',
+  'd_b_mana_plus1',
+  'd_b_backhalf_only',
+] as const;
+
+const VALID_CURSE_SET = new Set<string>(VALID_CURSE_IDS);
+const VALID_ALCHEMIST_BUFF_SET = new Set<string>(VALID_ALCHEMIST_BUFF_IDS);
+const VALID_ALCHEMIST_DRAWBACK_SET = new Set<string>(VALID_ALCHEMIST_DRAWBACK_IDS);
+
+export interface RunCardMutation {
+  cardId: CardId;
+  buffId: string;
+  drawbackId: string;
+  waveApplied: number;
 }
 
 export interface SaveDataV1 {
@@ -516,6 +573,49 @@ export function parseSavedRunCheckpoint(raw: unknown): SavedRunCheckpoint | null
   }
   if (obj.phoenixFeatherUsed !== undefined) {
     checkpoint.phoenixFeatherUsed = Boolean(obj.phoenixFeatherUsed);
+  }
+  if (Array.isArray(obj.cardMutations)) {
+    const byCard = new Map<CardId, RunCardMutation>();
+    for (const entry of obj.cardMutations) {
+      if (!entry || typeof entry !== 'object') continue;
+      const m = entry as Partial<RunCardMutation>;
+      if (
+        !isValidCardId(m.cardId) ||
+        typeof m.buffId !== 'string' ||
+        !VALID_ALCHEMIST_BUFF_SET.has(m.buffId) ||
+        typeof m.drawbackId !== 'string' ||
+        !VALID_ALCHEMIST_DRAWBACK_SET.has(m.drawbackId)
+      ) {
+        continue;
+      }
+      const waveApplied = clampInt(m.waveApplied, 1, 100, 1);
+      // Keep latest valid entry per cardId (re-assigning moves it to the end with updated order)
+      if (byCard.has(m.cardId)) {
+        byCard.delete(m.cardId);
+      }
+      byCard.set(m.cardId, {
+        cardId: m.cardId,
+        buffId: m.buffId,
+        drawbackId: m.drawbackId,
+        waveApplied,
+      });
+    }
+    checkpoint.cardMutations = Array.from(byCard.values());
+  }
+  if (Array.isArray(obj.activeCurses)) {
+    const seenCurses = new Set<string>();
+    const activeCurses: string[] = [];
+    for (const c of obj.activeCurses) {
+      if (typeof c === 'string' && VALID_CURSE_SET.has(c) && !seenCurses.has(c)) {
+        seenCurses.add(c);
+        activeCurses.push(c);
+        if (activeCurses.length >= 6) break;
+      }
+    }
+    checkpoint.activeCurses = activeCurses;
+  }
+  if (typeof obj.swiftClearManaBonus === 'number' && Number.isFinite(obj.swiftClearManaBonus)) {
+    checkpoint.swiftClearManaBonus = Math.max(0, Math.min(5, obj.swiftClearManaBonus));
   }
   return checkpoint;
 }

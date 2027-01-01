@@ -12,7 +12,9 @@ import {
   getShieldBubbleStamp,
   getTeamRingStamp,
   isOutlinedSheetCached,
+  OutlinedSheetPrewarmEntry,
   prewarmOutlinedSheet,
+  prewarmOutlinedSheetsAsync,
   SOLDIER_WALK_ANIM,
   SpriteTintOverlay,
   WalkAnimState,
@@ -26,7 +28,10 @@ import {
 } from './audio';
 import { collectArenaOutlineSpecs } from './arenaPrewarm';
 import {
+  ActiveArchetypeSynergy,
   ActiveSynergy,
+  AlchemistModifierDef,
+  ArchetypeId,
   ASCENDED_PERK_DEFS,
   BATTLE_KEEP_PLATFORM_ANCHORS,
   BIOME_ENEMY_PROFILES,
@@ -34,8 +39,12 @@ import {
   CARD_DEFS,
   clampDecreeRarity,
   COMMANDER_DEFS,
+  computeArchetypeSynergies,
   computeDeckSynergies,
   computeTreePoints,
+  CURSE_DEFS,
+  CURSE_LOOT_BONUS_PER_STACK,
+  CurseDef,
   ENEMY_DEFS,
   ENEMY_TOWER_DEFS,
   EnemyTowerProjectileStyle,
@@ -45,21 +54,26 @@ import {
   FACTION_BATTLE_KEEP_ANCHORS,
   generateLaneWave,
   GeneratedLaneWave,
+  getAlchemistModifierById,
   getBattleKeepSpriteKey,
   getCardAspectChoice,
   getCardStatsAtLevel,
   getCastleBuildingSpriteKey,
+  getCurseDefById,
   getEffectiveCardDisplay,
   getEnemyGateSpriteKey,
+  getFilteredDrawbacksForBuff,
   getMaxDecreeRarityForKeepLevel,
   getOverflowGrantReward,
   getPerkDefById,
   getPerkDescAtLevel,
   getRelicDropChance,
   getRelicsForWorld,
+  getWaveActInfo,
   getWaveTier,
   isCardAwakened,
   LaneSpawnCluster,
+  MAX_ACTIVE_CURSES,
   MAX_PERK_LEVEL,
   mixHash,
   OVERFLOW_GRANT_PERKS,
@@ -69,7 +83,10 @@ import {
   ProjectileStyle,
   PropDef,
   RARITY_LEVEL_GAIN,
+  rollAlchemistOffersForCard,
   ROYAL_KITS,
+  WaveActInfo,
+  WORLD_ORDER,
 } from './data';
 import { drawMonarchWithWeapon, drawReadyCommanderSprite } from './monarchRenderer';
 import type { GameIconId } from '../ui/GameIcon';
@@ -80,6 +97,7 @@ import {
   FactionId,
   getStarsForWave,
   Resources,
+  RunCardMutation,
   SaveDataV1,
   SavedRunCheckpoint,
   STARTER_CARDS,
@@ -211,7 +229,23 @@ export function getUnitAttackSound(u: {
   return { attack: 'sword', damage: 'slash' };
 }
 
-export type ExpeditionPhase = 'wave' | 'wave_clear' | 'perk_draft' | 'victory' | 'defeat';
+export type ExpeditionPhase =
+  | 'wave'
+  | 'wave_clear'
+  | 'perk_draft'
+  | 'lab_draft'
+  | 'curse_draft'
+  | 'victory'
+  | 'defeat';
+
+export interface AlchemistLabOfferState {
+  selectedCardId: CardId | null;
+  buffsByCard: Partial<Record<CardId, AlchemistModifierDef[]>>;
+  drawbacksByCard: Partial<Record<CardId, AlchemistModifierDef[]>>;
+  selectedBuffId: string | null;
+  selectedDrawbackId: string | null;
+}
+
 export type Team = 'player' | 'enemy';
 
 export const SPELL_TRAVEL_DELAYS: Record<string, number> = {
@@ -322,6 +356,16 @@ export interface ExpeditionHudSnapshot {
   commanderIcon: GameIconId;
   commanderName: string;
   activeSynergies: ActiveSynergy[];
+  activeArchetypes: ActiveArchetypeSynergy[];
+  cardMutations: RunCardMutation[];
+  activeCurses: string[];
+  curseLootBonusPct: number;
+  curseRelicBonusPct: number;
+  waveAct: WaveActInfo;
+  labOffer: AlchemistLabOfferState | null;
+  curseChoices: CurseDef[];
+  manaSurgeActive: boolean;
+  swiftClearBonusNext: number;
   hand: HandCardSnapshot[];
   nextCard: HandCardSnapshot | null;
   selectedHandIndex: number | null;
@@ -424,9 +468,20 @@ interface BattleUnit {
   rampageTimer: number;
   rampageHealCd: number;
   hasteTimer: number;
+  flareHasteTimer: number;
   oracleHasteTimer: number;
   drumHasteTimer?: number;
   juggernautAuraTimer?: number;
+  tauntAtkSlowTimer: number;
+  blitzSurgeTimer: number;
+  blitzFirstHitReady: boolean;
+  mutationIgnite?: boolean;
+  mutationDeathKb?: boolean;
+  mutationOpenVulnTimer: number;
+  meleeHitCounter: number;
+  defeatedHandled?: boolean;
+  isElite?: boolean;
+  eliteTrait?: 'frenzied' | 'armored' | 'vanguard';
   isAwakened?: boolean;
   ascendedAspect?: 'A' | 'B';
   markStacks: number;
@@ -535,6 +590,7 @@ interface Projectile {
   targetCacheId?: number;
   targetPlayerBuildingId?: number;
   attackerId?: number;
+  mutationIgnite?: boolean;
   isPiercing?: boolean;
   pierceMult?: number;
   pierceCap?: number;
@@ -646,6 +702,9 @@ interface PendingSpawn {
   lane: 0 | 1;
   enemyType: EnemyType;
   warned: boolean;
+  isElite?: boolean;
+  eliteTrait?: 'frenzied' | 'armored' | 'vanguard';
+  visitingBiomeId?: ExpeditionId;
 }
 
 interface LaneWarning {
@@ -666,6 +725,8 @@ interface BannerZone {
   pulseTimer: number;
   kind?: 'banner' | 'ember';
   dps?: number;
+  maxHpPctPerSec?: number;
+  bossMaxHpPctPerSec?: number;
 }
 
 interface DeployedBuilding {
@@ -693,6 +754,7 @@ interface DeployedBuilding {
   hitFlash: number;
   spriteKey: string;
   fallbackSpriteKey: string;
+  spawnGuardsOnExpire?: boolean;
 }
 
 type CacheKind = 'mana_crystal' | 'supply_crate' | 'war_drum';
@@ -981,6 +1043,9 @@ export class ExpeditionEngine {
   private waveClearGateBreaker = false;
   private lastOvertimeTick = 0;
   private overtimeHornPlayed = false;
+  private overtimeActive = false;
+  private overtimeDropTimer = 0;
+  private swiftClearManaBonus = 0;
   private wasManaFull = false;
   private pendingSpawns: PendingSpawn[] = [];
   private laneWarnings: LaneWarning[] = [];
@@ -1156,8 +1221,19 @@ export class ExpeditionEngine {
   private supernovaConfluxCd = 0;
   private humanCardsPlayedForJudgment = 0;
   private spellsCastForBladeSwarm = 0;
+  private swarmCardsPlayedForOverwhelm = 0;
+  private spellsCastForArcaneEcho = 0;
   private siegeEngineersCd = 0;
   private mergeTimer = 0;
+  private cardMutations: RunCardMutation[] = [];
+  private cardMutationMap = new Map<CardId, RunCardMutation>();
+  private activeCurses: string[] = [];
+  private activeCurseSet = new Set<string>();
+  private labOffer: AlchemistLabOfferState | null = null;
+  private curseChoices: CurseDef[] = [];
+  private kegRespawnTimer = 0;
+  private kegRespawnUsed = false;
+  private visitingPrewarmed = false;
   private perkChoices: Array<{ perk: PerkDef; rolledRarity: PerkRarity; levelGain: number }> = [];
   private bossChest: BossChestBanner | null = null;
   private lastWaveHarvest: { resources: Resources; gateBreaker: boolean } | null = null;
@@ -1260,6 +1336,21 @@ export class ExpeditionEngine {
         ? { ...resumeCheckpoint.bankedHarvested }
         : { coins: 0, wood: 0, stone: 0, gems: 0 };
       this.phoenixFeatherUsed = Boolean(resumeCheckpoint.phoenixFeatherUsed);
+      this.swiftClearManaBonus = Math.max(0, Math.min(5, resumeCheckpoint.swiftClearManaBonus ?? 0));
+      if (Array.isArray(resumeCheckpoint.cardMutations)) {
+        for (const m of resumeCheckpoint.cardMutations) {
+          this.cardMutationMap.set(m.cardId, { ...m });
+        }
+        this.cardMutations = Array.from(this.cardMutationMap.values());
+      }
+      if (Array.isArray(resumeCheckpoint.activeCurses)) {
+        for (const cid of resumeCheckpoint.activeCurses) {
+          if (!this.activeCurseSet.has(cid) && this.activeCurses.length < MAX_ACTIVE_CURSES) {
+            this.activeCurseSet.add(cid);
+            this.activeCurses.push(cid);
+          }
+        }
+      }
       this.runScore = resumeCheckpoint.runScore;
       this.enemiesKilled = resumeCheckpoint.enemiesKilled;
       for (const [k, v] of Object.entries(resumeCheckpoint.ownedPerks)) {
@@ -1344,7 +1435,70 @@ export class ExpeditionEngine {
 
   private getDeployMinY(cardId: CardId): number {
     if (CARD_DEFS[cardId].kind === 'spell') return DEPLOY_MIN_Y_SPELL;
+    const mut = this.cardMutationMap.get(cardId);
+    if (mut?.drawbackId === 'd_b_backhalf_only') {
+      return Math.round((DEPLOY_MIN_Y_NORMAL + DEPLOY_MAX_Y) * 0.5);
+    }
     return this.isAmbushActive() ? DEPLOY_MIN_Y_AMBUSH : DEPLOY_MIN_Y_NORMAL;
+  }
+
+  private getEquippedDeckList(): CardId[] {
+    const rawDeck = this.save.equippedDeck ?? [];
+    return rawDeck.length >= 4
+      ? rawDeck.filter((id) => Boolean(CARD_DEFS[id]))
+      : [...STARTER_CARDS];
+  }
+
+  private getActiveArchetypes(): ActiveArchetypeSynergy[] {
+    return computeArchetypeSynergies(this.getEquippedDeckList());
+  }
+
+  private isArchetypeActive(archetypeId: ArchetypeId): boolean {
+    return this.getActiveArchetypes().some(
+      (s) => s.archetypeId === archetypeId && s.active
+    );
+  }
+
+  private hasCurse(curseId: string): boolean {
+    return this.activeCurseSet.has(curseId);
+  }
+
+  private getCurseLootMultiplier(): number {
+    return 1 + this.activeCurses.length * CURSE_LOOT_BONUS_PER_STACK;
+  }
+
+  public getCardMutation(cardId: CardId): RunCardMutation | undefined {
+    return this.cardMutationMap.get(cardId);
+  }
+
+  public getWaveAct(): WaveActInfo {
+    return getWaveActInfo(this.waveNumber);
+  }
+
+  private buildCheckpoint(nextWave: number): SavedRunCheckpoint {
+    const cp: SavedRunCheckpoint = {
+      expeditionId: this.expeditionId,
+      waveNumber: Math.max(1, Math.min(100, nextWave)),
+      startWave: this.startWave,
+      keepHp: Math.max(1, Math.round(this.keepHp)),
+      keepMaxHp: Math.max(100, Math.round(this.keepMaxHp)),
+      ownedPerks: Object.fromEntries(this.ownedPerks.entries()),
+      harvested: { ...this.harvested },
+      bankedHarvested: { ...this.bankedHarvested },
+      phoenixFeatherUsed: this.phoenixFeatherUsed,
+      runScore: this.runScore,
+      enemiesKilled: this.enemiesKilled,
+    };
+    if (this.cardMutations.length > 0) {
+      cp.cardMutations = this.cardMutations.map((m) => ({ ...m }));
+    }
+    if (this.activeCurses.length > 0) {
+      cp.activeCurses = [...this.activeCurses];
+    }
+    if (this.swiftClearManaBonus > 0) {
+      cp.swiftClearManaBonus = this.swiftClearManaBonus;
+    }
+    return cp;
   }
 
   private getRelicLevel(relicId: string): number {
@@ -1480,21 +1634,22 @@ export class ExpeditionEngine {
   private resetArenaMechanics(): void {
     const lockedLane = this.currentWave?.lockedLane ?? null;
     const defaultLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
-    this.gladeTimer = 7.5;
+    const cycleMult = this.getWaveAct().arenaCycleMult;
+    this.gladeTimer = 7.5 * cycleMult;
     this.gladeActiveTimer = 0;
     this.gladeLane = defaultLane;
     this.gladeCycleCount = 0;
     this.gladeMode = 'ally';
     this.gladeEnemyHealTickTimer = 0;
 
-    this.solarTimer = 11.0;
+    this.solarTimer = 11.0 * cycleMult;
     this.solarTelegraphTimer = 0;
     this.solarStrikeTimer = 0;
     this.solarLane = defaultLane;
     this.solarStruckUnitIds.clear();
     this.solarBuffedUnitIds.clear();
 
-    this.leylineTimer = 8.0;
+    this.leylineTimer = 8.0 * cycleMult;
     this.leylineSurgeTimer = 0;
     this.leylineLane = defaultLane;
     this.leylineCycleCount = 0;
@@ -1502,14 +1657,16 @@ export class ExpeditionEngine {
     this.leylinePlayerInside = false;
 
     this.volatileKeg = null;
+    this.kegRespawnTimer = 0;
+    this.kegRespawnUsed = false;
   }
 
   private getManaRegenRate(): number {
     const springLv = this.getPerkLevel('mana_spring');
     const springMult = 1 + 0.07 * springLv;
     const commanderBonus = this.activeCommander === 'monarch' ? 1.1 : 1.0;
-    const bossOrLateFrenzy = this.currentWave?.isBoss || this.waveElapsed >= 32;
-    let frenzyMult = bossOrLateFrenzy ? 1.5 : this.currentWave?.isMiniboss ? 1.22 : 1;
+    const bossOrSurge = Boolean(this.currentWave?.isBoss || this.overtimeActive);
+    let frenzyMult = bossOrSurge ? 1.5 : this.currentWave?.isMiniboss ? 1.22 : 1;
     if (this.timeWarpTimer > 0) frenzyMult = Math.max(frenzyMult, 2.0);
     if (this.frenzySurgeTimer > 0) {
       const surgeLv = this.getPerkLevel('frenzy_surge');
@@ -1523,11 +1680,7 @@ export class ExpeditionEngine {
   }
 
   private getActiveSynergies(): ActiveSynergy[] {
-    const rawDeck = this.save.equippedDeck ?? [];
-    const deck =
-      rawDeck.length >= 4
-        ? rawDeck.filter((id) => Boolean(CARD_DEFS[id]))
-        : [...STARTER_CARDS];
+    const deck = this.getEquippedDeckList();
     const counts = this.getDeckFactionCardCounts();
     const masteryEmblem = (fid: FactionId): number =>
       this.getFactionMasteryLevel(fid) >= 5 && counts[fid] >= 3 ? 1 : 0;
@@ -1546,6 +1699,19 @@ export class ExpeditionEngine {
 
   private getEffectiveManaCost(cardId: CardId, handIdx?: number): number {
     let cost = CARD_DEFS[cardId].manaCost;
+    const mut = this.cardMutationMap.get(cardId);
+    if (mut) {
+      if (
+        mut.buffId === 'u_mana_minus1' ||
+        mut.buffId === 's_mana_minus1' ||
+        mut.buffId === 'b_mana_minus1'
+      ) {
+        cost = Math.max(1, cost - 1);
+      }
+      if (mut.drawbackId === 'd_u_mana_plus1' || mut.drawbackId === 'd_b_mana_plus1') {
+        cost += 1;
+      }
+    }
     if (this.activeCommander === 'tinkerspark' && this.cardsPlayedForDiscount >= 3) {
       cost = Math.max(1, cost - 1);
     }
@@ -1559,7 +1725,7 @@ export class ExpeditionEngine {
     ) {
       cost = Math.max(1, cost - 1);
     }
-    return cost;
+    return Math.max(1, cost);
   }
 
   private getFrenzyReason(): string {
@@ -1571,8 +1737,8 @@ export class ExpeditionEngine {
         ? surgeActive
           ? 'Boss'
           : 'Boss Frenzy'
-        : this.waveElapsed >= 32
-        ? 'Overtime'
+        : this.overtimeActive
+        ? 'Mana Surge'
         : this.currentWave?.isMiniboss
         ? surgeActive
           ? 'Miniboss'
@@ -1646,6 +1812,10 @@ export class ExpeditionEngine {
     this.cardsPlayedForFrenzy = 0;
     this.cardsPlayedForDiscount = 0;
     this.spellsCastForWeaver = 0;
+    this.swarmCardsPlayedForOverwhelm = 0;
+    this.spellsCastForArcaneEcho = 0;
+    this.overtimeActive = false;
+    this.overtimeDropTimer = 0;
     this.pendingEchoSpells = [];
     this.pendingSpellImpacts = [];
     this.supernovaConfluxCd = 0;
@@ -1679,9 +1849,10 @@ export class ExpeditionEngine {
     }
 
     const towerDef = ENEMY_TOWER_DEFS[this.expeditionId];
+    const vanguardTowerMult = this.hasCurse('curse_vanguard_escort') ? 1.2 : 1.0;
     for (const lane of this.currentWave.towerLanes) {
       const tx = this.getLaneX(lane, ENEMY_TOWER_Y);
-      const maxHp = Math.round(195 * towerDef.hpMult * this.currentWave.hpScale);
+      const maxHp = Math.round(195 * towerDef.hpMult * this.currentWave.hpScale * vanguardTowerMult);
       const damage = Math.round(14 * towerDef.dmgMult * this.currentWave.dmgScale);
       const attackCooldown = Math.max(0.55, towerDef.attackCooldown / this.currentWave.speedScale);
       this.enemyTowers.push({
@@ -1758,10 +1929,42 @@ export class ExpeditionEngine {
       };
     }
 
-    for (const c of this.currentWave.clusters) {
-      this.scheduleCluster(c);
+    if (this.waveNumber >= 58 && !this.visitingPrewarmed) {
+      this.visitingPrewarmed = true;
+      this.prewarmVisitingBiomeEnemies();
+    }
+
+    const clusters = this.currentWave.clusters;
+    for (let ci = 0; ci < clusters.length; ci++) {
+      this.scheduleCluster(clusters[ci], ci);
     }
     this.pendingSpawns.sort((a, b) => a.spawnAt - b.spawnAt);
+
+    // Act II+ (W21+): Tag 1-2 non-boss spawns as golden-aura Elites
+    const actInfo = this.getWaveAct();
+    if (actInfo.eliteCountRange[1] > 0) {
+      const nonBoss = this.pendingSpawns.filter((ps) => ps.enemyType !== 'boss');
+      if (nonBoss.length > 0) {
+        const [minElites, maxElites] = actInfo.eliteCountRange;
+        const desiredElites = Math.min(
+          nonBoss.length,
+          minElites + (mixHash(this.waveNumber, 17, 43) % (maxElites - minElites + 1))
+        );
+        const traits = ['frenzied', 'armored', 'vanguard'] as const;
+        for (let ei = 0; ei < desiredElites; ei++) {
+          const pickIdx =
+            desiredElites === 1
+              ? Math.floor(nonBoss.length * 0.5)
+              : Math.min(nonBoss.length - 1, Math.floor(((ei + 1) * nonBoss.length) / (desiredElites + 1)));
+          const targetSpawn = nonBoss[pickIdx];
+          if (targetSpawn && !targetSpawn.isElite) {
+            targetSpawn.isElite = true;
+            targetSpawn.eliteTrait = traits[(this.waveNumber + ei) % traits.length];
+          }
+        }
+      }
+    }
+
     this.waveTotalEnemies = this.pendingSpawns.length;
     this.wasGateImmune = this.isEnemyGateImmune();
     this.lastOvertimeTick = 0;
@@ -1771,13 +1974,14 @@ export class ExpeditionEngine {
 
     const startingMana = this.getStartingMana();
     if (!this.hasStartedFirstWave) {
-      this.mana = startingMana;
+      this.mana = Math.min(this.maxMana, startingMana + this.swiftClearManaBonus);
       this.hasStartedFirstWave = true;
     } else {
       const surplus = Math.max(0, this.mana - startingMana);
-      const nextMana = startingMana + surplus * 0.5;
+      const nextMana = startingMana + surplus * 0.5 + this.swiftClearManaBonus;
       this.mana = Math.min(this.maxMana, Math.round(nextMana * 100) / 100);
     }
+    this.swiftClearManaBonus = 0;
     this.selectedHandIndex = null;
     this.draggingHandIndex = null;
     this.phase = 'wave';
@@ -1808,13 +2012,64 @@ export class ExpeditionEngine {
     this.pushHudSnapshot();
   }
 
-  private scheduleCluster(c: LaneSpawnCluster): void {
-    for (let i = 0; i < c.count; i++) {
+  private prewarmVisitingBiomeEnemies(): void {
+    const keys: string[] = [];
+    const specs: OutlinedSheetPrewarmEntry[] = [];
+    const seenKeys = new Set<string>();
+    const roles: EnemyType[] = ['goblin', 'archer', 'sapper', 'orc', 'boss'];
+    for (const biomeId of WORLD_ORDER) {
+      if (biomeId === this.expeditionId) continue;
+      const profile = BIOME_ENEMY_PROFILES[biomeId];
+      if (!profile) continue;
+      for (const role of roles) {
+        const slot = profile.units[role];
+        if (!slot) continue;
+        for (const sk of [slot.walkSpriteKey, slot.attackSpriteKey]) {
+          if (sk && !seenKeys.has(sk)) {
+            seenKeys.add(sk);
+            keys.push(sk);
+            specs.push({ spriteKey: sk, team: 'enemy' });
+          }
+        }
+      }
+    }
+    if (keys.length === 0) return;
+    void spriteRegistry
+      .preloadKeys(keys, undefined, { concurrency: 4, decode: false })
+      .then(() => {
+        if (!this.destroyed) {
+          void prewarmOutlinedSheetsAsync(specs);
+        }
+      });
+  }
+
+  private scheduleCluster(c: LaneSpawnCluster, clusterIdx = 0): void {
+    const extraUnits =
+      this.hasCurse('curse_relentless_tide') && c.enemyType !== 'boss' ? 1 : 0;
+    const totalCount = c.count + Math.min(2, extraUnits);
+    const spawnSpeedMult = this.hasCurse('curse_vanguard_escort') ? 0.85 : 1.0;
+
+    let visitingBiomeId: ExpeditionId | undefined;
+    const actInfo = this.getWaveAct();
+    if (
+      actInfo.visitingSquadRatio > 0 &&
+      c.enemyType !== 'boss' &&
+      clusterIdx % 4 === 1
+    ) {
+      const others = WORLD_ORDER.filter((id) => id !== this.expeditionId);
+      if (others.length > 0) {
+        visitingBiomeId =
+          others[mixHash(this.waveNumber, clusterIdx, 31) % others.length];
+      }
+    }
+
+    for (let i = 0; i < totalCount; i++) {
       this.pendingSpawns.push({
-        spawnAt: c.delay + i * c.interval,
+        spawnAt: (c.delay + i * c.interval) * spawnSpeedMult,
         lane: c.lane,
         enemyType: c.enemyType,
         warned: false,
+        visitingBiomeId,
       });
     }
   }
@@ -2151,7 +2406,7 @@ export class ExpeditionEngine {
           const swarmCardId =
             this.save.equippedDeck.find((cid) => {
               const cd = CARD_DEFS[cid];
-              return cd?.kind === 'unit' && cd.spawnCount >= 3 && cd.manaCost <= 2;
+              return cd?.primaryRole === 'swarm';
             }) ?? 'squire_trio';
           const swarmStats = getCardStatsAtLevel(
             swarmCardId,
@@ -2183,7 +2438,18 @@ export class ExpeditionEngine {
       this.spawnRing(x, deployY, 72, def.accentColor, 4);
     } else {
       const lane: 0 | 1 = lockedLane !== null ? (lockedLane === 0 ? 1 : 0) : x < 420 ? 0 : 1;
-      this.spawnPlayerCardUnits(cardId, lane, x, y, stats);
+      const mut = this.cardMutationMap.get(cardId);
+      let extraSpawn = mut?.buffId === 'u_plus1_spawn' ? 1 : 0;
+      if (def.primaryRole === 'swarm' && this.isArchetypeActive('swarm')) {
+        this.swarmCardsPlayedForOverwhelm++;
+        if (this.swarmCardsPlayedForOverwhelm % 3 === 0) {
+          extraSpawn += 1;
+          this.spawnFloatingText(x, y - 34, 'OVERWHELM +1!', '#34d399');
+        }
+      }
+      const spawnStats =
+        extraSpawn > 0 ? { ...stats, spawnCount: stats.spawnCount + extraSpawn } : stats;
+      this.spawnPlayerCardUnits(cardId, lane, x, y, spawnStats);
       soundEngine.playUnitSummon(def.faction, getCardSummonArchetype(cardId));
       this.spawnRing(x, y, 56, def.accentColor, 3.5);
 
@@ -2285,6 +2551,7 @@ export class ExpeditionEngine {
     isEcho = false
   ): void {
     const def = CARD_DEFS[cardId];
+    const mut = this.cardMutationMap.get(cardId);
     const surgeLv = this.getPerkLevel('spell_surge');
     const weaverLv = this.getPerkLevel('role_spellweaver');
     const overflowLv = this.getPerkLevel('wiz_ember_overflow');
@@ -2292,17 +2559,34 @@ export class ExpeditionEngine {
     const ignisMult = this.activeCommander === 'ignis' ? 1.2 : 1.0;
     const lensLv = this.getRelicLevel('relic_solar_lens');
     const lensMult = [1, 1.14, 1.24, 1.36][Math.min(3, lensLv)];
+    const mutDmgMult = mut?.buffId === 's_rad45_dmg35' ? 1.35 : 1;
+    const mutRadMult =
+      mut?.buffId === 's_rad45_dmg35' ? 1.45 : mut?.drawbackId === 'd_s_rad_minus20' ? 0.8 : 1;
     const dmgMult =
       (1 + 0.14 * surgeLv + 0.14 * weaverLv + 0.12 * overflowLv + 0.2 * kegLv) *
       ignisMult *
       lensMult *
+      mutDmgMult *
       powerMult;
-    const radiusMult = 1 + Math.min(0.7, 0.04 * surgeLv + 0.25 * kegLv);
+    const radiusMult = (1 + Math.min(0.7, 0.04 * surgeLv + 0.25 * kegLv)) * mutRadMult;
     const radius = stats.spellRadius * radiusMult;
     const damage = Math.round(stats.damage * dmgMult);
     const cardLv = this.save.cardLevels[cardId] ?? 1;
 
     if (!isEcho) {
+      if (mut?.drawbackId === 'd_s_keep_hp3') {
+        const hpCost = Math.max(1, Math.floor(this.keepHp * 0.03));
+        this.keepHp = Math.max(1, this.keepHp - hpCost);
+        this.keepHitFlash = 0.12;
+      }
+      if (this.isArchetypeActive('spell')) {
+        this.spellsCastForArcaneEcho++;
+        if (this.spellsCastForArcaneEcho % 3 === 0) {
+          this.mana = Math.min(this.maxMana, this.mana + 1);
+          this.skill1Cd = Math.max(0, this.skill1Cd - 2.0);
+          this.spawnFloatingText(x, y - 72, 'ARCANE ECHO! +1 MANA', '#c084fc');
+        }
+      }
       const pyreTier = this.getSynergyTier('pyre');
       if (pyreTier >= 4) {
         this.spellfireNonWizBuffTimer = pyreTier >= 6 ? 5.0 : 4.0;
@@ -2316,11 +2600,15 @@ export class ExpeditionEngine {
         this.pendingEchoSpells.push({ delay: 1.2, cardId, x, y, stats });
         this.skill1Cd = Math.max(0, this.skill1Cd - 1.5);
       }
+      if (mut?.buffId === 's_echo_60' && Math.random() < 0.6) {
+        this.pendingEchoSpells.push({ delay: 0.38, cardId, x, y, stats });
+      }
     }
 
     soundEngine.playSpellWindup(cardId, this.battleSpeed);
 
-    const delay = SPELL_TRAVEL_DELAYS[cardId] ?? 0;
+    const delay =
+      (SPELL_TRAVEL_DELAYS[cardId] ?? 0) + (mut?.drawbackId === 'd_s_delay_06' ? 0.6 : 0);
     const impact: PendingSpellImpact = {
       cardId,
       x,
@@ -2389,7 +2677,7 @@ export class ExpeditionEngine {
           splashRadius: 0,
         });
       }
-    } else {
+    } else if (cardId === 'arrow_rain') {
       for (let i = 0; i < 12; i++) {
         const ang = Math.random() * Math.PI * 2;
         const r = Math.random() * radius * 0.85;
@@ -2417,6 +2705,9 @@ export class ExpeditionEngine {
           splashRadius: 0,
         });
       }
+    } else if (cardId === 'frost_nova' || cardId === 'spartan_flare') {
+      const telegraphColor = cardId === 'frost_nova' ? '#6ce2ff' : '#ffd54f';
+      this.spawnRing(x, y, radius, telegraphColor, 4, Math.max(0.45, delay));
     }
   }
 
@@ -2457,6 +2748,8 @@ export class ExpeditionEngine {
         pulseTimer: 0.4,
         kind: 'ember',
         dps: Math.round(damage * 0.28),
+        maxHpPctPerSec: 0.022,
+        bossMaxHpPctPerSec: 0.011,
       });
     } else if (cardId === 'spartan_flare') {
       this.spawnRing(x, y, radius, '#ffd54f', 6);
@@ -2500,6 +2793,7 @@ export class ExpeditionEngine {
         ? 'explosive'
         : 'pierce';
 
+    const mut = this.cardMutationMap.get(cardId);
     this.syncUnitCachesIfDirty();
     for (let i = 0; i < this.enemyUnits.length; i++) {
       const u = this.enemyUnits[i];
@@ -2518,8 +2812,11 @@ export class ExpeditionEngine {
           u.stunTimer = Math.max(u.stunTimer, freezeDuration + spireFrost);
           u.slowTimer = Math.max(u.slowTimer, slowDuration);
           u.slowFactor = Math.max(u.slowFactor, slowFactor);
+          if (u.shatterTimer <= 0) soundEngine.playShatter();
+          u.shatterTimer = Math.max(u.shatterTimer, 4.0);
         } else if (cardId === 'spartan_flare') {
           u.stunTimer = Math.max(u.stunTimer, cardLv >= 3 ? 2.4 : 1.6);
+          if (u.shatterTimer <= 0) soundEngine.playShatter();
           u.shatterTimer = Math.max(u.shatterTimer, 4.0);
         } else if (cardId === 'elf_volley') {
           u.markStacks = Math.min(3, u.markStacks + (cardLv >= 3 ? 3 : 2));
@@ -2527,6 +2824,25 @@ export class ExpeditionEngine {
           u.slowTimer = Math.max(u.slowTimer, slowDuration);
           u.slowFactor = Math.max(u.slowFactor, slowFactor);
         }
+        if (mut?.buffId === 's_stun_18') {
+          u.stunTimer = Math.max(u.stunTimer, 1.8);
+        }
+      }
+    }
+
+    if (cardId === 'spartan_flare') {
+      let hastedCount = 0;
+      for (let i = 0; i < this.playerUnits.length; i++) {
+        const ally = this.playerUnits[i];
+        if (ally.hp <= 0) continue;
+        if (Math.hypot(ally.x - x, ally.y - y) <= radius + ally.radius) {
+          ally.flareHasteTimer = Math.max(ally.flareHasteTimer, 3.0);
+          this.spawnRing(ally.x, ally.y - 6, 30, '#ffd54f', 2.5);
+          hastedCount++;
+        }
+      }
+      if (hastedCount > 0) {
+        this.spawnFloatingText(x, y - 44, '+18% HASTE!', '#ffd54f');
       }
     }
 
@@ -2592,16 +2908,29 @@ export class ExpeditionEngine {
       this.spawnDustBurst(oldest.x, oldest.y, 10, '#d7ccc8');
     }
 
+    const mut = this.cardMutationMap.get(cardId);
+    const fortressGridActive = this.isArchetypeActive('building');
     const level = this.save.cardLevels[cardId] ?? 1;
     const wcMult = this.getWarCollegeMult();
     const archLv = this.getPerkLevel('role_architect');
-    const hpPerk = 1 + 0.25 * archLv;
-    const duration = (def.buildingDuration ?? 26) * (1 + 0.25 * archLv);
+    const hpMutMult =
+      mut?.buffId === 'b_life_hp60' ? 1.6 : mut?.drawbackId === 'd_b_hp_minus30' ? 0.7 : 1;
+    const lifeMutMult = mut?.buffId === 'b_life_hp60' ? 1.6 : 1;
+    const pulseMutMult = mut?.buffId === 'b_pulse_45' ? 1.45 : 1;
+    const hpPerk = (1 + 0.25 * archLv) * hpMutMult;
+    const duration =
+      (def.buildingDuration ?? 26) *
+      (1 + 0.25 * archLv) *
+      lifeMutMult *
+      (fortressGridActive ? 1.35 : 1);
     const basePulse =
       stats.attackCooldown > 0
         ? stats.attackCooldown
         : def.buildingPulseInterval ?? 2.0;
-    const pulseInterval = Math.max(0.45, basePulse / (1 + 0.15 * archLv));
+    const pulseInterval = Math.max(
+      0.35,
+      basePulse / ((1 + 0.15 * archLv) * pulseMutMult)
+    );
     const maxHp = Math.round(stats.hp * wcMult * hpPerk);
     const medicLv = this.getPerkLevel('role_field_medic');
     const eagleLv = this.getPerkLevel('role_eagle_eye');
@@ -2645,7 +2974,26 @@ export class ExpeditionEngine {
       hitFlash: 0,
       spriteKey: def.buildingSpriteKey ?? def.buildingFallbackSpriteKey ?? 'tower_archer_lv3',
       fallbackSpriteKey: def.buildingFallbackSpriteKey ?? 'tower_archer_lv3',
+      spawnGuardsOnExpire: mut?.buffId === 'b_expire_guards',
     });
+    if (fortressGridActive) {
+      this.syncUnitCachesIfDirty();
+      this.spawnRing(x, y, 115, '#94a3b8', 4.5);
+      for (let i = 0; i < this.enemyUnits.length; i++) {
+        const foe = this.enemyUnits[i];
+        if (foe.hp <= 0) continue;
+        const dx = foe.x - x;
+        const dy = foe.y - y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 115 + foe.radius) {
+          const inv = 1 / Math.max(1, dist);
+          foe.kbVx += dx * inv * 95;
+          foe.kbVy += dy * inv * 95 - 120;
+          foe.stunTimer = Math.max(foe.stunTimer, 1.0);
+        }
+      }
+      this.spawnFloatingText(x, y - 66, 'FORTRESS GRID!', '#cbd5e1');
+    }
     this.spawnFloatingText(x, y - 48, def.name.toUpperCase(), def.accentColor);
   }
 
@@ -2658,9 +3006,16 @@ export class ExpeditionEngine {
     allowAnyZone = false
   ): void {
     const def = CARD_DEFS[cardId];
+    const mut = this.cardMutationMap.get(cardId);
     const wcMult = this.getWarCollegeMult();
-    const isHeavy = def.baseHp >= 250;
-    const isSwarm = def.spawnCount >= 3 && def.manaCost <= 2;
+    const isHeavy = def.primaryRole === 'tank';
+    const isSwarm = def.primaryRole === 'swarm';
+    const isRangedRole = def.primaryRole === 'ranged';
+    const isStrikerRole = def.primaryRole === 'striker';
+    const swarmArchActive = isSwarm && this.isArchetypeActive('swarm');
+    const tankArchActive = isHeavy && this.isArchetypeActive('tank');
+    const rangedArchActive = isRangedRole && this.isArchetypeActive('ranged');
+    const strikerArchActive = isStrikerRole && this.isArchetypeActive('striker');
     const aegisRelicLv = !def.isRanged ? this.getRelicLevel('relic_bronze_aegis') : 0;
     const aegisRelicHpMult = [1, 1.1, 1.16, 1.24][Math.min(3, aegisRelicLv)];
     const aegisRelicArmor = [0, 0.08, 0.14, 0.2][Math.min(3, aegisRelicLv)];
@@ -2668,6 +3023,12 @@ export class ExpeditionEngine {
     const quiverAtkSpdMult = [1, 1.1, 1.18, 1.28][Math.min(3, quiverLv)];
     const quiverRangeMult = [1, 1.08, 1.14, 1.22][Math.min(3, quiverLv)];
     const powderMult = [1, 1.15, 1.25, 1.38][Math.min(3, this.getRelicLevel('relic_marsh_powderhorn'))];
+    const mutHpMult =
+      mut?.buffId === 'u_hp_55' ? 1.55 : mut?.drawbackId === 'd_u_hp_minus22' ? 0.78 : 1;
+    const mutDmgMult = mut?.buffId === 'u_dmg_45' ? 1.45 : 1;
+    const mutSpdMult =
+      mut?.buffId === 'u_spd_35' ? 1.35 : mut?.drawbackId === 'd_u_spd_minus18' ? 0.82 : 1;
+    const mutAtkSpdMult = mut?.drawbackId === 'd_u_atkspd_minus20' ? 0.8 : 1;
     const hpPerk =
       (1 +
         0.12 * this.getPerkLevel('iron_bastion') +
@@ -2675,24 +3036,30 @@ export class ExpeditionEngine {
         (def.unitKind === 'orc' || def.unitKind === 'boss'
           ? 0.18 * this.getPerkLevel('orc_ironhide_charge')
           : 0)) *
-      aegisRelicHpMult;
-    const dmgPerk = def.isHealer
-      ? 1
-      : 1 +
-        0.1 * this.getPerkLevel('vanguard_steel') +
-        (def.isRanged ? 0.14 * this.getPerkLevel('role_eagle_eye') : 0) +
-        (def.isSapper ? 0.2 * this.getPerkLevel('orc_volatile_kegs') : 0) +
-        (def.unitKind === 'orc' || def.unitKind === 'boss'
-          ? 0.12 * this.getPerkLevel('orc_ironhide_charge')
-          : 0);
+      aegisRelicHpMult *
+      mutHpMult;
+    const dmgPerk =
+      (def.isHealer
+        ? 1
+        : 1 +
+          0.1 * this.getPerkLevel('vanguard_steel') +
+          (def.isRanged ? 0.14 * this.getPerkLevel('role_eagle_eye') : 0) +
+          (def.isSapper ? 0.2 * this.getPerkLevel('orc_volatile_kegs') : 0) +
+          (def.unitKind === 'orc' || def.unitKind === 'boss'
+            ? 0.12 * this.getPerkLevel('orc_ironhide_charge')
+            : 0)) * mutDmgMult;
     const hasteLv = this.getPerkLevel('battle_haste');
     const elfStrideLv = def.faction === 'sylvan' ? this.getPerkLevel('elf_forest_stride') : 0;
     const wizRekindleLv = def.faction === 'pyre' ? this.getPerkLevel('wiz_phoenix_rekindle') : 0;
     const swarmRushLv = isSwarm ? this.getPerkLevel('role_swarm_rush') : 0;
     const atkSpdMult =
       (1 + 0.07 * hasteLv + 0.12 * elfStrideLv + 0.18 * wizRekindleLv + 0.1 * swarmRushLv) *
-      quiverAtkSpdMult;
-    const moveSpdMult = 1 + Math.min(0.6, 0.03 * hasteLv + 0.15 * elfStrideLv + 0.08 * swarmRushLv);
+      quiverAtkSpdMult *
+      mutAtkSpdMult;
+    const moveSpdMult =
+      (1 + Math.min(0.6, 0.03 * hasteLv + 0.15 * elfStrideLv + 0.08 * swarmRushLv)) *
+      (swarmArchActive ? 1.12 : 1) *
+      mutSpdMult;
     const siegeMult =
       (1 +
         0.16 * this.getPerkLevel('siege_breaker') +
@@ -2801,9 +3168,17 @@ export class ExpeditionEngine {
         rampageTimer: spawnWithRampage ? 5.5 : 0,
         rampageHealCd: 0,
         hasteTimer: 0,
+        flareHasteTimer: 0,
         oracleHasteTimer: 0,
         drumHasteTimer: 0,
         juggernautAuraTimer: 0,
+        tauntAtkSlowTimer: 0,
+        blitzSurgeTimer: strikerArchActive ? 3.0 : 0,
+        blitzFirstHitReady: strikerArchActive,
+        mutationIgnite: mut?.buffId === 'u_ignite',
+        mutationDeathKb: mut?.buffId === 'u_death_kb',
+        mutationOpenVulnTimer: mut?.drawbackId === 'd_u_open_dmg20' ? 3.0 : 0,
+        meleeHitCounter: 0,
         isAwakened,
         ascendedAspect: isAwakened ? aspect : undefined,
         markStacks: 0,
@@ -2816,7 +3191,7 @@ export class ExpeditionEngine {
         burnDps: 0,
         shatterTimer: 0,
         firstHitShield: stats.firstHitShield,
-        armorPct: Math.min(0.65, stats.armorPct + aegisRelicArmor),
+        armorPct: Math.min(0.65, stats.armorPct + aegisRelicArmor + (tankArchActive ? 0.15 : 0)),
         damage,
         speed: stats.speed * moveSpdMult,
         attackRange:
@@ -2825,7 +3200,8 @@ export class ExpeditionEngine {
                 stats.attackRange *
                   (this.activeCommander === 'lyra' ? 1.18 : 1) *
                   (1 + 0.15 * this.getPerkLevel('role_eagle_eye')) *
-                  quiverRangeMult
+                  quiverRangeMult *
+                  (rangedArchActive ? 1.15 : 1)
               )
             : stats.attackRange,
         sightRange: def.sightRange,
@@ -2898,13 +3274,35 @@ export class ExpeditionEngine {
       this.units.push(unit);
       this.registerUnitInCaches(unit);
       this.spawnDustBurst(sx, sy + 6, 4, '#b8e0ff');
+      if (tankArchActive) {
+        this.spawnRing(sx, sy, 120, '#60a5fa', 3.5);
+        for (let ei = 0; ei < this.enemyUnits.length; ei++) {
+          const foe = this.enemyUnits[ei];
+          if (foe.hp <= 0) continue;
+          if (Math.hypot(foe.x - sx, foe.y - sy) <= 120 + foe.radius) {
+            foe.tauntAtkSlowTimer = Math.max(foe.tauntAtkSlowTimer, 2.5);
+          }
+        }
+      }
     }
   }
 
-  private spawnEnemyUnit(lane: 0 | 1, type: EnemyType): void {
+  private spawnEnemyUnit(
+    lane: 0 | 1,
+    type: EnemyType,
+    opts?: {
+      isElite?: boolean;
+      eliteTrait?: 'frenzied' | 'armored' | 'vanguard';
+      visitingBiomeId?: ExpeditionId;
+    }
+  ): void {
     const def = ENEMY_DEFS[type];
-    const profile = BIOME_ENEMY_PROFILES[this.expeditionId];
-    const slot = profile.units[type];
+    const homeProfile = BIOME_ENEMY_PROFILES[this.expeditionId];
+    const homeSlot = homeProfile.units[type];
+    const visitingProfile = opts?.visitingBiomeId
+      ? BIOME_ENEMY_PROFILES[opts.visitingBiomeId]
+      : undefined;
+    const slot = visitingProfile?.units[type] ?? homeSlot;
     const isSapper = slot.isSapperOverride !== undefined ? slot.isSapperOverride : Boolean(def.isSapper);
     const targetGateOnly =
       slot.targetGateOnlyOverride !== undefined ? slot.targetGateOnlyOverride : Boolean(def.isSapper);
@@ -2921,14 +3319,29 @@ export class ExpeditionEngine {
     const sx = this.getLaneX(lane, ENEMY_GATE_PORTAL_Y + 12) + (Math.random() - 0.5) * 44;
     const sy = ENEMY_GATE_PORTAL_Y + 12 + Math.random() * 14;
     const minibossHpMult = type === 'boss' && !this.currentWave.isBoss ? 0.72 : 1;
-    const maxHp = Math.round(def.baseHp * this.currentWave.hpScale * minibossHpMult);
+    const isElite = Boolean(opts?.isElite && type !== 'boss');
+    const eliteTrait = isElite ? opts?.eliteTrait ?? 'vanguard' : undefined;
+    const curseHpMult = this.hasCurse('curse_iron_hide') ? 1.18 : 1;
+    const curseDmgMult = this.hasCurse('curse_heavy_coffers') ? 1.15 : 1;
+    const curseSpdMult = this.hasCurse('curse_swift_march') ? 1.14 : 1;
+    const eliteHpMult = isElite ? 1.45 : 1;
+    const eliteDmgMult = isElite && eliteTrait === 'vanguard' ? 1.2 : 1;
+    const eliteSpdMult = isElite && eliteTrait === 'frenzied' ? 1.2 : 1;
+    const eliteArmorBonus = isElite && eliteTrait === 'armored' ? 0.15 : 0;
+
+    const maxHp = Math.round(
+      def.baseHp * this.currentWave.hpScale * minibossHpMult * curseHpMult * eliteHpMult
+    );
     const baseDamage = def.isSapper && !isSapper ? 18 : def.damage;
-    const damage = Math.round(baseDamage * this.currentWave.dmgScale);
+    const damage = Math.round(
+      baseDamage * this.currentWave.dmgScale * curseDmgMult * eliteDmgMult
+    );
     const baseAtkCd = def.isSapper && !isSapper ? 1.0 : def.attackCooldown;
     const atkCd = Math.max(0.45, baseAtkCd / this.currentWave.speedScale);
     const baseArmor = type === 'orc' || type === 'boss' ? this.currentWave.heavyArmorPct : 0;
-    const armorPct = Math.min(0.65, baseArmor + (slot.armorBonus ?? 0));
-    const speed = def.speed * 0.82 * this.currentWave.speedScale * (slot.speedMult ?? 1);
+    const armorPct = Math.min(0.65, baseArmor + (slot.armorBonus ?? 0) + eliteArmorBonus);
+    const speed =
+      def.speed * 0.82 * this.currentWave.speedScale * (slot.speedMult ?? 1) * curseSpdMult * eliteSpdMult;
     const splashRadius =
       slot.splashRadius !== undefined
         ? slot.splashRadius
@@ -2947,7 +3360,7 @@ export class ExpeditionEngine {
       id: this.nextEntityId++,
       team: 'enemy',
       unitKind: type,
-      name: slot.name,
+      name: isElite ? `Elite ${slot.name}` : slot.name,
       lane,
       x: sx,
       y: sy,
@@ -2962,7 +3375,15 @@ export class ExpeditionEngine {
       rampageTimer: 0,
       rampageHealCd: 0,
       hasteTimer: 0,
+      flareHasteTimer: 0,
       oracleHasteTimer: 0,
+      tauntAtkSlowTimer: 0,
+      blitzSurgeTimer: 0,
+      blitzFirstHitReady: false,
+      mutationOpenVulnTimer: 0,
+      meleeHitCounter: 0,
+      isElite,
+      eliteTrait,
       markStacks: 0,
       arcaneCharges: 0,
       phalanxLinked: false,
@@ -2971,7 +3392,7 @@ export class ExpeditionEngine {
       burnTimer: 0,
       burnDps: 0,
       shatterTimer: 0,
-      faction: this.def.enemyFactionId,
+      faction: visitingProfile ? EXPEDITIONS[opts!.visitingBiomeId!].enemyFactionId : this.def.enemyFactionId,
       firstHitShield: false,
       armorPct,
       damage,
@@ -2981,7 +3402,7 @@ export class ExpeditionEngine {
       attackCooldown: atkCd,
       mass: slot.mass,
       radius: def.radius,
-      drawSize: slot.drawSize,
+      drawSize: isElite ? Math.round(slot.drawSize * 1.1) : slot.drawSize,
       splashRadius,
       knockbackForce,
       gateDmgMult: 1,
@@ -2997,8 +3418,8 @@ export class ExpeditionEngine {
       targetGateOnly,
       walkSpriteKey: slot.walkSpriteKey,
       attackSpriteKey: slot.attackSpriteKey,
-      fallbackWalkKey: slot.walkSpriteKey,
-      fallbackAttackKey: slot.attackSpriteKey,
+      fallbackWalkKey: homeSlot.walkSpriteKey,
+      fallbackAttackKey: homeSlot.attackSpriteKey,
       biomeProjectileStyle: slot.projectileStyle,
       projectileBurnDpsPct: slot.burnDpsPct,
       projectileBurnDuration: slot.burnDuration,
@@ -3697,29 +4118,210 @@ export class ExpeditionEngine {
     } else {
       if (this.waveNumber < 100) {
         const unbankedDelta = this.consumeUnbankedDelta();
-        const updatedCheckpoint: SavedRunCheckpoint = {
-          expeditionId: this.expeditionId,
-          waveNumber: this.waveNumber + 1,
-          startWave: this.startWave,
-          keepHp: Math.max(1, Math.round(this.keepHp)),
-          keepMaxHp: Math.max(100, Math.round(this.keepMaxHp)),
-          ownedPerks: Object.fromEntries(this.ownedPerks.entries()),
-          harvested: { ...this.harvested },
-          bankedHarvested: { ...this.bankedHarvested },
-          phoenixFeatherUsed: this.phoenixFeatherUsed,
-          runScore: this.runScore,
-          enemiesKilled: this.enemiesKilled,
-        };
         this.callbacks.onWaveCheckpoint(
-          updatedCheckpoint,
+          this.buildCheckpoint(this.waveNumber + 1),
           this.waveNumber,
           false,
           unbankedDelta,
           this.relicPityCounter
         );
       }
+      if (this.waveNumber % 10 === 0 && this.waveNumber < 100) {
+        this.openAlchemistLab();
+        this.phase = 'lab_draft';
+        this.pushHudSnapshot();
+        return;
+      }
+      if (
+        this.waveNumber % 15 === 0 &&
+        this.waveNumber < 100 &&
+        this.activeCurses.length < MAX_ACTIVE_CURSES
+      ) {
+        this.openCurseDraft();
+        this.phase = 'curse_draft';
+        this.pushHudSnapshot();
+        return;
+      }
       this.beginWave(this.waveNumber + 1);
     }
+  }
+
+  private openAlchemistLab(): void {
+    const deck = this.getEquippedDeckList();
+    const buffsByCard: Partial<Record<CardId, AlchemistModifierDef[]>> = {};
+    const drawbacksByCard: Partial<Record<CardId, AlchemistModifierDef[]>> = {};
+    for (const cid of deck) {
+      const rolled = rollAlchemistOffersForCard(cid, this.cardMutationMap.get(cid));
+      buffsByCard[cid] = rolled.buffs;
+      drawbacksByCard[cid] = rolled.drawbacks;
+    }
+    const defaultCard =
+      deck.find((cid) => !this.cardMutationMap.has(cid)) ?? deck[0] ?? null;
+    this.labOffer = {
+      selectedCardId: defaultCard,
+      buffsByCard,
+      drawbacksByCard,
+      selectedBuffId: null,
+      selectedDrawbackId: null,
+    };
+  }
+
+  public selectAlchemistCard(cardId: CardId): void {
+    if (this.phase !== 'lab_draft' || !this.labOffer) return;
+    const deck = this.getEquippedDeckList();
+    if (!deck.includes(cardId) && !CARD_DEFS[cardId]) return;
+    if (!this.labOffer.buffsByCard[cardId] || !this.labOffer.drawbacksByCard[cardId]) {
+      const rolled = rollAlchemistOffersForCard(cardId, this.cardMutationMap.get(cardId));
+      this.labOffer.buffsByCard[cardId] = rolled.buffs;
+      this.labOffer.drawbacksByCard[cardId] = rolled.drawbacks;
+    }
+    this.labOffer.selectedCardId = cardId;
+    this.labOffer.selectedBuffId = null;
+    this.labOffer.selectedDrawbackId = null;
+    soundEngine.playClick();
+    this.pushHudSnapshot();
+  }
+
+  public selectAlchemistBuff(buffId: string): void {
+    if (this.phase !== 'lab_draft' || !this.labOffer || !this.labOffer.selectedCardId) return;
+    const cid = this.labOffer.selectedCardId;
+    const offers = this.labOffer.buffsByCard[cid] ?? [];
+    if (!offers.some((b) => b.id === buffId)) return;
+    this.labOffer.selectedBuffId = buffId;
+    if (this.labOffer.selectedDrawbackId) {
+      const validDrawbacks = getFilteredDrawbacksForBuff(
+        cid,
+        buffId,
+        this.labOffer.drawbacksByCard[cid] ?? []
+      );
+      if (!validDrawbacks.some((d) => d.id === this.labOffer!.selectedDrawbackId)) {
+        this.labOffer.selectedDrawbackId = null;
+      }
+    }
+    soundEngine.playClick();
+    this.pushHudSnapshot();
+  }
+
+  public selectAlchemistDrawback(drawbackId: string): void {
+    if (this.phase !== 'lab_draft' || !this.labOffer || !this.labOffer.selectedCardId) return;
+    const cid = this.labOffer.selectedCardId;
+    const candidates = this.labOffer.drawbacksByCard[cid] ?? [];
+    const valid = this.labOffer.selectedBuffId
+      ? getFilteredDrawbacksForBuff(cid, this.labOffer.selectedBuffId, candidates)
+      : candidates;
+    if (!valid.some((d) => d.id === drawbackId)) return;
+    this.labOffer.selectedDrawbackId = drawbackId;
+    soundEngine.playClick();
+    this.pushHudSnapshot();
+  }
+
+  public confirmAlchemistMutation(
+    cardId?: CardId,
+    buffId?: string,
+    drawbackId?: string
+  ): void {
+    if (this.phase !== 'lab_draft' || !this.labOffer) return;
+    const cid = cardId ?? this.labOffer.selectedCardId;
+    const bId = buffId ?? this.labOffer.selectedBuffId;
+    const dId = drawbackId ?? this.labOffer.selectedDrawbackId;
+    if (!cid || !bId || !dId) return;
+
+    const buffDef = getAlchemistModifierById(bId);
+    const drawDef = getAlchemistModifierById(dId);
+    const def = CARD_DEFS[cid];
+    if (!def || !buffDef || !drawDef || buffDef.kind !== 'buff' || drawDef.kind !== 'drawback') {
+      return;
+    }
+    const expectedScope =
+      def.kind === 'spell' ? 'spell' : def.kind === 'building' ? 'building' : 'unit';
+    if (buffDef.scope !== expectedScope || drawDef.scope !== expectedScope) return;
+    if (
+      buffDef.conflictsWith?.includes(dId) ||
+      drawDef.conflictsWith?.includes(bId)
+    ) {
+      return;
+    }
+
+    const mut: RunCardMutation = {
+      cardId: cid,
+      buffId: bId,
+      drawbackId: dId,
+      waveApplied: this.waveNumber,
+    };
+    this.cardMutationMap.set(cid, mut);
+    this.cardMutations = Array.from(this.cardMutationMap.values());
+    this.labOffer = null;
+    soundEngine.playBoonPick('epic');
+
+    if (this.waveNumber < 100) {
+      this.callbacks.onWaveCheckpoint(
+        this.buildCheckpoint(this.waveNumber + 1),
+        this.waveNumber,
+        false,
+        { coins: 0, wood: 0, stone: 0, gems: 0 },
+        this.relicPityCounter
+      );
+    }
+    this.advanceAfterLabDraft();
+  }
+
+  public skipAlchemistLab(): void {
+    if (this.phase !== 'lab_draft') return;
+    this.labOffer = null;
+    soundEngine.playClick();
+    this.advanceAfterLabDraft();
+  }
+
+  private advanceAfterLabDraft(): void {
+    if (
+      this.waveNumber % 15 === 0 &&
+      this.waveNumber < 100 &&
+      this.activeCurses.length < MAX_ACTIVE_CURSES
+    ) {
+      this.openCurseDraft();
+      this.phase = 'curse_draft';
+      this.pushHudSnapshot();
+      return;
+    }
+    this.beginWave(this.waveNumber + 1);
+  }
+
+  private openCurseDraft(): void {
+    const pool = CURSE_DEFS.filter((c) => !this.activeCurseSet.has(c.id));
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    this.curseChoices = pool.slice(0, 3);
+  }
+
+  public pickCurse(curseId: string): void {
+    if (this.phase !== 'curse_draft') return;
+    const def = getCurseDefById(curseId);
+    if (!def || this.activeCurseSet.has(curseId) || this.activeCurses.length >= MAX_ACTIVE_CURSES) {
+      return;
+    }
+    this.activeCurseSet.add(curseId);
+    this.activeCurses.push(curseId);
+    this.curseChoices = [];
+    soundEngine.playBoonPick('rare');
+    if (this.waveNumber < 100) {
+      this.callbacks.onWaveCheckpoint(
+        this.buildCheckpoint(this.waveNumber + 1),
+        this.waveNumber,
+        false,
+        { coins: 0, wood: 0, stone: 0, gems: 0 },
+        this.relicPityCounter
+      );
+    }
+    this.beginWave(this.waveNumber + 1);
+  }
+
+  public skipCurseDraft(): void {
+    if (this.phase !== 'curse_draft') return;
+    this.curseChoices = [];
+    soundEngine.playClick();
+    this.beginWave(this.waveNumber + 1);
   }
 
   public cashOutAndReturn(): void {
@@ -3908,7 +4510,7 @@ export class ExpeditionEngine {
       } else {
         this.gladeTimer -= dt;
         if (this.gladeTimer <= 0) {
-          this.gladeTimer = 14.0;
+          this.gladeTimer = 14.0 * this.getWaveAct().arenaCycleMult;
           this.gladeActiveTimer = 7.0;
           this.gladeMode = Math.random() < 0.5 ? 'ally' : 'both';
           this.gladeEnemyHealTickTimer = 0;
@@ -3969,7 +4571,7 @@ export class ExpeditionEngine {
       } else {
         this.solarTimer -= dt;
         if (this.solarTimer <= 0) {
-          this.solarTimer = 16.0;
+          this.solarTimer = 16.0 * this.getWaveAct().arenaCycleMult;
           this.solarTelegraphTimer = 2.2;
           if (lockedLane !== null) {
             this.solarLane = openLane;
@@ -4002,6 +4604,33 @@ export class ExpeditionEngine {
         if (this.volatileKeg.hp <= 0 && !this.volatileKeg.exploded) {
           this.detonateVolatileKeg();
         }
+        if (
+          this.volatileKeg.exploded &&
+          this.getWaveAct().actNumber >= 3 &&
+          !this.currentWave.isBoss &&
+          !this.currentWave.isMiniboss &&
+          !this.kegRespawnUsed
+        ) {
+          this.kegRespawnTimer += dt;
+          if (this.kegRespawnTimer >= 14.0) {
+            this.kegRespawnUsed = true;
+            this.kegRespawnTimer = 0;
+            const kegHp = Math.round(120 + this.waveNumber * 14);
+            this.volatileKeg = {
+              id: this.nextEntityId++,
+              lane: this.volatileKeg.lane,
+              x: this.volatileKeg.x,
+              y: this.volatileKeg.y,
+              radius: 26,
+              hp: kegHp,
+              maxHp: kegHp,
+              hitFlash: 0,
+              exploded: false,
+            };
+            this.spawnRing(this.volatileKeg.x, this.volatileKeg.y, 48, '#4fd18a', 3);
+            this.spawnFloatingText(this.volatileKeg.x, this.volatileKeg.y - 38, 'KEG RESPAWNED!', '#4fd18a');
+          }
+        }
       }
     } else if (mechId === 'arcane_leyline') {
       this.leylinePlayerInside = false;
@@ -4022,7 +4651,7 @@ export class ExpeditionEngine {
       } else {
         this.leylineTimer -= dt;
         if (this.leylineTimer <= 0) {
-          this.leylineTimer = 18.0;
+          this.leylineTimer = 18.0 * this.getWaveAct().arenaCycleMult;
           this.leylineSurgeTimer = 6.0;
           this.leylineMode = Math.random() < 0.5 ? 'ally' : 'both';
           this.leylineLane =
@@ -4045,15 +4674,44 @@ export class ExpeditionEngine {
   private updateSimulation(dt: number): void {
     this.rebuildUnitCaches();
     this.waveElapsed += dt;
-    if (!this.currentWave.isBoss && this.waveElapsed >= 29 && this.waveElapsed < 32) {
-      const tick = Math.ceil(32 - this.waveElapsed);
-      if (tick !== this.lastOvertimeTick) {
-        this.lastOvertimeTick = tick;
-        soundEngine.playOvertimeTick(tick);
+    if (!this.currentWave.isBoss) {
+      let livingEnemies = 0;
+      for (let i = 0; i < this.enemyUnits.length; i++) {
+        if (this.enemyUnits[i].hp > 0) livingEnemies++;
       }
-    } else if (!this.currentWave.isBoss && this.waveElapsed >= 32 && !this.overtimeHornPlayed) {
-      this.overtimeHornPlayed = true;
-      soundEngine.playOvertimeTick(0);
+      const enemiesRemaining = this.pendingSpawns.length + livingEnemies;
+      const hasLivingTower = this.enemyTowers.some((t) => t.hp > 0);
+      const isUnderPressure =
+        enemiesRemaining >= 4 || hasLivingTower || this.currentWave.isMiniboss;
+      const shouldDeactivate =
+        enemiesRemaining < 3 && !hasLivingTower && !this.currentWave.isMiniboss;
+
+      if (this.waveElapsed >= 29 && this.waveElapsed < 32 && isUnderPressure) {
+        const tick = Math.ceil(32 - this.waveElapsed);
+        if (tick !== this.lastOvertimeTick) {
+          this.lastOvertimeTick = tick;
+          soundEngine.playOvertimeTick(tick);
+        }
+      } else if (this.waveElapsed >= 32) {
+        if (!this.overtimeActive && isUnderPressure) {
+          this.overtimeActive = true;
+          this.overtimeDropTimer = 0;
+          if (!this.overtimeHornPlayed) {
+            this.overtimeHornPlayed = true;
+            soundEngine.playOvertimeTick(0);
+          }
+        } else if (this.overtimeActive) {
+          if (shouldDeactivate) {
+            this.overtimeDropTimer += dt;
+            if (this.overtimeDropTimer >= 2.0) {
+              this.overtimeActive = false;
+              this.overtimeDropTimer = 0;
+            }
+          } else {
+            this.overtimeDropTimer = 0;
+          }
+        }
+      }
     }
     if (this.waveBanner) {
       this.waveBanner.remainingSec -= dt;
@@ -4151,7 +4809,11 @@ export class ExpeditionEngine {
             const u = this.enemyUnits[j];
             if (u.hp <= 0) continue;
             if (Math.hypot(u.x - bz.x, u.y - bz.y) <= bz.radius + u.radius) {
-              this.damageUnit(u, bz.dps ?? 18, 0, 0, undefined, false, 'fire');
+              const pctPerSec = u.isBoss
+                ? bz.bossMaxHpPctPerSec ?? 0
+                : bz.maxHpPctPerSec ?? 0;
+              const pctPulseDmg = pctPerSec > 0 ? Math.round(u.maxHp * pctPerSec * 0.65) : 0;
+              this.damageUnit(u, (bz.dps ?? 18) + pctPulseDmg, 0, 0, undefined, false, 'fire');
               u.burnTimer = Math.max(u.burnTimer, 2.0);
               u.burnDps = Math.max(u.burnDps, bz.dps ?? 18);
             }
@@ -4207,7 +4869,11 @@ export class ExpeditionEngine {
 
     while (this.pendingSpawns.length > 0 && this.pendingSpawns[0].spawnAt <= this.waveElapsed) {
       const ps = this.pendingSpawns.shift()!;
-      this.spawnEnemyUnit(ps.lane, ps.enemyType);
+      this.spawnEnemyUnit(ps.lane, ps.enemyType, {
+        isElite: ps.isElite,
+        eliteTrait: ps.eliteTrait,
+        visitingBiomeId: ps.visitingBiomeId,
+      });
     }
 
     this.updateCommanderAndTurrets(dt);
@@ -4779,7 +5445,10 @@ export class ExpeditionEngine {
     for (let i = this.units.length - 1; i >= 0; i--) {
       const u = this.units[i];
       if (u.hp <= 0) {
-        this.onUnitDefeated(u);
+        if (!u.defeatedHandled) {
+          u.defeatedHandled = true;
+          this.onUnitDefeated(u);
+        }
         this.units.splice(i, 1);
         this.unitById.delete(u.id);
         continue;
@@ -4796,11 +5465,20 @@ export class ExpeditionEngine {
       if (u.retargetCd > 0) u.retargetCd = Math.max(0, u.retargetCd - dt);
       if (u.solarDmgBuffTimer > 0) u.solarDmgBuffTimer = Math.max(0, u.solarDmgBuffTimer - dt);
       if (u.shatterTimer > 0) u.shatterTimer = Math.max(0, u.shatterTimer - dt);
+      if (u.flareHasteTimer > 0) u.flareHasteTimer = Math.max(0, u.flareHasteTimer - dt);
+      if (u.tauntAtkSlowTimer > 0) u.tauntAtkSlowTimer = Math.max(0, u.tauntAtkSlowTimer - dt);
+      if (u.blitzSurgeTimer > 0) u.blitzSurgeTimer = Math.max(0, u.blitzSurgeTimer - dt);
+      if (u.mutationOpenVulnTimer > 0) {
+        u.mutationOpenVulnTimer = Math.max(0, u.mutationOpenVulnTimer - dt);
+      }
       if (u.burnTimer > 0) {
         u.burnTimer -= dt;
         u.hp -= u.burnDps * dt;
         if (u.hp <= 0) {
-          this.onUnitDefeated(u);
+          if (!u.defeatedHandled) {
+            u.defeatedHandled = true;
+            this.onUnitDefeated(u);
+          }
           this.units.splice(i, 1);
           this.unitById.delete(u.id);
           continue;
@@ -4909,16 +5587,18 @@ export class ExpeditionEngine {
         u.team === 'player'
           ? getRampageSpeedPerStack(orcTier, u.faction === 'orcs')
           : 0;
+      const tauntAtkMult = u.tauntAtkSlowTimer > 0 ? 0.75 : 1;
       const unitSpeedBuff =
-        u.team === 'player'
+        (u.team === 'player'
           ? frenzySpeedBonus *
             leylineHasteMult *
             drumHasteMult *
             (u.hasteTimer > 0 || this.hornHasteTimer > 0 ? 1.3 : 1) *
+            (u.flareHasteTimer > 0 ? 1.18 : 1) *
             (u.oracleHasteTimer > 0 ? 1.15 : 1) *
             (u.juggernautAuraTimer && u.juggernautAuraTimer > 0 ? 1.12 : 1) *
             (1 + u.rampageStacks * rampagePerStack)
-          : leylineHasteMult;
+          : leylineHasteMult) * tauntAtkMult;
 
       // Continue active 4-frame attack animation
       if (u.state === 'attack') {
@@ -5442,7 +6122,7 @@ export class ExpeditionEngine {
         const d0x = u.x - m0x;
         const d1x = u.x - m1x;
         if (d0x * d0x + mdy * mdy <= 68 * 68 || d1x * d1x + mdy * mdy <= 68 * 68) {
-          mechanicSpeedMult = 0.78;
+          mechanicSpeedMult = this.getWaveAct().actNumber >= 3 ? 0.72 : 0.78;
         }
       }
     } else if (
@@ -5481,6 +6161,8 @@ export class ExpeditionEngine {
           hornSpeedMult *
           drumHasteMult *
           (u.hasteTimer > 0 || this.hornHasteTimer > 0 ? 1.3 : 1) *
+          (u.flareHasteTimer > 0 ? 1.18 : 1) *
+          (u.blitzSurgeTimer > 0 ? 1.2 : 1) *
           (u.oracleHasteTimer > 0 ? 1.15 : 1) *
           (1 + u.rampageStacks * rampagePerStack)
         : laneHaste * mechanicSpeedMult;
@@ -5514,6 +6196,19 @@ export class ExpeditionEngine {
         ? pyreTier >= 6
           ? 1.22
           : 1.12
+        : 1;
+    const strikerSiegeMult =
+      u.team === 'player' &&
+      u.cardId &&
+      CARD_DEFS[u.cardId]?.primaryRole === 'striker' &&
+      this.isArchetypeActive('striker')
+        ? 1.25
+        : 1;
+    const enemySiegeCurseMult =
+      u.team === 'enemy' &&
+      (u.isSapper || u.unitKind === 'sapper' || u.targetGateOnly) &&
+      this.hasCurse('curse_siege_pressure')
+        ? 1.3
         : 1;
     const oppUnits = u.team === 'player' ? this.enemyUnits : this.playerUnits;
     // Healer orb cast (Royal Cleric) — only fire heal orbs at living friendly allies
@@ -5602,7 +6297,7 @@ export class ExpeditionEngine {
         u.damage * solarDmgMult * rampageDmgMult * spellfireNonWizMult
       );
       if (sapperTower) {
-        this.damageEnemyTower(sapperTower, Math.round(sapperStructDmg * u.gateDmgMult), 'explosive');
+        this.damageEnemyTower(sapperTower, Math.round(sapperStructDmg * u.gateDmgMult * strikerSiegeMult), 'explosive');
       } else if (sapperKeg) {
         this.damageVolatileKeg(Math.round(sapperStructDmg * u.gateDmgMult), 'explosive');
       } else if (sapperCache) {
@@ -5610,14 +6305,14 @@ export class ExpeditionEngine {
         sapperCache.hitFlash = 0.14;
         soundEngine.playCombatHit('explosive', 'wood', { heavy: true });
       } else if (sapperPlayerBldg) {
-        sapperPlayerBldg.hp -= sapperDmg;
+        sapperPlayerBldg.hp -= Math.round(sapperDmg * enemySiegeCurseMult);
         sapperPlayerBldg.hitFlash = 0.14;
         soundEngine.playCombatHit('explosive', 'wood', { heavy: true, isAllyTarget: true });
       } else if (u.targetBuilding) {
         if (u.team === 'player') {
-          this.damageGate(Math.round(sapperStructDmg * u.gateDmgMult), 'explosive');
+          this.damageGate(Math.round(sapperStructDmg * u.gateDmgMult * strikerSiegeMult), 'explosive');
         } else {
-          this.damageKeep(sapperDmg, 'explosive');
+          this.damageKeep(Math.round(sapperDmg * enemySiegeCurseMult), 'explosive');
         }
       }
       for (let i = 0; i < oppUnits.length; i++) {
@@ -5804,6 +6499,7 @@ export class ExpeditionEngine {
           targetCacheId: rangedCache?.id,
           targetPlayerBuildingId: rangedPlayerBldg?.id,
           attackerId: u.id,
+          mutationIgnite: u.mutationIgnite,
           attackerCardId: u.cardId,
           attackerFaction: u.faction,
           isPiercing: u.isPiercing || isStarleafB,
@@ -5900,6 +6596,7 @@ export class ExpeditionEngine {
           targetKeg: !bonusTarget && rangedKeg ? true : undefined,
           targetCacheId: !bonusTarget ? rangedCache?.id : undefined,
           attackerId: u.id,
+          mutationIgnite: u.mutationIgnite,
           attackerCardId: u.cardId,
           attackerFaction: u.faction,
           kind: 'arrow',
@@ -6004,17 +6701,24 @@ export class ExpeditionEngine {
         u.attackCounter++;
         const isChargeHit = u.chargeReady;
         if (isChargeHit) u.chargeReady = false;
+        const isBlitzFirstHit = u.blitzFirstHitReady;
+        if (isBlitzFirstHit) u.blitzFirstHitReady = false;
         u.firstHitBonusReady = false;
         const dmg = Math.round(
           u.damage *
             (isChargeHit ? 1.8 : 1) *
+            (isBlitzFirstHit ? 1.25 : 1) *
             solarDmgMult *
             lanceDmgMult *
             u.gateDmgMult *
+            strikerSiegeMult *
             rampageDmgMult *
             spellfireNonWizMult
         );
         this.damageEnemyTower(tower, dmg, sfx.damage);
+        if (isBlitzFirstHit) {
+          this.spawnRing(tower.x, tower.y, 48, '#f87171', 3.5);
+        }
         this.spawnStarburst(tower.x, tower.y - 12, u.isBoss || isChargeHit ? 46 : 28, '#fff2ad', 4);
         if (isChargeHit) this.spawnDustBurst(u.x, u.y + 6, 6, '#ffe082');
         if (isChargeHit && isPaladinB) this.triggerPaladinAegisBastion(u);
@@ -6123,7 +6827,7 @@ export class ExpeditionEngine {
           this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
           this.triggerShake(0.12, 4);
         }
-        const dmg = Math.round(u.damage * solarDmgMult * lanceDmgMult);
+        const dmg = Math.round(u.damage * solarDmgMult * lanceDmgMult * enemySiegeCurseMult);
         bd.hp -= dmg;
         bd.hitFlash = 0.14;
         soundEngine.playCombatHit(sfx.damage, 'wood', { heavy: u.isBoss, isAllyTarget: true });
@@ -6145,18 +6849,25 @@ export class ExpeditionEngine {
         u.attackCounter++;
         const isChargeHit = u.chargeReady;
         if (isChargeHit) u.chargeReady = false;
+        const isBlitzFirstHit = u.blitzFirstHitReady;
+        if (isBlitzFirstHit) u.blitzFirstHitReady = false;
         this.damageGate(
           Math.round(
             u.damage *
               (isChargeHit ? 1.8 : 1) *
+              (isBlitzFirstHit ? 1.25 : 1) *
               solarDmgMult *
               lanceDmgMult *
               u.gateDmgMult *
+              strikerSiegeMult *
               rampageDmgMult *
               spellfireNonWizMult
           ),
           sfx.damage
         );
+        if (isBlitzFirstHit) {
+          this.spawnRing(u.x, ENEMY_GATE_PORTAL_Y, 48, '#f87171', 3.5);
+        }
         this.spawnStarburst(
           u.x,
           ENEMY_GATE_PORTAL_Y,
@@ -6201,7 +6912,7 @@ export class ExpeditionEngine {
         }
         this.triggerAwakenedMeleeThirdHit(u, u.x, ENEMY_GATE_PORTAL_Y, solarDmgMult, oppUnits);
       } else {
-        this.damageKeep(u.damage, sfx.damage);
+        this.damageKeep(Math.round(u.damage * enemySiegeCurseMult), sfx.damage);
         this.spawnStarburst(u.x, COMMANDER_Y + 12, u.isBoss ? 48 : 28, '#ff9c8a', 4);
         // Keep melee retaliatory thorns bounce (scaled by Masons' Guild)
         const thornsDmg = 14 + this.save.castleLevels.masons * 10;
@@ -6224,7 +6935,13 @@ export class ExpeditionEngine {
       if (empoweredWizard) u.arcaneCharges = 0;
       const isChargeHit = u.chargeReady;
       if (isChargeHit) u.chargeReady = false;
-      const dmgMult = (isChargeHit ? 1.8 : 1) * (empoweredWizard ? 1.8 : 1) * solarDmgMult;
+      const isBlitzFirstHit = u.blitzFirstHitReady;
+      if (isBlitzFirstHit) u.blitzFirstHitReady = false;
+      const dmgMult =
+        (isChargeHit ? 1.8 : 1) *
+        (isBlitzFirstHit ? 1.25 : 1) *
+        (empoweredWizard ? 1.8 : 1) *
+        solarDmgMult;
       const kbMult = isChargeHit ? 1.6 : 1;
 
       const dx = primary.x - u.x;
@@ -6236,11 +6953,39 @@ export class ExpeditionEngine {
         primary,
         Math.round(u.damage * dmgMult * lanceDmgMult),
         (dx / d) * kbMag,
-        (dy / d) * kbMag,
+        (dy / d) * kbMag + (isBlitzFirstHit ? -110 : 0),
         u,
         empoweredWizard,
         hitDmgType
       );
+      if (isBlitzFirstHit) {
+        this.spawnRing(primary.x, primary.y, 48, '#f87171', 3.5);
+      }
+      if (
+        u.team === 'player' &&
+        !u.isRanged &&
+        !u.isSapper &&
+        primary.team === 'enemy'
+      ) {
+        u.meleeHitCounter++;
+        if (u.meleeHitCounter % 3 === 0 && this.hasCurse('curse_thorn_brambles')) {
+          let thornRem = 12;
+          if (u.shieldHp > 0) {
+            const absorbed = Math.min(u.shieldHp, thornRem);
+            u.shieldHp -= absorbed;
+            thornRem -= absorbed;
+          }
+          if (thornRem > 0) {
+            u.hp = Math.max(0, u.hp - thornRem);
+          }
+          u.hitFlash = 0.12;
+          this.spawnFloatingText(u.x, u.y - 34, '-12 THORN', '#f87171');
+          if (u.hp <= 0 && !u.defeatedHandled) {
+            u.defeatedHandled = true;
+            this.onUnitDefeated(u);
+          }
+        }
+      }
       if (isChargeHit && isPaladinA && primary.hp > 0) {
         primary.burnTimer = Math.max(primary.burnTimer, 2.5);
         primary.burnDps = Math.max(primary.burnDps, Math.round(u.damage * 0.25));
@@ -6500,6 +7245,7 @@ export class ExpeditionEngine {
       isRanged?: boolean;
       attackRange?: number;
       damage?: number;
+      mutationIgnite?: boolean;
       bonusMarks?: number;
       bonusVsBurnMult?: number;
       appliesShatter?: boolean;
@@ -6521,6 +7267,26 @@ export class ExpeditionEngine {
     const effIsRanged = attacker?.isRanged ?? attackerSnapshot?.isRanged ?? false;
 
     let dmg = rawAmount;
+    const hasKillzoneCondition =
+      target.slowTimer > 0 || target.stunTimer > 0 || target.markStacks > 0;
+    if (
+      effTeam === 'player' &&
+      target.team === 'enemy' &&
+      effCardId &&
+      CARD_DEFS[effCardId]?.primaryRole === 'ranged' &&
+      this.isArchetypeActive('ranged') &&
+      hasKillzoneCondition
+    ) {
+      dmg *= 1.2;
+    }
+    if (target.mutationOpenVulnTimer > 0) {
+      dmg *= 1.2;
+    }
+    if ((attacker?.mutationIgnite || attackerSnapshot?.mutationIgnite) && target.team === 'enemy') {
+      const baseAtkDmg = attacker?.damage ?? attackerSnapshot?.damage ?? rawAmount;
+      target.burnTimer = Math.max(target.burnTimer, 3.0);
+      target.burnDps = Math.max(target.burnDps, Math.round(baseAtkDmg * 0.18));
+    }
     const burnBonusMult =
       attackerSnapshot?.bonusVsBurnMult ?? (effCardId === 'wiz_arcanist' ? 1.2 : 1);
     if (burnBonusMult > 1 && target.burnTimer > 0 && target.team === 'enemy') {
@@ -7037,25 +7803,27 @@ export class ExpeditionEngine {
       this.mana = Math.min(this.maxMana, this.mana + 2);
       const plunderMult = (this.def.lootMultiplier ?? 1) * this.getTreasuryMultiplier();
       const satchelMult = this.getSatchelMult();
+      const curseLootMult = this.getCurseLootMultiplier();
       const r = Math.random();
       let resKey: keyof Resources = 'wood';
       let resAmount = 0;
       let labelRes = '';
       if (r < 0.35) {
         resKey = 'wood';
-        resAmount = Math.max(1, Math.round((6 + Math.random() * 6) * plunderMult * satchelMult));
+        resAmount = Math.max(1, Math.round((6 + Math.random() * 6) * plunderMult * satchelMult * curseLootMult));
         labelRes = `+${resAmount} WOOD!`;
       } else if (r < 0.70) {
         resKey = 'stone';
-        resAmount = Math.max(1, Math.round((5 + Math.random() * 5) * plunderMult * satchelMult));
+        resAmount = Math.max(1, Math.round((5 + Math.random() * 5) * plunderMult * satchelMult * curseLootMult));
         labelRes = `+${resAmount} STONE!`;
       } else if (r < 0.90) {
         resKey = 'coins';
-        resAmount = Math.max(1, Math.round((16 + Math.random() * 12) * plunderMult * satchelMult));
+        resAmount = Math.max(1, Math.round((16 + Math.random() * 12) * plunderMult * satchelMult * curseLootMult));
         labelRes = `+${resAmount} COINS!`;
       } else {
         resKey = 'gems';
-        resAmount = this.def.worldNumber >= 3 ? 2 : 1;
+        const baseGems = this.def.worldNumber >= 3 ? 2 : 1;
+        resAmount = this.activeCurses.length > 0 ? Math.ceil(baseGems * curseLootMult) : baseGems;
         labelRes = `+${resAmount} GEM${resAmount > 1 ? 'S' : ''}!`;
       }
       this.harvested[resKey] += resAmount;
@@ -7130,6 +7898,27 @@ export class ExpeditionEngine {
       this.enemiesKilled++;
       this.runScore += def?.scoreValue ?? 20;
 
+      if (u.isElite) {
+        this.mana = Math.min(this.maxMana, this.mana + 0.8);
+        const eliteCoins = Math.round(6 + this.waveNumber * 0.5);
+        this.harvested.coins += eliteCoins;
+        this.currentWavePlunder.coins += eliteCoins;
+        this.spawnFloatingText(u.x, u.y - 54, `+0.8 MANA · +${eliteCoins}c`, '#ffd54f');
+      }
+
+      if ((u.isBoss || u.isElite) && this.hasCurse('curse_volatile_elites')) {
+        const volatileDmg = Math.round(35 * this.currentWave.dmgScale);
+        this.spawnRing(u.x, u.y, 110, '#ff7043', 4.5);
+        this.spawnStarburst(u.x, u.y, 75, '#ffd54f', 10);
+        for (let i = 0; i < this.playerUnits.length; i++) {
+          const ally = this.playerUnits[i];
+          if (ally.hp <= 0) continue;
+          if (Math.hypot(ally.x - u.x, ally.y - u.y) <= 110 + ally.radius) {
+            this.damageUnit(ally, volatileDmg, 0, 55, undefined, false, 'explosive');
+          }
+        }
+      }
+
       const drumLv = this.getRelicLevel('relic_iron_war_drum');
       if (drumLv > 0) {
         this.relicKillCounter++;
@@ -7194,6 +7983,23 @@ export class ExpeditionEngine {
         }
       }
     } else {
+      if (u.mutationDeathKb) {
+        this.spawnRing(u.x, u.y, 95, '#ff9f43', 4);
+        const kbDmg = Math.round(u.damage * 0.35);
+        for (let i = 0; i < this.enemyUnits.length; i++) {
+          const foe = this.enemyUnits[i];
+          if (foe.hp <= 0) continue;
+          const dx = foe.x - u.x;
+          const dy = foe.y - u.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist <= 95 + foe.radius) {
+            this.applyMitigatedProcDamage(foe, kbDmg, { applyShatter: true });
+            const inv = 1 / Math.max(1, dist);
+            foe.kbVx += dx * inv * 110;
+            foe.kbVy += dy * inv * 110 - 140;
+          }
+        }
+      }
       // Ascended: Scrap-Boom Encore (Allied Orc defeated at 3 Rampage stacks drops Powder Keg)
       if (
         u.faction === 'orcs' &&
@@ -7461,6 +8267,7 @@ export class ExpeditionEngine {
         const attackerSnap =
           p.attackerCardId ||
           p.attackerFaction ||
+          p.mutationIgnite ||
           p.bonusMarks ||
           p.bonusVsBurnMult ||
           p.appliesShatter
@@ -7471,6 +8278,7 @@ export class ExpeditionEngine {
                 isRanged: attacker?.isRanged ?? true,
                 attackRange: attacker?.attackRange ?? 230,
                 damage: attacker?.damage ?? p.damage,
+                mutationIgnite: p.mutationIgnite ?? attacker?.mutationIgnite,
                 bonusMarks: p.bonusMarks,
                 bonusVsBurnMult: p.bonusVsBurnMult,
                 appliesShatter: p.appliesShatter,
@@ -7570,7 +8378,14 @@ export class ExpeditionEngine {
           } else if (p.targetPlayerBuildingId) {
             const bd = this.buildings.find((b) => b.id === p.targetPlayerBuildingId && b.hp > 0);
             if (bd) {
-              bd.hp -= p.damage;
+              const siegeMult =
+                p.team === 'enemy' &&
+                attacker &&
+                (attacker.isSapper || attacker.unitKind === 'sapper' || attacker.targetGateOnly) &&
+                this.hasCurse('curse_siege_pressure')
+                  ? 1.3
+                  : 1;
+              bd.hp -= Math.round(p.damage * siegeMult);
               bd.hitFlash = 0.14;
               soundEngine.playCombatHit(dmgType, 'wood', {
                 heavy: p.damage >= 45,
@@ -7664,7 +8479,14 @@ export class ExpeditionEngine {
               }
             }
           } else if (p.targetBuilding === 'keep') {
-            this.damageKeep(p.damage, dmgType);
+            const siegeMult =
+              p.team === 'enemy' &&
+              attacker &&
+              (attacker.isSapper || attacker.unitKind === 'sapper' || attacker.targetGateOnly) &&
+              this.hasCurse('curse_siege_pressure')
+                ? 1.3
+                : 1;
+            this.damageKeep(Math.round(p.damage * siegeMult), dmgType);
           } else if (p.targetUnitId) {
             const t = this.getUnitById(p.targetUnitId);
             if (t && t.hp > 0) {
@@ -8033,11 +8855,15 @@ export class ExpeditionEngine {
       this.getTreasuryMultiplier() *
       (gateBreaker ? 1.25 + 0.06 * this.getPerkLevel('siege_breaker') : 1);
     const satchelMult = this.getSatchelMult();
+    const curseLootMult = this.getCurseLootMultiplier();
     const waveLoot: Resources = {
-      coins: Math.round(this.currentWave.waveReward.coins * mult * satchelMult),
-      wood: Math.round(this.currentWave.waveReward.wood * mult * satchelMult),
-      stone: Math.round(this.currentWave.waveReward.stone * mult * satchelMult),
-      gems: Math.round(this.currentWave.waveReward.gems * mult),
+      coins: Math.round(this.currentWave.waveReward.coins * mult * satchelMult * curseLootMult),
+      wood: Math.round(this.currentWave.waveReward.wood * mult * satchelMult * curseLootMult),
+      stone: Math.round(this.currentWave.waveReward.stone * mult * satchelMult * curseLootMult),
+      gems:
+        this.currentWave.waveReward.gems > 0 && this.activeCurses.length > 0
+          ? Math.ceil(this.currentWave.waveReward.gems * mult * curseLootMult)
+          : Math.round(this.currentWave.waveReward.gems * mult),
     };
 
     const gatePlunder: Resources = { coins: 0, wood: 0, stone: 0, gems: 0 };
@@ -8049,18 +8875,19 @@ export class ExpeditionEngine {
       const r = Math.random();
       let plunderLabel = '';
       if (r < 0.35) {
-        gatePlunder.wood = Math.max(1, Math.round((7 + Math.random() * 5) * gateScale * satchelMult));
+        gatePlunder.wood = Math.max(1, Math.round((7 + Math.random() * 5) * gateScale * satchelMult * curseLootMult));
         plunderLabel = `+${gatePlunder.wood} WOOD`;
       } else if (r < 0.70) {
-        gatePlunder.stone = Math.max(1, Math.round((6 + Math.random() * 5) * gateScale * satchelMult));
+        gatePlunder.stone = Math.max(1, Math.round((6 + Math.random() * 5) * gateScale * satchelMult * curseLootMult));
         plunderLabel = `+${gatePlunder.stone} STONE`;
       } else {
-        gatePlunder.coins = Math.max(1, Math.round((18 + Math.random() * 12) * gateScale * satchelMult));
+        gatePlunder.coins = Math.max(1, Math.round((18 + Math.random() * 12) * gateScale * satchelMult * curseLootMult));
         plunderLabel = `+${gatePlunder.coins} COINS`;
       }
       if (this.currentWave.isBoss || this.currentWave.isMiniboss || Math.random() < 0.2) {
-        gatePlunder.gems = 1;
-        plunderLabel += ' · +1 GEM';
+        gatePlunder.gems =
+          this.activeCurses.length > 0 ? Math.ceil(1 * curseLootMult) : 1;
+        plunderLabel += ` · +${gatePlunder.gems} GEM${gatePlunder.gems > 1 ? 'S' : ''}`;
       }
       this.harvested.coins += gatePlunder.coins;
       this.harvested.wood += gatePlunder.wood;
@@ -8072,10 +8899,13 @@ export class ExpeditionEngine {
     let chestLoot: Resources | null = null;
     if (this.currentWave.bossChestReward) {
       chestLoot = {
-        coins: Math.round(this.currentWave.bossChestReward.coins * this.getTreasuryMultiplier() * satchelMult),
-        wood: Math.round(this.currentWave.bossChestReward.wood * this.getTreasuryMultiplier() * satchelMult),
-        stone: Math.round(this.currentWave.bossChestReward.stone * this.getTreasuryMultiplier() * satchelMult),
-        gems: Math.round(this.currentWave.bossChestReward.gems * this.getTreasuryMultiplier()),
+        coins: Math.round(this.currentWave.bossChestReward.coins * this.getTreasuryMultiplier() * satchelMult * curseLootMult),
+        wood: Math.round(this.currentWave.bossChestReward.wood * this.getTreasuryMultiplier() * satchelMult * curseLootMult),
+        stone: Math.round(this.currentWave.bossChestReward.stone * this.getTreasuryMultiplier() * satchelMult * curseLootMult),
+        gems:
+          this.currentWave.bossChestReward.gems > 0 && this.activeCurses.length > 0
+            ? Math.ceil(this.currentWave.bossChestReward.gems * this.getTreasuryMultiplier() * curseLootMult)
+            : Math.round(this.currentWave.bossChestReward.gems * this.getTreasuryMultiplier()),
       };
       let relicFoundId: string | null = null;
       if (this.currentWave.isBoss && cleared > 20) {
@@ -8084,7 +8914,7 @@ export class ExpeditionEngine {
         );
         if (unowned.length > 0) {
           const guaranteed = cleared >= 50 && this.relicPityCounter >= 4;
-          const chance = getRelicDropChance(cleared);
+          const chance = getRelicDropChance(cleared, this.activeCurses.length, true);
           if (guaranteed || Math.random() < chance) {
             const relic = unowned[Math.floor(Math.random() * unowned.length)];
             relicFoundId = relic.id;
@@ -8111,6 +8941,18 @@ export class ExpeditionEngine {
       this.bossChest = null;
     }
 
+    if (
+      !this.currentWave.isBoss &&
+      !this.currentWave.isMiniboss &&
+      this.waveElapsed < 24 &&
+      cleared < 100
+    ) {
+      this.swiftClearManaBonus = 0.5;
+      this.spawnFloatingText(420, 620, 'SWIFT CLEAR! +0.5 MANA', '#38bdf8');
+    } else {
+      this.swiftClearManaBonus = 0;
+    }
+
     this.harvested.coins += waveLoot.coins;
     this.harvested.wood += waveLoot.wood;
     this.harvested.stone += waveLoot.stone;
@@ -8135,21 +8977,8 @@ export class ExpeditionEngine {
     // Auto-save checkpoint between waves
     if (cleared < 100) {
       const unbankedDelta = this.consumeUnbankedDelta();
-      const checkpoint: SavedRunCheckpoint = {
-        expeditionId: this.expeditionId,
-        waveNumber: cleared + 1,
-        startWave: this.startWave,
-        keepHp: Math.max(1, Math.round(this.keepHp)),
-        keepMaxHp: Math.max(100, Math.round(this.keepMaxHp)),
-        ownedPerks: Object.fromEntries(this.ownedPerks.entries()),
-        harvested: { ...this.harvested },
-        bankedHarvested: { ...this.bankedHarvested },
-        phoenixFeatherUsed: this.phoenixFeatherUsed,
-        runScore: this.runScore,
-        enemiesKilled: this.enemiesKilled,
-      };
       this.callbacks.onWaveCheckpoint(
-        checkpoint,
+        this.buildCheckpoint(cleared + 1),
         cleared,
         this.currentWave.isBoss,
         unbankedDelta,
@@ -8308,6 +9137,18 @@ export class ExpeditionEngine {
           this.mana = Math.min(this.maxMana, this.mana + 1);
           this.spawnFloatingText(b.x, b.y - 36, '+1 MANA', '#7eeeff');
         }
+        if (b.spawnGuardsOnExpire) {
+          const guardStats = getCardStatsAtLevel('guard', this.save.cardLevels.guard ?? 1);
+          this.spawnPlayerCardUnits(
+            'guard',
+            b.lane,
+            b.x,
+            b.y,
+            { ...guardStats, spawnCount: 2 },
+            true
+          );
+          this.spawnFloatingText(b.x, b.y - 46, '+2 ROYAL GUARDS!', '#60a5fa');
+        }
         this.buildings.splice(i, 1);
       }
     }
@@ -8366,14 +9207,8 @@ export class ExpeditionEngine {
       const d = CARD_DEFS[cid];
       if (!d) continue;
       factionCardCounts[d.faction]++;
-      if (d.kind === 'spell') deckRoles.add('spell');
-      if (d.kind === 'building') deckRoles.add('building');
-      if (d.kind === 'unit') {
-        if (d.spawnCount >= 3 && d.manaCost <= 2) deckRoles.add('swarm');
-        if (d.isRanged) deckRoles.add('ranged');
-        if (d.baseHp >= 250) deckRoles.add('tank');
-        if (d.isHealer) deckRoles.add('healer');
-      }
+      deckRoles.add(d.primaryRole);
+      if (d.traits?.includes('healer')) deckRoles.add('healer');
     }
     const factionWeights: Record<FactionId, number> = { ...factionCardCounts };
     if (factionCardCounts[cmdFaction] > 0) {
@@ -8416,7 +9251,15 @@ export class ExpeditionEngine {
         p.id === 'spartan_siege_salvo' &&
         !deck.some((id) => {
           const d = CARD_DEFS[id];
-          return d?.faction === 'solar' && Boolean(d.isPiercing || d.targetGateOnly);
+          return (
+            d?.faction === 'solar' &&
+            Boolean(
+              d.traits?.includes('piercing') ||
+                d.traits?.includes('siege') ||
+                d.isPiercing ||
+                d.targetGateOnly
+            )
+          );
         })
       ) {
         return false;
@@ -8432,7 +9275,12 @@ export class ExpeditionEngine {
         p.id === 'heavy_impact' &&
         !deck.some((id) => {
           const d = CARD_DEFS[id];
-          return d?.kind === 'unit' && !d.isRanged && !d.isSapper && !d.isHealer;
+          return (
+            d?.kind === 'unit' &&
+            d.primaryRole !== 'ranged' &&
+            d.primaryRole !== 'support' &&
+            !d.isSapper
+          );
         })
       ) {
         return false;
@@ -8442,6 +9290,14 @@ export class ExpeditionEngine {
         !deckRoles.has('healer') &&
         !deck.includes('human_shrine') &&
         factionCardCounts.crownward < 2
+      ) {
+        return false;
+      }
+      if (
+        p.id === 'role_eagle_eye' &&
+        !deckRoles.has('ranged') &&
+        !deck.includes('elf_watchtower') &&
+        !deck.includes('spartan_turret')
       ) {
         return false;
       }
@@ -8461,6 +9317,7 @@ export class ExpeditionEngine {
       if (
         p.category === 'role' &&
         p.id !== 'role_field_medic' &&
+        p.id !== 'role_eagle_eye' &&
         p.requiredRole &&
         !deckRoles.has(p.requiredRole)
       ) {
@@ -10151,7 +11008,9 @@ export class ExpeditionEngine {
     const def = CARD_DEFS[cardId];
     if (!def) return;
 
-    const anyZone = def.kind === 'spell' || this.isAmbushActive();
+    const isBackHalfOnly =
+      this.cardMutationMap.get(cardId)?.drawbackId === 'd_b_backhalf_only';
+    const anyZone = def.kind === 'spell' || (this.isAmbushActive() && !isBackHalfOnly);
     const minY = this.getDeployMinY(cardId);
     const lockedLane = this.currentWave?.lockedLane ?? null;
     const openLane: 0 | 1 = lockedLane === 0 ? 1 : 0;
@@ -10223,7 +11082,7 @@ export class ExpeditionEngine {
         (KEEP_FOOTPRINT.minY + KEEP_FOOTPRINT.maxY) * 0.5
       );
 
-      if (this.isAmbushActive()) {
+      if (this.isAmbushActive() && !isBackHalfOnly) {
         ctx.save();
         ctx.strokeStyle = 'rgba(110, 255, 190, 0.95)';
         ctx.lineWidth = 3;
@@ -10695,6 +11554,34 @@ export class ExpeditionEngine {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.radius * scale, 0, Math.PI * 2);
         ctx.stroke();
+      } else if (p.cardId === 'frost_nova') {
+        const pulse = 0.86 + Math.sin(this.elapsed * 9) * 0.14;
+        ctx.fillStyle = `rgba(108, 226, 255, ${(0.12 + 0.16 * t).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(108, 226, 255, ${((0.55 + 0.4 * t) * pulse).toFixed(3)})`;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (p.cardId === 'spartan_flare') {
+        const pulse = 0.86 + Math.sin(this.elapsed * 9) * 0.14;
+        ctx.fillStyle = `rgba(255, 213, 79, ${(0.12 + 0.16 * t).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(255, 213, 79, ${((0.55 + 0.4 * t) * pulse).toFixed(3)})`;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
       } else {
         const pulse = 0.86 + Math.sin(this.elapsed * 9) * 0.14;
         ctx.fillStyle = `rgba(115, 240, 155, ${(0.1 + 0.14 * t).toFixed(3)})`;
@@ -11515,6 +12402,25 @@ export class ExpeditionEngine {
           Math.PI * 2
         );
         ctx.stroke();
+      }
+
+      // Act II+ Elite two-stroke golden ground aura ring (zero canvas filter)
+      if (u.isElite) {
+        ctx.strokeStyle = '#ffd54f';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(u.x, footY, u.radius * 1.24, u.radius * 0.56, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.strokeStyle = '#fff3b0';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([7, 5]);
+        ctx.lineDashOffset = -this.elapsed * 20;
+        ctx.beginPath();
+        ctx.ellipse(u.x, footY, u.radius * 1.08, u.radius * 0.48, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
 
       // Frost/Aegis shield ring if active (centered on torso above team ground ellipse)
@@ -12603,12 +13509,21 @@ export class ExpeditionEngine {
     const enemiesRemaining = this.pendingSpawns.length + livingEnemies;
     const waveTotal = Math.max(1, this.waveTotalEnemies);
     const waveProgress =
-      this.phase === 'wave_clear' || this.phase === 'perk_draft' || this.phase === 'victory'
+      this.phase === 'wave_clear' ||
+      this.phase === 'perk_draft' ||
+      this.phase === 'lab_draft' ||
+      this.phase === 'curse_draft' ||
+      this.phase === 'victory'
         ? 1
         : Math.max(0, Math.min(1, 1 - enemiesRemaining / waveTotal));
+    const isUnderPressure =
+      enemiesRemaining >= 4 ||
+      this.enemyTowers.some((t) => t.hp > 0) ||
+      Boolean(this.currentWave?.isMiniboss);
     const overtimeCountdown =
       this.phase === 'wave' &&
       !this.currentWave?.isBoss &&
+      isUnderPressure &&
       this.waveElapsed >= 29 &&
       this.waveElapsed < 32
         ? Math.max(1, Math.min(3, Math.ceil(32 - this.waveElapsed)))
@@ -12695,6 +13610,24 @@ export class ExpeditionEngine {
       commanderIcon: cmdDef.icon,
       commanderName: cmdDef.name,
       activeSynergies,
+      activeArchetypes: this.getActiveArchetypes(),
+      cardMutations: this.cardMutations.map((m) => ({ ...m })),
+      activeCurses: [...this.activeCurses],
+      curseLootBonusPct: this.activeCurses.length * 10,
+      curseRelicBonusPct: this.activeCurses.length * 2,
+      waveAct: this.getWaveAct(),
+      labOffer: this.labOffer
+        ? {
+            selectedCardId: this.labOffer.selectedCardId,
+            buffsByCard: { ...this.labOffer.buffsByCard },
+            drawbacksByCard: { ...this.labOffer.drawbacksByCard },
+            selectedBuffId: this.labOffer.selectedBuffId,
+            selectedDrawbackId: this.labOffer.selectedDrawbackId,
+          }
+        : null,
+      curseChoices: [...this.curseChoices],
+      manaSurgeActive: this.overtimeActive,
+      swiftClearBonusNext: this.swiftClearManaBonus,
       hand: this.hand.map((cardId, idx) => {
         const manaCost = this.getEffectiveManaCost(cardId, idx);
         return {

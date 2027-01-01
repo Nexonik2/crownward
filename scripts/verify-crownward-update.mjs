@@ -1554,32 +1554,25 @@ async function main() {
         'CastleHUD.tsx must define 7 DECK_FILTER_TABS (All, In Deck, 5 factions)'
       );
 
-      // 5 role filter chips covering all 35 cards
+      // 7 canonical role filter chips covering all 40 cards
       softAssert(
-        /ROLE_FILTER_OPTIONS[\s\S]{0,260}'tank'[\s\S]{0,60}'ranged'[\s\S]{0,60}'swarm'[\s\S]{0,60}'spell'[\s\S]{0,60}'building'/.test(castleHudSrc),
-        'CastleHUD.tsx must define Tank/Ranged/Swarm/Spell/Bldg role filter chips'
+        /ROLE_FILTER_OPTIONS[\s\S]{0,450}'tank'[\s\S]{0,80}'swarm'[\s\S]{0,80}'ranged'[\s\S]{0,80}'striker'[\s\S]{0,80}'support'[\s\S]{0,80}'spell'[\s\S]{0,80}'building'/.test(castleHudSrc),
+        'CastleHUD.tsx must define 7 canonical ROLE_FILTER_OPTIONS (Tank/Swarm/Ranged/Striker/Support/Spell/Bldg)'
       );
-      const roleCounts = { tank: 0, ranged: 0, swarm: 0, spell: 0, building: 0 };
+      const roleCounts = { tank: 0, swarm: 0, ranged: 0, striker: 0, support: 0, spell: 0, building: 0 };
       for (const cid of ALL_CARD_IDS) {
         const d = CARD_DEFS[cid];
-        const role =
-          d.kind === 'spell'
-            ? 'spell'
-            : d.kind === 'building'
-            ? 'building'
-            : d.isRanged
-            ? 'ranged'
-            : d.spawnCount >= 2 && d.baseHp < 150
-            ? 'swarm'
-            : 'tank';
-        roleCounts[role]++;
+        if (d.primaryRole && d.primaryRole in roleCounts) {
+          roleCounts[d.primaryRole]++;
+        }
       }
       const coveredTotal = Object.values(roleCounts).reduce((a, b) => a + b, 0);
-      softAssert(coveredTotal === 40, `Expected 40 cards classified across 5 roles, got ${coveredTotal}`);
-      for (const prestigeId of ['human_arbalest', 'elf_shadow_archer', 'spartan_oracle', 'orc_bombardier', 'wiz_arcanist']) {
+      softAssert(coveredTotal === 40, `Expected 40 cards classified across 7 primaryRoles, got ${coveredTotal}`);
+      for (const prestigeId of ['human_arbalest', 'elf_shadow_archer', 'orc_bombardier', 'wiz_arcanist']) {
         const d = CARD_DEFS[prestigeId];
-        softAssert(Boolean(d && d.kind === 'unit' && d.isRanged), `Prestige card ${prestigeId} must classify under 'ranged'`);
+        softAssert(Boolean(d && d.kind === 'unit' && d.primaryRole === 'ranged'), `Prestige card ${prestigeId} must classify under primaryRole 'ranged'`);
       }
+      softAssert(CARD_DEFS.spartan_oracle?.primaryRole === 'support', `Prestige card spartan_oracle must classify under primaryRole 'support'`);
       for (const [role, cnt] of Object.entries(roleCounts)) {
         softAssert(cnt >= 1, `Role '${role}' must cover >= 1 card (got ${cnt})`);
       }
@@ -2261,7 +2254,8 @@ async function main() {
       for (const f of srcFiles) {
         if (!/\.(ts|tsx|js|jsx)$/.test(f)) continue;
         const content = await fs.readFile(f, 'utf8');
-        if (/ctx\.filter\b/.test(content)) {
+        const codeOnly = content.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+        if (/ctx\.filter\b/.test(codeOnly)) {
           ctxFilterHits.push(path.relative(ROOT_DIR, f));
         }
       }
@@ -2488,7 +2482,7 @@ async function main() {
       // Track 4: Role Icons, Combined Squad Stats, 5-Star Pips, 2-Column Upgrade Sheet & Non-Doubling Buildings
       softAssert(
         castleHudSrc.includes('function getCardRoleIcon') &&
-          castleHudSrc.includes("return 'heal_gold'") &&
+          castleHudSrc.includes('ROLE_META[def.primaryRole].icon') &&
           castleHudSrc.includes("dmgLabel: isSapper ? 'Blast DMG' : isHealer ? 'Heal' : 'DMG'") &&
           castleHudSrc.includes("dpsLabel: isSapper ? 'Blast' : isHealer ? 'HPS' : 'DPS'") &&
           castleHudSrc.includes('totalHp') &&
@@ -2644,8 +2638,9 @@ async function main() {
       for (const f of srcFiles) {
         if (!/\.(ts|tsx|js|jsx|css)$/.test(f)) continue;
         const text = await fs.readFile(f, 'utf8');
+        const codeOnly = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
         if (bannedWordRe.test(text)) bannedHits.push(path.relative(ROOT_DIR, f));
-        if (/ctx\.filter\b/.test(text)) ctxFilterHits.push(path.relative(ROOT_DIR, f));
+        if (/ctx\.filter\b/.test(codeOnly)) ctxFilterHits.push(path.relative(ROOT_DIR, f));
       }
       softAssert(bannedHits.length === 0, `src/ must contain 0 occurrences of forbidden term, found in: ${bannedHits.join(', ')}`);
       softAssert(ctxFilterHits.length === 0, `src/ must contain 0 ctx.filter usages, found in: ${ctxFilterHits.join(', ')}`);
@@ -3083,7 +3078,8 @@ async function main() {
       for (const f of srcFiles) {
         if (!/\.(ts|tsx|js|jsx)$/.test(f)) continue;
         const text = await fs.readFile(f, 'utf8');
-        if (/ctx\.filter\b/.test(text)) ctxFilterHits.push(path.relative(ROOT_DIR, f));
+        const codeOnly = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+        if (/ctx\.filter\b/.test(codeOnly)) ctxFilterHits.push(path.relative(ROOT_DIR, f));
       }
       softAssert(ctxFilterHits.length === 0, `src/ must contain 0 ctx.filter usages, found: ${ctxFilterHits.join(', ')}`);
     });

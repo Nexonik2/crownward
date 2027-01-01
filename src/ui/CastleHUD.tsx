@@ -1,13 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { soundEngine } from '../game/audio';
 import {
+  ARCHETYPE_SYNERGY_DEFS,
+  ArchetypeId,
   ASCENDED_PERK_DEFS,
   canAwakenCard,
   CARD_AWAKENING_COST,
   CARD_DEFS,
   CardDef,
+  CardPrimaryRole,
   CASTLE_BUILDINGS,
   COMMANDER_DEFS,
+  computeArchetypeSynergies,
   computeDeckSynergies,
   EXPEDITIONS,
   FACTION_DEFS,
@@ -27,9 +31,11 @@ import {
   RELIC_DEFS,
   RelicDef,
   RESOURCE_META,
+  ROLE_META,
   ROYAL_BLESSINGS,
   ROYAL_KITS,
   ROYAL_TRADER_OFFERS,
+  TRAIT_META,
   WORLD_ORDER,
 } from '../game/data';
 import { drawMonarchWithWeapon, drawReadyCommanderSprite } from '../game/monarchRenderer';
@@ -416,7 +422,7 @@ const WORLD_BIOME_THEME: Record<
 };
 
 type DeckFilterTab = 'all' | 'deck' | FactionId;
-type RoleFilter = 'all' | 'tank' | 'ranged' | 'swarm' | 'spell' | 'building';
+type RoleFilter = 'all' | CardPrimaryRole;
 type CardViewMode = 'simple' | 'stats';
 type CardSortBy = 'default' | 'mana_asc' | 'dps_desc' | 'hp_desc' | 'upgradeable';
 type TableSortKey =
@@ -434,8 +440,10 @@ type TableSortKey =
 const ROLE_FILTER_OPTIONS: Array<{ id: RoleFilter; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'tank', label: 'Tank' },
-  { id: 'ranged', label: 'Ranged' },
   { id: 'swarm', label: 'Swarm' },
+  { id: 'ranged', label: 'Ranged' },
+  { id: 'striker', label: 'Striker' },
+  { id: 'support', label: 'Support' },
   { id: 'spell', label: 'Spell' },
   { id: 'building', label: 'Bldg' },
 ];
@@ -450,24 +458,12 @@ const DECK_FILTER_TABS: Array<{ id: DeckFilterTab; label: string; factionId?: Fa
   })),
 ];
 
-function getCardRoleCategory(cardId: CardId): Exclude<RoleFilter, 'all'> {
-  const def = CARD_DEFS[cardId];
-  if (def.kind === 'spell') return 'spell';
-  if (def.kind === 'building') return 'building';
-  if (def.isRanged) return 'ranged';
-  if (def.spawnCount >= 2 && def.baseHp < 150) return 'swarm';
-  return 'tank';
+function getCardRoleCategory(cardId: CardId): CardPrimaryRole {
+  return CARD_DEFS[cardId].primaryRole;
 }
 
 function getCardRoleIcon(def: CardDef): WebpGameIconId {
-  if (def.kind === 'spell') return 'spark';
-  if (def.kind === 'building') return 'keep';
-  if (def.isHealer || def.id === 'wiz_prism') return 'heal_gold';
-  if (def.isSapper || def.targetGateOnly) return 'gate';
-  if (def.isCharger || def.ignoresRiver || def.id === 'elf_dancer') return 'bolt';
-  if (def.isRanged) return 'bow';
-  if (def.spawnCount >= 2 && def.baseHp < 150) return 'paw';
-  return 'shield';
+  return ROLE_META[def.primaryRole].icon;
 }
 
 export function getShortRoleLabel(def: CardDef): string {
@@ -713,6 +709,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   const [museumTab, setMuseumTab] = useState<'relics' | 'codex'>('relics');
   const [treasuryTab, setTreasuryTab] = useState<'upgrade' | 'trader'>('upgrade');
   const [openDockSynergyFaction, setOpenDockSynergyFaction] = useState<FactionId | null>(null);
+  const [openDockArchetype, setOpenDockArchetype] = useState<ArchetypeId | null>(null);
   const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
   const audioWrapRef = useRef<HTMLDivElement | null>(null);
   const lastHandledCardsReqNonceRef = useRef<number>(0);
@@ -755,6 +752,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
       setCardInfoId(null);
       setTableSort(null);
       setOpenDockSynergyFaction(null);
+      setOpenDockArchetype(null);
     }
     if (modal !== 'expeditions' || selectedWorldId === null) {
       setShowWaveStarsInfo(false);
@@ -766,16 +764,17 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
   }, [modal, selectedWorldId]);
 
   useEffect(() => {
-    if (!openDockSynergyFaction) return;
+    if (!openDockSynergyFaction && !openDockArchetype) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Element | null;
       if (!target?.closest('.mini-deck-synergies, .dock-synergy-popover')) {
         setOpenDockSynergyFaction(null);
+        setOpenDockArchetype(null);
       }
     };
     window.addEventListener('pointerdown', onPointerDown);
     return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [openDockSynergyFaction]);
+  }, [openDockSynergyFaction, openDockArchetype]);
 
   useEffect(() => {
     if (modal === 'none') return;
@@ -785,8 +784,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         setCardInfoId(null);
         return;
       }
-      if (openDockSynergyFaction !== null) {
+      if (openDockSynergyFaction !== null || openDockArchetype !== null) {
         setOpenDockSynergyFaction(null);
+        setOpenDockArchetype(null);
         return;
       }
       if (showWaveStarsInfo) {
@@ -810,6 +810,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
     modal,
     cardInfoId,
     openDockSynergyFaction,
+    openDockArchetype,
     showWaveStarsInfo,
     selectedMuseumRelicId,
     selectedCodexPerkId,
@@ -2270,9 +2271,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
           setCompareIds([]);
           setCardInfoId(null);
           setOpenDockSynergyFaction(null);
+          setOpenDockArchetype(null);
           setModal('none');
         };
         const activeSynergies = computeDeckSynergies(save.equippedDeck);
+        const archetypeSynergies = computeArchetypeSynergies(save.equippedDeck).filter(
+          (s) => s.count >= 2
+        );
         const activeCmd = COMMANDER_DEFS[save.equippedCommander];
         const activeCmdFaction = FACTION_DEFS[activeCmd.factionId];
         const hallFactionId: FactionId =
@@ -2423,6 +2428,9 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
         const openDockSyn = openDockSynergyFaction
           ? activeSynergies.find((s) => s.factionId === openDockSynergyFaction) ?? null
           : null;
+        const openDockArch = openDockArchetype
+          ? archetypeSynergies.find((s) => s.archetypeId === openDockArchetype) ?? null
+          : null;
 
         return (
           <div
@@ -2555,39 +2563,73 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     </button>
                   )}
                   <div className="mini-deck-synergies">
-                    {activeSynergies.length === 0 ? (
+                    {activeSynergies.length === 0 && archetypeSynergies.length === 0 ? (
                       <span className="muted-text" style={{ fontSize: 11.5 }}>
                         Add cards to activate 2/4/6 synergies
                       </span>
                     ) : (
-                      activeSynergies.map((syn) => {
-                        const sd = FACTION_DEFS[syn.factionId];
-                        const isOpen = openDockSynergyFaction === syn.factionId;
-                        return (
-                          <button
-                            key={syn.factionId}
-                            type="button"
-                            aria-expanded={isOpen}
-                            className={`synergy-pill faction-${syn.factionId} tier-${syn.tier} ${isOpen ? 'is-open' : ''}`}
-                            style={
-                              {
-                                '--syn-accent': sd.accentColor,
-                                '--syn-text': sd.textColor,
-                              } as React.CSSProperties
-                            }
-                            onClick={() => {
-                              soundEngine.playUiTap('tab');
-                              setOpenDockSynergyFaction((cur) =>
-                                cur === syn.factionId ? null : syn.factionId
-                              );
-                            }}
-                          >
-                            <GameIcon id={sd.icon} size={13} />
-                            <span>{sd.traitName} {syn.count}/6</span>
-                            {syn.tier > 0 && <strong className="synergy-tier-tag">({syn.tier})</strong>}
-                          </button>
-                        );
-                      })
+                      <>
+                        {activeSynergies.map((syn) => {
+                          const sd = FACTION_DEFS[syn.factionId];
+                          const isOpen = openDockSynergyFaction === syn.factionId;
+                          return (
+                            <button
+                              key={syn.factionId}
+                              type="button"
+                              aria-expanded={isOpen}
+                              className={`synergy-pill faction-${syn.factionId} tier-${syn.tier} ${isOpen ? 'is-open' : ''}`}
+                              style={
+                                {
+                                  '--syn-accent': sd.accentColor,
+                                  '--syn-text': sd.textColor,
+                                } as React.CSSProperties
+                              }
+                              onClick={() => {
+                                soundEngine.playUiTap('tab');
+                                setOpenDockArchetype(null);
+                                setOpenDockSynergyFaction((cur) =>
+                                  cur === syn.factionId ? null : syn.factionId
+                                );
+                              }}
+                            >
+                              <GameIcon id={sd.icon} size={13} />
+                              <span>{sd.traitName} {syn.count}/6</span>
+                              {syn.tier > 0 && <strong className="synergy-tier-tag">({syn.tier})</strong>}
+                            </button>
+                          );
+                        })}
+                        {archetypeSynergies.map((syn) => {
+                          const ad = ARCHETYPE_SYNERGY_DEFS[syn.archetypeId];
+                          const isOpen = openDockArchetype === syn.archetypeId;
+                          return (
+                            <button
+                              key={`arch-${syn.archetypeId}`}
+                              type="button"
+                              aria-expanded={isOpen}
+                              className={`synergy-pill archetype-pill ${syn.active ? 'is-active' : 'is-near'} ${isOpen ? 'is-open' : ''}`}
+                              style={
+                                {
+                                  '--syn-accent': ad.accentColor,
+                                  '--syn-text': ad.accentColor,
+                                } as React.CSSProperties
+                              }
+                              onClick={() => {
+                                soundEngine.playUiTap('tab');
+                                setOpenDockSynergyFaction(null);
+                                setOpenDockArchetype((cur) =>
+                                  cur === syn.archetypeId ? null : syn.archetypeId
+                                );
+                              }}
+                            >
+                              <GameIcon id={ad.icon} size={13} />
+                              <span>
+                                {ad.roleLabel} {syn.count}/{syn.threshold}
+                              </span>
+                              {syn.active && <strong className="synergy-tier-tag">✓</strong>}
+                            </button>
+                          );
+                        })}
+                      </>
                     )}
                   </div>
                 </div>
@@ -2623,6 +2665,43 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         <div className={`trait-tier-chip capstone ${openDockSyn.tier >= 6 ? 'is-active' : ''}`}>
                           <strong>(6)</strong> {renderHighlightedDecreeDesc(sd.tier6Desc)}
                         </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+                {openDockArch && (() => {
+                  const ad = ARCHETYPE_SYNERGY_DEFS[openDockArch.archetypeId];
+                  return (
+                    <div
+                      className="dock-synergy-popover archetype-popover"
+                      style={{ borderColor: ad.accentColor }}
+                      role="dialog"
+                      aria-label={`${ad.name} archetype synergy`}
+                    >
+                      <div className="dock-synergy-popover-head">
+                        <strong style={{ color: ad.accentColor, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <GameIcon id={ad.icon} size={14} /> {ad.name} · {ad.roleLabel} ({openDockArch.count}/{openDockArch.threshold})
+                        </strong>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <span
+                            className={`archetype-status-badge ${openDockArch.active ? 'is-active' : ''}`}
+                          >
+                            {openDockArch.active
+                              ? 'Active'
+                              : `Need ${openDockArch.threshold - openDockArch.count} more`}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-icon btn-close dock-synergy-close"
+                            aria-label="Close archetype synergy details"
+                            onClick={() => setOpenDockArchetype(null)}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                      <div className="muted-text" style={{ fontSize: 12, color: '#f3e5c7' }}>
+                        {renderHighlightedDecreeDesc(ad.desc)}
                       </div>
                     </div>
                   );
@@ -3099,14 +3178,16 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         </div>
 
                         <div className="shop-card-role-line">
-                          <span
-                            className="shop-card-role-icon"
-                            title={getDynamicRoleTag(def, tel.unitCount)}
-                            aria-label={getDynamicRoleTag(def, tel.unitCount)}
-                          >
-                            <GameIcon id={roleIconId} size={13} />
-                            <span>{getShortRoleLabel(def)}</span>
-                          </span>
+                          {def.kind !== 'spell' && (
+                            <span
+                              className="shop-card-role-icon"
+                              title={getDynamicRoleTag(def, tel.unitCount)}
+                              aria-label={getDynamicRoleTag(def, tel.unitCount)}
+                            >
+                              <GameIcon id={roleIconId} size={13} />
+                              <span>{getShortRoleLabel(def)}</span>
+                            </span>
+                          )}
                           {showInlineFaction && (
                             <span
                               className="shop-card-faction-inline"
@@ -3745,7 +3826,6 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                 save.resources.coins >= unlockCost!.coins &&
                 save.resources.gems >= unlockCost!.gems;
               const inCompare = compareIds.includes(cardInfoId);
-              const roleIconId = getCardRoleIcon(def);
 
               interface UpgradeRow {
                 label: string;
@@ -3947,8 +4027,14 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             >
                               <GameIcon id={cardFaction.icon} size={12} /> {cardFaction.name}
                             </span>
-                            <span className="card-detail-role-chip">
-                              <GameIcon id={roleIconId} size={12} />{' '}
+                            <span
+                              className="card-detail-role-chip is-pill"
+                              style={{
+                                borderColor: ROLE_META[def.primaryRole].accentColor,
+                                color: ROLE_META[def.primaryRole].accentColor,
+                              }}
+                            >
+                              <GameIcon id={ROLE_META[def.primaryRole].icon} size={12} />{' '}
                               {getDynamicRoleTag(def, tel.unitCount)}
                             </span>
                             {unlocked ? (
@@ -4004,6 +4090,23 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       <div className="muted-text" style={{ color: '#f3e5c7', marginBottom: 10 }}>
                         {def.desc}
                       </div>
+
+                      {def.traits && def.traits.length > 0 && (
+                        <div className="card-detail-keyword-list" aria-label="Card traits">
+                          {def.traits.map((traitKey) => {
+                            const trait = TRAIT_META[traitKey];
+                            return (
+                              <div key={traitKey} className="card-detail-keyword-chip">
+                                <span className="card-detail-keyword-badge">
+                                  <GameIcon id={trait.icon} size={12} />
+                                  <span>{trait.label}</span>
+                                </span>
+                                <span className="card-detail-keyword-desc">{trait.desc}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
 
                       {isMaxLevel && (
                         <div className="card-max-level-badge">★★★★★ MAX</div>

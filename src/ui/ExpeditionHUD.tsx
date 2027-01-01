@@ -2,11 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../game/audio';
 import {
   ALL_PERK_DEFS,
+  ARCHETYPE_SYNERGY_DEFS,
+  ArchetypeId,
   AscendedPerkDef,
   CARD_DEFS,
+  COMMANDER_DEFS,
   FACTION_DEFS,
+  getAffectedDeckCardsForPerk,
+  getAlchemistModifierById,
   getCardStatsAtLevel,
   getCheckpointBaselineSummary,
+  getCurseDefById,
+  getFilteredDrawbacksForBuff,
   getLevelBandRarity,
   getMaxDecreeRarityForKeepLevel,
   getPerkDescAtLevel,
@@ -15,13 +22,14 @@ import {
   PerkDef,
   PerkRarity,
   RESOURCE_META,
+  ROLE_META,
 } from '../game/data';
 import type {
   ExpeditionHudSnapshot,
   ExpeditionResult,
   PerkChoiceWithImpact,
 } from '../game/expeditionEngine';
-import { FactionId, ResourceKey } from '../game/saveSchema';
+import { CardId, FactionId, ResourceKey } from '../game/saveSchema';
 import { renderHighlightedDecreeDesc } from './decreeKeywords';
 import { FactionManaBadge } from './FactionManaBadge';
 import { GameIcon, GameIconId } from './GameIcon';
@@ -138,6 +146,7 @@ export { CardPortrait, CommanderPortrait } from './Portraits';
 
 interface ExpeditionHUDProps {
   hud: ExpeditionHudSnapshot;
+  equippedDeck?: readonly CardId[];
   audioMuted?: boolean;
   canFullscreen?: boolean;
   isFullscreen?: boolean;
@@ -156,12 +165,20 @@ interface ExpeditionHUDProps {
   onCancelCardDrag: () => void;
   onSkill1: () => void;
   onPickPerk: (perkId: string) => void;
+  onSelectLabCard?: (cardId: CardId) => void;
+  onSelectLabBuff?: (buffId: string) => void;
+  onSelectLabDrawback?: (drawbackId: string) => void;
+  onConfirmLabMutation?: (cardId?: CardId, buffId?: string, drawbackId?: string) => void;
+  onSkipLab?: () => void;
+  onPickCurse?: (curseId: string) => void;
+  onSkipCurse?: () => void;
   onCashOut: () => void;
   onReturnToCastle: () => void;
 }
 
 export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   hud,
+  equippedDeck,
   finalResult,
   smartNextStep = null,
   tutorialActive = false,
@@ -175,6 +192,13 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   onCancelCardDrag,
   onSkill1,
   onPickPerk,
+  onSelectLabCard,
+  onSelectLabBuff,
+  onSelectLabDrawback,
+  onConfirmLabMutation,
+  onSkipLab,
+  onPickCurse,
+  onSkipCurse,
   onCashOut,
   onReturnToCastle,
 }) => {
@@ -182,8 +206,13 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   const [waveIntelOpen, setWaveIntelOpen] = useState(false);
   const [waveIntelHover, setWaveIntelHover] = useState(false);
   const [selectedPerkId, setSelectedPerkId] = useState<string | null>(null);
+  const [openAffectedPerkId, setOpenAffectedPerkId] = useState<string | null>(null);
+  const [hoverAffectedPerkId, setHoverAffectedPerkId] = useState<string | null>(null);
+  const [selectedCurseId, setSelectedCurseId] = useState<string | null>(null);
   const [openSynergyFaction, setOpenSynergyFaction] = useState<FactionId | null>(null);
   const [hoverSynergyFaction, setHoverSynergyFaction] = useState<FactionId | null>(null);
+  const [openArchetypeId, setOpenArchetypeId] = useState<ArchetypeId | null>(null);
+  const [hoverArchetypeId, setHoverArchetypeId] = useState<ArchetypeId | null>(null);
   const [skillHoverOpen, setSkillHoverOpen] = useState(false);
   const [skillTouchTipOpen, setSkillTouchTipOpen] = useState(false);
   const skillWrapRef = useRef<HTMLDivElement | null>(null);
@@ -202,11 +231,34 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   } | null>(null);
 
   const activeSynergyFaction = openSynergyFaction ?? hoverSynergyFaction;
+  const activeArchetypeId = openArchetypeId ?? hoverArchetypeId;
   const isWaveIntelVisible = hud.phase === 'wave' && (waveIntelOpen || waveIntelHover);
 
   useEffect(() => {
     setSelectedPerkId(null);
+    setOpenAffectedPerkId(null);
+    setHoverAffectedPerkId(null);
+    setSelectedCurseId(null);
   }, [hud.phase, hud.waveNumber, hud.isHeadstartDraft]);
+
+  useEffect(() => {
+    if (!openAffectedPerkId) return;
+    const handleOutsidePointer = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target?.closest('.perk-affected-pill, .perk-affected-popover')) {
+        setOpenAffectedPerkId(null);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenAffectedPerkId(null);
+    };
+    window.addEventListener('pointerdown', handleOutsidePointer);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointer);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [openAffectedPerkId]);
 
   useEffect(() => {
     if (!isWaveIntelVisible) return;
@@ -232,18 +284,22 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   }, [isWaveIntelVisible]);
 
   useEffect(() => {
-    if (!activeSynergyFaction) return;
+    if (!activeSynergyFaction && !activeArchetypeId) return;
     const handleOutsidePointer = (e: PointerEvent) => {
       const target = e.target as Element | null;
       if (!target?.closest('.synergy-hud-pill, .synergy-tooltip-popover')) {
         setOpenSynergyFaction(null);
         setHoverSynergyFaction(null);
+        setOpenArchetypeId(null);
+        setHoverArchetypeId(null);
       }
     };
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpenSynergyFaction(null);
         setHoverSynergyFaction(null);
+        setOpenArchetypeId(null);
+        setHoverArchetypeId(null);
       }
     };
     window.addEventListener('pointerdown', handleOutsidePointer);
@@ -252,7 +308,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
       window.removeEventListener('pointerdown', handleOutsidePointer);
       window.removeEventListener('keydown', handleEscape);
     };
-  }, [activeSynergyFaction]);
+  }, [activeSynergyFaction, activeArchetypeId]);
 
   useEffect(() => {
     if (hud.phase !== 'wave') {
@@ -408,14 +464,42 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
     [hud.perkChoices, selectedPerkId]
   );
 
+  const effectiveDeck = useMemo<CardId[]>(() => {
+    if (equippedDeck && equippedDeck.length > 0) return [...equippedDeck];
+    const seen = new Set<CardId>();
+    const out: CardId[] = [];
+    for (const h of hud.hand) {
+      if (!seen.has(h.cardId)) {
+        seen.add(h.cardId);
+        out.push(h.cardId);
+      }
+    }
+    if (hud.nextCard && !seen.has(hud.nextCard.cardId)) {
+      out.push(hud.nextCard.cardId);
+    }
+    return out;
+  }, [equippedDeck, hud.hand, hud.nextCard]);
+
+  const mutatedCardIds = useMemo(
+    () => new Set<CardId>((hud.cardMutations ?? []).map((m) => m.cardId)),
+    [hud.cardMutations]
+  );
+
   const manaPct = Math.max(0, Math.min(100, (hud.mana / hud.maxMana) * 100));
   const manaInt = Math.floor(hud.mana);
   const tier2PlusSynergies = useMemo(
     () => hud.activeSynergies.filter((s) => s.tier >= 2),
     [hud.activeSynergies]
   );
+  const activeArchetypes = useMemo(
+    () => (hud.activeArchetypes ?? []).filter((s) => s.active),
+    [hud.activeArchetypes]
+  );
   const activeSynergy = activeSynergyFaction
     ? tier2PlusSynergies.find((s) => s.factionId === activeSynergyFaction) ?? null
+    : null;
+  const activeArchetype = activeArchetypeId
+    ? activeArchetypes.find((s) => s.archetypeId === activeArchetypeId) ?? null
     : null;
 
   return (
@@ -448,6 +532,8 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     setDecreesOpen(false);
                     setOpenSynergyFaction(null);
                     setHoverSynergyFaction(null);
+                    setOpenArchetypeId(null);
+                    setHoverArchetypeId(null);
                   }
                   return next;
                 });
@@ -496,6 +582,8 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     setWaveIntelHover(false);
                     setOpenSynergyFaction(null);
                     setHoverSynergyFaction(null);
+                    setOpenArchetypeId(null);
+                    setHoverArchetypeId(null);
                   }
                   return next;
                 })
@@ -511,7 +599,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
         </div>
 
         {/* Synergy Pills tucked cleanly below primary row (corners on mobile, clear of Enemy Gate) */}
-        {tier2PlusSynergies.length > 0 && (
+        {(tier2PlusSynergies.length > 0 || activeArchetypes.length > 0) && (
           <div className="battle-synergy-strip">
             {tier2PlusSynergies.map((syn) => {
               const fd = FACTION_DEFS[syn.factionId];
@@ -543,6 +631,8 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   }
                   onClick={() => {
                     setHoverSynergyFaction(null);
+                    setOpenArchetypeId(null);
+                    setHoverArchetypeId(null);
                     setOpenSynergyFaction((cur) => {
                       const next = cur === syn.factionId ? null : syn.factionId;
                       if (next !== null) {
@@ -559,6 +649,61 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     {fd.traitName} ({syn.tier})
                   </span>
                   <span className="synergy-compact-label">{syn.count}/6</span>
+                </button>
+              );
+            })}
+            {activeArchetypes.map((syn) => {
+              const ad = ARCHETYPE_SYNERGY_DEFS[syn.archetypeId];
+              const isOpen = activeArchetype?.archetypeId === syn.archetypeId;
+              return (
+                <button
+                  key={`arch-${syn.archetypeId}`}
+                  type="button"
+                  className={`hud-pill synergy-hud-pill archetype-hud-pill pointer-auto ${
+                    isOpen ? 'is-open' : ''
+                  }`}
+                  style={
+                    {
+                      '--syn-accent': ad.accentColor,
+                      '--syn-text': ad.accentColor,
+                    } as React.CSSProperties
+                  }
+                  aria-expanded={isOpen}
+                  aria-label={`${ad.name} (${syn.count}/${syn.threshold})`}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== 'touch') setHoverArchetypeId(syn.archetypeId);
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType !== 'touch') {
+                      setHoverArchetypeId((cur) => (cur === syn.archetypeId ? null : cur));
+                    }
+                  }}
+                  onFocus={() => setHoverArchetypeId(syn.archetypeId)}
+                  onBlur={() =>
+                    setHoverArchetypeId((cur) => (cur === syn.archetypeId ? null : cur))
+                  }
+                  onClick={() => {
+                    setHoverArchetypeId(null);
+                    setOpenSynergyFaction(null);
+                    setHoverSynergyFaction(null);
+                    setOpenArchetypeId((cur) => {
+                      const next = cur === syn.archetypeId ? null : syn.archetypeId;
+                      if (next !== null) {
+                        setWaveIntelOpen(false);
+                        setWaveIntelHover(false);
+                        setDecreesOpen(false);
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  <GameIcon id={ad.icon} size={14} />
+                  <span className="synergy-full-label">
+                    {ad.name} ({syn.count}/{syn.threshold})
+                  </span>
+                  <span className="synergy-compact-label">
+                    {syn.count}/{syn.threshold}
+                  </span>
                 </button>
               );
             })}
@@ -579,6 +724,12 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   </span>
                 </strong>
               </div>
+              {hud.waveAct && (
+                <div className="wave-intel-act-row">
+                  <span className="wave-intel-act-badge">{hud.waveAct.name}</span>
+                  <span className="wave-intel-act-summary">{hud.waveAct.summary}</span>
+                </div>
+              )}
               <div className="wave-intel-stats">
                 Enemy <strong>HP {ws.hpScale.toFixed(2)}×</strong> ·{' '}
                 <strong>DMG {ws.dmgScale.toFixed(2)}×</strong> ·{' '}
@@ -587,6 +738,28 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
               {ws.heavyArmorPct > 0 && (
                 <div className="wave-intel-armor">
                   Heavy Armor <strong>{ws.heavyArmorPct}%</strong>
+                </div>
+              )}
+              {hud.activeCurses && hud.activeCurses.length > 0 && (
+                <div className="wave-intel-curses">
+                  <div className="wave-intel-curses-head">
+                    <strong>Active Curses ({hud.activeCurses.length}/6)</strong>
+                    <span>
+                      +{hud.curseLootBonusPct}% Loot · +{hud.curseRelicBonusPct}% Relic
+                    </span>
+                  </div>
+                  <div className="wave-intel-curses-list">
+                    {hud.activeCurses.map((cid) => {
+                      const curse = getCurseDefById(cid);
+                      if (!curse) return null;
+                      return (
+                        <span key={cid} className="wave-intel-curse-chip" title={curse.shortDesc}>
+                          <GameIcon id={curse.icon} size={11} />
+                          <span>{curse.name}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
               {ws.biomeTraitName && (
@@ -637,7 +810,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
           );
         })()}
 
-        {/* Active Synergy Tier Tooltip */}
+        {/* Active Synergy Tier / Archetype Tooltip */}
         {activeSynergy && (() => {
           const fd = FACTION_DEFS[activeSynergy.factionId];
           const tierDesc =
@@ -656,6 +829,22 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
               </div>
               <div className="synergy-tooltip-desc">
                 {renderHighlightedDecreeDesc(tierDesc)}
+              </div>
+            </div>
+          );
+        })()}
+        {!activeSynergy && activeArchetype && (() => {
+          const ad = ARCHETYPE_SYNERGY_DEFS[activeArchetype.archetypeId];
+          return (
+            <div className="synergy-tooltip-popover pointer-auto card-panel" role="tooltip">
+              <div className="synergy-tooltip-title" style={{ color: ad.accentColor }}>
+                <GameIcon id={ad.icon} size={15} />
+                <span>
+                  {ad.name} · {ad.roleLabel} ({activeArchetype.count}/{activeArchetype.threshold})
+                </span>
+              </div>
+              <div className="synergy-tooltip-desc">
+                {renderHighlightedDecreeDesc(ad.desc)}
               </div>
             </div>
           );
@@ -767,7 +956,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
         {hud.phase === 'wave' && hud.overtimeCountdown !== null && (
           <div className="overtime-countdown-pill">
             <GameIcon id="bolt" size={15} />
-            <span>Overtime Frenzy in</span>
+            <span>Mana Surge in</span>
             <strong>{hud.overtimeCountdown}</strong>
           </div>
         )}
@@ -856,7 +1045,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   <GameIcon id="bolt" size={12} />
                   <span className="mana-frenzy-full">{hud.frenzyReason.toUpperCase()}</span>
                   <span className="mana-frenzy-short">
-                    {hud.frenzyReason.toLowerCase().includes('surge') ? 'SURGE' : 'FRENZY'}
+                    {hud.frenzyReason.toLowerCase().includes('mana surge') ? 'SURGE' : 'FRENZY'}
                   </span>
                 </div>
               )}
@@ -864,11 +1053,14 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
             {hud.nextCard && (() => {
               const nextDef = CARD_DEFS[hud.nextCard.cardId];
               const nextAwakened = Boolean(hud.nextCard.awakened && nextDef.ascended);
+              const nextMutated = mutatedCardIds.has(hud.nextCard.cardId);
               const nextDisplayName =
                 nextAwakened && nextDef.ascended ? nextDef.ascended.name : nextDef.name;
               return (
                 <div
-                  className={`next-card-box ${nextAwakened ? 'is-awakened' : ''}`}
+                  className={`next-card-box ${nextAwakened ? 'is-awakened' : ''} ${
+                    nextMutated ? 'is-mutated' : ''
+                  }`}
                   title={`Next: ${nextDisplayName}`}
                 >
                   <span className="next-label">NEXT</span>
@@ -877,6 +1069,11 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     size={30}
                     awakened={nextAwakened}
                   />
+                  {nextMutated && (
+                    <span className="mutation-pip is-mini" title="Alchemist Mutated" aria-label="Mutated">
+                      ✦
+                    </span>
+                  )}
                 </div>
               );
             })()}
@@ -890,6 +1087,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 return hud.hand.map((item, idx) => {
                   const def = CARD_DEFS[item.cardId];
                   const isAwakened = Boolean(item.awakened && def.ascended);
+                  const isMutated = mutatedCardIds.has(item.cardId);
                   const displayName =
                     isAwakened && def.ascended ? def.ascended.name : def.name;
                   const isSelected = hud.selectedHandIndex === idx;
@@ -904,14 +1102,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     def.kind === 'unit'
                       ? getCardStatsAtLevel(item.cardId, item.level).spawnCount
                       : def.spawnCount;
-                  const badgeText =
-                    spawnCount > 1
-                      ? `×${spawnCount}`
-                      : def.kind === 'spell'
-                      ? 'SPELL'
-                      : def.kind === 'building'
-                      ? 'BLDG'
-                      : def.roleTag.split(' ')[0];
+                  const roleMeta = ROLE_META[def.primaryRole];
                   return (
                     <button
                       key={`${item.cardId}-${idx}`}
@@ -920,7 +1111,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                         isSelected ? 'selected' : ''
                       } ${isDragging ? 'dragging' : ''} ${
                         isTutorialFocus ? 'is-tutorial-focus' : ''
-                      } ${isAwakened ? 'is-awakened' : ''}`}
+                      } ${isAwakened ? 'is-awakened' : ''} ${isMutated ? 'is-mutated' : ''}`}
                       style={{ '--card-accent': FACTION_DEFS[def.faction].accentColor } as React.CSSProperties}
                       onPointerDown={(e) => {
                         if (e.isPrimary === false || dragRef.current !== null) return;
@@ -946,9 +1137,11 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                           size={hud.layoutMode === 'landscape-dock' ? 19 : 23}
                         />
                       </span>
-                      <span className={`battle-card-badge ${spawnCount > 1 ? 'is-count' : ''}`}>
-                        {badgeText}
-                      </span>
+                      {def.kind !== 'spell' && (
+                        <span className="battle-card-role-icon" title={roleMeta.label}>
+                          <GameIcon id={roleMeta.icon} size={14} />
+                        </span>
+                      )}
                       <div className="battle-card-portrait-wrap">
                         <CardPortrait
                           cardId={item.cardId}
@@ -956,6 +1149,18 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                           fluid
                           awakened={isAwakened}
                         />
+                        {spawnCount > 1 && (
+                          <span className="battle-card-badge is-count">×{spawnCount}</span>
+                        )}
+                        {isMutated && (
+                          <span
+                            className="mutation-pip"
+                            title="Alchemist Mutated"
+                            aria-label="Mutated"
+                          >
+                            ✦
+                          </span>
+                        )}
                       </div>
                       <span className="battle-card-name">
                         {isAwakened ? `✦ ${displayName}` : displayName}
@@ -1262,10 +1467,56 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     : currentLevel === 0
                     ? 'is-new'
                     : 'is-upgrade';
-                  return (
+                  const impact = getAffectedDeckCardsForPerk(
+                    perk.id,
+                    effectiveDeck,
+                    hud.commanderId
+                  );
+                  const affectedLabel = impact.isGlobal
+                    ? 'Keep / Global'
+                    : impact.matchedCardIds.length === 0 && impact.commanderMatched
+                    ? 'Commander Skill'
+                    : impact.matchedCardIds.length > 0 && impact.commanderMatched
+                    ? `Affects ${impact.matchedCardIds.length}/${impact.totalDeckSize} + Skill`
+                    : `Affects ${impact.matchedCardIds.length}/${impact.totalDeckSize} cards`;
+                  const isBreakdownVisible =
+                    openAffectedPerkId === perk.id || hoverAffectedPerkId === perk.id;
+                  const affectedPillBtn = (
                     <button
-                      key={perk.id}
                       type="button"
+                      className={`perk-affected-pill ${impact.isGlobal ? 'is-global' : ''} ${
+                        openAffectedPerkId === perk.id ? 'is-open' : ''
+                      }`}
+                      aria-expanded={isBreakdownVisible}
+                      onPointerEnter={(e) => {
+                        if (e.pointerType !== 'touch') setHoverAffectedPerkId(perk.id);
+                      }}
+                      onPointerLeave={(e) => {
+                        if (e.pointerType !== 'touch') {
+                          setHoverAffectedPerkId((cur) => (cur === perk.id ? null : cur));
+                        }
+                      }}
+                      onFocus={() => setHoverAffectedPerkId(perk.id)}
+                      onBlur={() =>
+                        setHoverAffectedPerkId((cur) => (cur === perk.id ? null : cur))
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        soundEngine.playUiTap('tab');
+                        setHoverAffectedPerkId(null);
+                        setOpenAffectedPerkId((cur) => (cur === perk.id ? null : perk.id));
+                      }}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      {affectedLabel}
+                    </button>
+                  );
+                  return (
+                    <div
+                      key={perk.id}
+                      role="button"
+                      tabIndex={0}
                       aria-pressed={isSelected}
                       className={`perk-card perk-rarity-${rolledRarity} ${
                         isSelected ? 'perk-selected' : ''
@@ -1277,6 +1528,13 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                         setSelectedPerkId(perk.id);
                       }}
                       onDoubleClick={() => onPickPerk(perk.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          soundEngine.playUiTap('tab');
+                          setSelectedPerkId(perk.id);
+                        }
+                      }}
                     >
                       {isAscended && <span className="ascended-sheen-layer" aria-hidden="true" />}
                       <span className="perk-watermark" aria-hidden="true">
@@ -1351,6 +1609,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       {isGrant ? (
                         <div className="boon-grant-footer">
                           <span className="boon-grant-chip">Instant Grant</span>
+                          {affectedPillBtn}
                         </div>
                       ) : (
                         <BoonLevelBar
@@ -1358,11 +1617,42 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                           next={nextLevel}
                           max={perk.maxLevel}
                           threshold={threshold}
-                          footerRight={null}
+                          footerRight={affectedPillBtn}
                           showGainChip={false}
                         />
                       )}
-                    </button>
+                      {isBreakdownVisible && (
+                        <div
+                          className="perk-affected-popover"
+                          role="tooltip"
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
+                          {impact.isGlobal ? (
+                            <span className="perk-affected-empty">
+                              Applies globally to Keep, Mana, or Wave Economy.
+                            </span>
+                          ) : impact.matchedCardIds.length === 0 && !impact.commanderMatched ? (
+                            <span className="perk-affected-empty">
+                              No cards in current deck match this decree.
+                            </span>
+                          ) : (
+                            <div className="perk-affected-chips">
+                              {impact.matchedCardIds.map((cid) => (
+                                <span key={cid} className="perk-affected-card-chip">
+                                  {CARD_DEFS[cid]?.name ?? cid}
+                                </span>
+                              ))}
+                              {impact.commanderMatched && (
+                                <span className="perk-affected-card-chip is-commander">
+                                  {COMMANDER_DEFS[hud.commanderId]?.name ?? hud.commanderName} Skill
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -1389,6 +1679,282 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                 }}
               >
                 {selectedPerkChoice ? 'Claim & Fight' : 'Pick a Decree'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Royal Alchemist Lab Modal (after Boss Waves W10, W20, ...) */}
+      {hud.phase === 'lab_draft' && hud.labOffer && (() => {
+        const offer = hud.labOffer;
+        const deckCards =
+          effectiveDeck.length > 0
+            ? effectiveDeck
+            : (Object.keys(offer.buffsByCard) as CardId[]);
+        const selectedCardId = offer.selectedCardId ?? deckCards[0] ?? null;
+        const selectedDef = selectedCardId ? CARD_DEFS[selectedCardId] : null;
+        const buffs = selectedCardId ? offer.buffsByCard[selectedCardId] ?? [] : [];
+        const rawDrawbacks = selectedCardId ? offer.drawbacksByCard[selectedCardId] ?? [] : [];
+        const filteredDrawbacks =
+          selectedCardId && offer.selectedBuffId
+            ? getFilteredDrawbacksForBuff(selectedCardId, offer.selectedBuffId, rawDrawbacks)
+            : rawDrawbacks;
+        const selectedBuff = offer.selectedBuffId
+          ? getAlchemistModifierById(offer.selectedBuffId)
+          : undefined;
+        const selectedDrawback = offer.selectedDrawbackId
+          ? getAlchemistModifierById(offer.selectedDrawbackId)
+          : undefined;
+        const existingMut = selectedCardId
+          ? (hud.cardMutations ?? []).find((m) => m.cardId === selectedCardId)
+          : undefined;
+        const canConfirm = Boolean(
+          selectedCardId && offer.selectedBuffId && offer.selectedDrawbackId
+        );
+
+        return (
+          <div className="modal-backdrop">
+            <div className="modal-card lab-modal-card" role="dialog" aria-modal="true" aria-label="Royal Alchemist Lab">
+              <div className="modal-header lab-modal-header">
+                <div>
+                  <h2 className="title-serif" style={{ margin: 0, color: '#fde047' }}>
+                    Royal Alchemist Lab
+                  </h2>
+                  <div className="muted-text" style={{ fontSize: 12 }}>
+                    Wave {hud.waveNumber} Cleared — Augment 1 deck card with 1 Buff &amp; 1 Drawback
+                  </div>
+                </div>
+              </div>
+
+              <div className="modal-scroll-body lab-modal-body">
+                <div className="lab-card-strip" role="listbox" aria-label="Select card to mutate">
+                  {deckCards.map((cid) => {
+                    const def = CARD_DEFS[cid];
+                    if (!def) return null;
+                    const isSel = selectedCardId === cid;
+                    const isMut = mutatedCardIds.has(cid);
+                    return (
+                      <button
+                        key={cid}
+                        type="button"
+                        role="option"
+                        aria-selected={isSel}
+                        className={`lab-card-btn faction-frame-${def.faction} ${
+                          isSel ? 'is-selected' : ''
+                        } ${isMut ? 'is-mutated' : ''}`}
+                        onClick={() => {
+                          soundEngine.playUiTap('tab');
+                          onSelectLabCard?.(cid);
+                        }}
+                      >
+                        <div className="lab-card-portrait-box">
+                          <CardPortrait cardId={cid} size={42} />
+                          {isMut && (
+                            <span className="mutation-pip is-mini" title="Already Mutated">
+                              ✦
+                            </span>
+                          )}
+                        </div>
+                        <span className="lab-card-name">{def.name}</span>
+                        {isMut && <span className="lab-remutate-tag">Re-mutate</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedDef && (
+                  <div className="lab-selected-banner">
+                    <strong>
+                      {selectedDef.name} ({ROLE_META[selectedDef.primaryRole].label})
+                    </strong>
+                    {existingMut && (
+                      <span className="lab-existing-note">
+                        Replaces existing mutation (
+                        {getAlchemistModifierById(existingMut.buffId)?.name ?? existingMut.buffId})
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="lab-modifiers-grid">
+                  <div className="lab-mod-col">
+                    <div className="lab-mod-col-title is-buff">1. Choose Buff</div>
+                    <div className="lab-mod-list">
+                      {buffs.map((b) => {
+                        const active = offer.selectedBuffId === b.id;
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            aria-pressed={active}
+                            className={`lab-mod-btn is-buff ${active ? 'is-selected' : ''}`}
+                            onClick={() => {
+                              soundEngine.playUiTap('tab');
+                              onSelectLabBuff?.(b.id);
+                            }}
+                          >
+                            <GameIcon id={b.icon} size={18} />
+                            <div className="lab-mod-copy">
+                              <strong>{b.name}</strong>
+                              <span>{b.shortDesc}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="lab-mod-col">
+                    <div className="lab-mod-col-title is-drawback">2. Choose Drawback</div>
+                    <div className="lab-mod-list">
+                      {filteredDrawbacks.map((d) => {
+                        const active = offer.selectedDrawbackId === d.id;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            aria-pressed={active}
+                            className={`lab-mod-btn is-drawback ${active ? 'is-selected' : ''}`}
+                            onClick={() => {
+                              soundEngine.playUiTap('tab');
+                              onSelectLabDrawback?.(d.id);
+                            }}
+                          >
+                            <GameIcon id={d.icon} size={18} />
+                            <div className="lab-mod-copy">
+                              <strong>{d.name}</strong>
+                              <span>{d.shortDesc}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="modal-footer perk-confirm-footer">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    soundEngine.playUiTap('modal_close');
+                    onSkipLab?.();
+                  }}
+                >
+                  Skip
+                </button>
+                <div className="lab-footer-preview">
+                  {selectedBuff && selectedDrawback ? (
+                    <span>
+                      <strong>{selectedBuff.name}</strong> +{' '}
+                      <span style={{ color: '#fca5a5' }}>{selectedDrawback.name}</span>
+                    </span>
+                  ) : (
+                    <span className="muted-text">Pick 1 Buff and 1 Drawback</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-green"
+                  disabled={!canConfirm}
+                  onClick={() => {
+                    if (selectedCardId && offer.selectedBuffId && offer.selectedDrawbackId) {
+                      onConfirmLabMutation?.(
+                        selectedCardId,
+                        offer.selectedBuffId,
+                        offer.selectedDrawbackId
+                      );
+                    }
+                  }}
+                >
+                  Confirm Mutation
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Stacking Run Curses / Royal Trials Modal (W15, W30, W45, W60, W75, W90) */}
+      {hud.phase === 'curse_draft' && hud.curseChoices.length > 0 && (
+        <div className="modal-backdrop">
+          <div className="modal-card curse-modal-card" role="dialog" aria-modal="true" aria-label="Royal Trials">
+            <div className="modal-header curse-modal-header">
+              <div>
+                <h2 className="title-serif" style={{ margin: 0, color: '#fbbf24' }}>
+                  Royal Trials · Optional Curse
+                </h2>
+                <div className="muted-text" style={{ fontSize: 12 }}>
+                  Wave {hud.waveNumber} Cleared — Accept a Curse for lasting run rewards
+                </div>
+              </div>
+              <span className="curse-count-pill">
+                Active Curses: {hud.activeCurses.length}/6
+              </span>
+            </div>
+
+            <div className="modal-scroll-body curse-modal-body">
+              <div className="curse-upside-banner">
+                <GameIcon id="chest" size={16} />
+                <span>
+                  Each Curse grants <strong>+10% Run Loot</strong> (Coins, Wood, Stone, Gems) &amp;{' '}
+                  <strong>+2% Relic Discovery</strong> (Current:{' '}
+                  <strong>+{hud.curseLootBonusPct}% Loot</strong> ·{' '}
+                  <strong>+{hud.curseRelicBonusPct}% Relic</strong>)
+                </span>
+              </div>
+
+              <div className="curse-grid">
+                {hud.curseChoices.map((curse) => {
+                  const isSelected = selectedCurseId === curse.id;
+                  return (
+                    <button
+                      key={curse.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      className={`curse-card ${isSelected ? 'is-selected' : ''}`}
+                      onClick={() => {
+                        soundEngine.playUiTap('tab');
+                        setSelectedCurseId(curse.id);
+                      }}
+                      onDoubleClick={() => onPickCurse?.(curse.id)}
+                    >
+                      <div className="curse-card-head">
+                        <span className="curse-icon-badge">
+                          <GameIcon id={curse.icon} size={20} />
+                        </span>
+                        <strong className="curse-card-title">{curse.name}</strong>
+                      </div>
+                      <div className="curse-card-desc">{curse.shortDesc}</div>
+                      <div className="curse-card-upside">+10% Loot · +2% Relic</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="modal-footer perk-confirm-footer">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  soundEngine.playUiTap('modal_close');
+                  onSkipCurse?.();
+                }}
+              >
+                Skip
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!selectedCurseId}
+                onClick={() => {
+                  if (selectedCurseId) onPickCurse?.(selectedCurseId);
+                }}
+              >
+                {selectedCurseId ? 'Accept Curse' : 'Pick or Skip'}
               </button>
             </div>
           </div>
