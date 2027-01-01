@@ -474,6 +474,27 @@ export function getShortRoleLabel(def: CardDef): string {
   return def.roleTag.replace(/\s*×\d+\s*$/, '').trim();
 }
 
+function getDynamicRoleTag(def: CardDef, spawnCount: number): string {
+  if (def.kind === 'unit' && /×\d+\s*$/.test(def.roleTag)) {
+    return def.roleTag.replace(/×\d+\s*$/, `×${spawnCount}`);
+  }
+  return def.roleTag;
+}
+
+function formatCommanderActiveDesc(desc: string, abilityName: string): string {
+  const trimmed = desc.trim();
+  const escaped = abilityName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const onCastRe = new RegExp(`^${escaped}\\s*\\(On Cast\\):\\s*`, 'i');
+  if (onCastRe.test(trimmed)) {
+    return trimmed.replace(onCastRe, 'On Cast: ');
+  }
+  const plainRe = new RegExp(`^${escaped}:\\s*`, 'i');
+  if (plainRe.test(trimmed)) {
+    return trimmed.replace(plainRe, '');
+  }
+  return trimmed;
+}
+
 interface CardTelemetry {
   stats: ReturnType<typeof getCardStatsAtLevel>;
   isCombatActive: boolean;
@@ -2038,7 +2059,7 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                       <div className="hero-skills-grid">
                         <div className="hero-skill-box">
                           <div className="hero-skill-box-head">
-                            <span>Passive · {activeCmd.passiveName}</span>
+                            <span>Passive</span>
                           </div>
                           <div className="muted-text" style={{ fontSize: 12 }}>
                             {renderHighlightedDecreeDesc(activeCmd.passiveDesc)}
@@ -2046,11 +2067,13 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         </div>
                         <div className="hero-skill-box is-active">
                           <div className="hero-skill-box-head">
-                            <span>Active · {activeSkillName}</span>
+                            <span>Active</span>
                             <span className="armory-info-cd-chip">{activeSkillCd}s</span>
                           </div>
                           <div className="muted-text" style={{ fontSize: 12 }}>
-                            {renderHighlightedDecreeDesc(activeSkillDesc)}
+                            {renderHighlightedDecreeDesc(
+                              formatCommanderActiveDesc(activeSkillDesc, activeSkillName)
+                            )}
                           </div>
                         </div>
                       </div>
@@ -2141,23 +2164,24 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                             )}
                           </div>
 
+                          {!unlocked && (
+                            <div className="commander-unlock-banner">
+                              <GameIcon id="lock" size={12} />
+                              <span>Unlock: {cmd.unlockHint}</span>
+                            </div>
+                          )}
                           <div className="muted-text" style={{ fontSize: 11.5 }}>
-                            <strong style={{ color: '#f3e5c7' }}>
-                              Passive ({cmd.passiveName}):
-                            </strong>{' '}
+                            <strong style={{ color: '#f3e5c7' }}>Passive:</strong>{' '}
                             {renderHighlightedDecreeDesc(cmd.passiveDesc)}
                           </div>
                           <div className="muted-text" style={{ fontSize: 11.5 }}>
                             <strong style={{ color: '#ffe082' }}>
-                              Active ({cmdActiveName}, {cmdCooldown}s):
+                              Active ({cmdCooldown}s):
                             </strong>{' '}
-                            {renderHighlightedDecreeDesc(cmdActiveDesc)}
+                            {renderHighlightedDecreeDesc(
+                              formatCommanderActiveDesc(cmdActiveDesc, cmdActiveName)
+                            )}
                           </div>
-                          {!unlocked && (
-                            <div className="muted-text" style={{ fontSize: 11, color: '#ffab91' }}>
-                              Unlock: {cmd.unlockHint}
-                            </div>
-                          )}
                         </div>
                       );
                     })}
@@ -3077,8 +3101,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                         <div className="shop-card-role-line">
                           <span
                             className="shop-card-role-icon"
-                            title={def.roleTag}
-                            aria-label={def.roleTag}
+                            title={getDynamicRoleTag(def, tel.unitCount)}
+                            aria-label={getDynamicRoleTag(def, tel.unitCount)}
                           >
                             <GameIcon id={roleIconId} size={13} />
                             <span>{getShortRoleLabel(def)}</span>
@@ -3331,8 +3355,12 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                           </>
                                         )}
                                       </span>
-                                      <span className="shop-card-role-icon" title={def.roleTag}>
-                                        <GameIcon id={roleIconId} size={12} /> {def.roleTag}
+                                      <span
+                                        className="shop-card-role-icon"
+                                        title={getDynamicRoleTag(def, tel.unitCount)}
+                                      >
+                                        <GameIcon id={roleIconId} size={12} />{' '}
+                                        {getDynamicRoleTag(def, tel.unitCount)}
                                       </span>
                                       {showInlineFaction && (
                                         <span
@@ -3533,8 +3561,12 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                                 )}
                               </div>
                               <div className="shop-card-role-line">
-                                <span className="shop-card-role-icon" title={def.roleTag}>
-                                  <GameIcon id={roleIconId} size={13} /> {def.roleTag}
+                                <span
+                                  className="shop-card-role-icon"
+                                  title={getDynamicRoleTag(def, tel.unitCount)}
+                                >
+                                  <GameIcon id={roleIconId} size={13} />{' '}
+                                  {getDynamicRoleTag(def, tel.unitCount)}
                                 </span>
                                 {showInlineFaction && (
                                   <span
@@ -3916,7 +3948,8 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                               <GameIcon id={cardFaction.icon} size={12} /> {cardFaction.name}
                             </span>
                             <span className="card-detail-role-chip">
-                              <GameIcon id={roleIconId} size={12} /> {def.roleTag}
+                              <GameIcon id={roleIconId} size={12} />{' '}
+                              {getDynamicRoleTag(def, tel.unitCount)}
                             </span>
                             {unlocked ? (
                               <span
@@ -3950,6 +3983,24 @@ export const CastleHUD: React.FC<CastleHUDProps> = ({
                     </div>
 
                     <div className="popup-scroll-body">
+                      {!unlocked && (
+                        <div className="card-unlock-banner">
+                          <GameIcon id="lock" size={13} />
+                          <span>
+                            {!factionUnlocked
+                              ? `Unlocks with ${cardFaction.name} — ${cardFaction.unlockHint}`
+                              : def.requiresHallLevel === 4
+                              ? `Unlocks at ${FACTION_MASTERY_DEFS[def.faction].hallName} Lv.4`
+                              : unlockCost
+                              ? `Unlock in War College: ${unlockCost.coins.toLocaleString()} Coins${
+                                  unlockCost.gems > 0
+                                    ? ` · ${unlockCost.gems.toLocaleString()} Gems`
+                                    : ''
+                                }`
+                              : 'Locked'}
+                          </span>
+                        </div>
+                      )}
                       <div className="muted-text" style={{ color: '#f3e5c7', marginBottom: 10 }}>
                         {def.desc}
                       </div>

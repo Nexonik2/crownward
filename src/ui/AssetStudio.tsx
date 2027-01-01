@@ -3188,6 +3188,24 @@ const AssetStudio: React.FC = () => {
                   ],
                   '✨'
                 )}
+                <div style={{ ...subLabelStyle, marginTop: 10 }}>Commander Active Skills (12)</div>
+                {renderButtons(
+                  [
+                    ['King/Queen · Siege Volley', () => soundEngine.playCommanderSkill('monarch', 'crossbow')],
+                    ['King/Queen · Arrow Rain', () => soundEngine.playCommanderSkill('monarch', 'longbow')],
+                    ['King/Queen · Frost Nova', () => soundEngine.playCommanderSkill('monarch', 'warstaff')],
+                    ['Aurelia · Dawn Banner', () => soundEngine.playCommanderSkill('aurelia')],
+                    ['Lyra · Starfall Volley', () => soundEngine.playCommanderSkill('lyra')],
+                    ['Oakheart · Living Canopy', () => soundEngine.playCommanderSkill('oakheart')],
+                    ['Leos · Shield Wall', () => soundEngine.playCommanderSkill('leos')],
+                    ['Solon · Solar Beam', () => soundEngine.playCommanderSkill('solon')],
+                    ['Grimgut · Battle Horn', () => soundEngine.playCommanderSkill('grimgut')],
+                    ['Tinkerspark · Keg Barrage', () => soundEngine.playCommanderSkill('tinkerspark')],
+                    ['Ignis · Meteor Shower', () => soundEngine.playCommanderSkill('ignis')],
+                    ['Vex · Time Warp', () => soundEngine.playCommanderSkill('vex')],
+                  ],
+                  '⚡'
+                )}
               </div>
             )}
 

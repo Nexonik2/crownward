@@ -587,4 +587,236 @@ export async function runPass8Probes(ctx) {
       }
     }
   });
+
+  // =========================================================================
+  // Probe R70: Commander Active VFX & SFX Upgrade + UI/Citadel Polish
+  // =========================================================================
+  await runProbe('Probe R70: Commander Active VFX & SFX Upgrade + UI/Citadel Polish', async () => {
+    const { soundEngine, dataMod } = ctx;
+    const { FACTION_DEFS, getWorldUnlockRequirement } = dataMod ?? {};
+
+    // 1. Verify soundEngine.playCommanderSkill covers all 12 Commander active kits using bundled WAV keys
+    const expectedSfxPrimary = [
+      ['monarch', 'crossbow', 'attack_crossbow'],
+      ['monarch', 'longbow', 'spell_volley_whoosh'],
+      ['monarch', 'warstaff', 'frost'],
+      ['aurelia', undefined, 'deploy_crownward'],
+      ['lyra', undefined, 'spell_volley_whoosh'],
+      ['oakheart', undefined, 'deploy_sylvan'],
+      ['leos', undefined, 'deploy_solar'],
+      ['solon', undefined, 'spell_solar_flare'],
+      ['grimgut', undefined, 'horn_boss'],
+      ['tinkerspark', undefined, 'spell_barrel_roll'],
+      ['ignis', undefined, 'spell_comet_incoming'],
+      ['vex', undefined, 'deploy_pyre'],
+    ];
+
+    const audioDir = path.join(ROOT_DIR, 'public/audio');
+    const wavFiles = new Set(
+      (await fs.readdir(audioDir)).filter((f) => f.endsWith('.wav')).map((f) => f.replace(/\.wav$/, ''))
+    );
+    check(wavFiles.size === 68, `Expected 68 bundled WAVs, found ${wavFiles.size}`);
+
+    const origPlaySample = soundEngine.playSampleOrFallback;
+    const calls = [];
+    soundEngine.playSampleOrFallback = (key, gain, fallback, opts) => {
+      calls.push({ key, gain, opts });
+    };
+    try {
+      for (const [cmdId, kitId, expectedPrimaryKey] of expectedSfxPrimary) {
+        calls.length = 0;
+        let threw = null;
+        try {
+          soundEngine.playCommanderSkill(cmdId, kitId);
+        } catch (err) {
+          threw = err;
+        }
+        check(!threw, `playCommanderSkill(${cmdId}, ${kitId}) threw: ${threw}`);
+        check(
+          calls.length >= 2 && calls[0].key === expectedPrimaryKey,
+          `playCommanderSkill(${cmdId}, ${kitId}) expected primary '${expectedPrimaryKey}' with >=2 layers, got ${JSON.stringify(calls.map((c) => c.key))}`
+        );
+      }
+      // Verify audio.ts maps every played key to an actual bundled WAV (no nonexistent keys)
+      const audioSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/audio.ts'), 'utf8');
+      for (const [cmdId, kitId] of expectedSfxPrimary) {
+        calls.length = 0;
+        soundEngine.playCommanderSkill(cmdId, kitId);
+        for (const c of calls) {
+          check(
+            audioSrc.includes(`| '${c.key}'`),
+            `SFX sample key '${c.key}' (used by ${cmdId}/${kitId ?? '-'}) must be in SfxSampleKey union in audio.ts`
+          );
+          const manifestMatch = audioSrc.match(new RegExp(`\\b${c.key}:\\s*['"]([^'"]+\\.wav)['"]`));
+          check(
+            Boolean(manifestMatch) && wavFiles.has(manifestMatch[1].replace(/^.*\//, '').replace(/\.wav$/, '')),
+            `SFX sample key '${c.key}' must map to an existing bundled .wav file in public/audio/`
+          );
+        }
+      }
+    } finally {
+      soundEngine.playSampleOrFallback = origPlaySample;
+    }
+
+    // 2. Headless triggerSkill1() VFX assertions across all 12 kits
+    const makeEnemy = (id, x, y) => ({
+      id,
+      team: 'enemy',
+      lane: x < 420 ? 0 : 1,
+      x,
+      y,
+      hp: 1200,
+      maxHp: 1200,
+      shieldHp: 0,
+      maxShieldHp: 0,
+      speed: 0,
+      damage: 5,
+      attackRange: 30,
+      sightRange: 100,
+      attackCooldown: 2,
+      attackCd: 2,
+      radius: 14,
+      drawSize: 48,
+      mass: 1,
+      armorPct: 0,
+      hitFlash: 0,
+      kbVx: 0,
+      kbVy: 0,
+      outOfCombatTimer: 0,
+      slowTimer: 0,
+      slowFactor: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      stunTimer: 0,
+      shatterTimer: 0,
+      markStacks: 0,
+      isRanged: false,
+      walkSpriteKey: 'enemy_goblin_walk',
+      attackSpriteKey: 'enemy_goblin_attack',
+      anim: { phase: 0, isMoving: false },
+      attackAnim: 0,
+      attackFired: false,
+      facingLeft: false,
+      aliveSec: 1,
+    });
+
+    const makeAlly = (id, x, y) => ({
+      ...makeEnemy(id, x, y),
+      team: 'player',
+      hp: 200,
+      maxHp: 400,
+      hasteTimer: 0,
+    });
+
+    const skillCases = [
+      ['solon', undefined],
+      ['aurelia', undefined],
+      ['lyra', undefined],
+      ['monarch', 'longbow'],
+      ['monarch', 'warstaff'],
+      ['monarch', 'crossbow'],
+      ['oakheart', undefined],
+      ['leos', undefined],
+      ['vex', undefined],
+      ['grimgut', undefined],
+      ['tinkerspark', undefined],
+      ['ignis', undefined],
+    ];
+
+    for (const [cmdId, kitId] of skillCases) {
+      const sv = createDefaultSave();
+      sv.unlockedCommanders = [...ALL_COMMANDER_IDS];
+      sv.equippedCommander = cmdId;
+      if (kitId) sv.equippedKit = kitId;
+      const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 1);
+      try {
+        engine.phase = 'wave';
+        engine.skill1Cd = 0;
+        engine.units = [makeEnemy(9501, 210, 560), makeEnemy(9502, 240, 580), makeAlly(9503, 220, 820)];
+        engine.projectiles = [];
+        engine.rings = [];
+        engine.dropVfx = [];
+        engine.frostShards = [];
+        engine.commanderBeamVfx = [];
+        engine.commanderWaveVfx = [];
+        engine.canopyLeaves = [];
+        engine.bannerZones = [];
+        engine.rebuildUnitCaches();
+
+        engine.triggerSkill1();
+
+        if (cmdId === 'solon') {
+          check(
+            engine.commanderBeamVfx.length === 1 && engine.commanderBeamVfx[0].bottomY >= 1000,
+            'Solon must push full-lane vertical beam (bottomY >= 1000) into commanderBeamVfx'
+          );
+          check(engine.units[0].hp < 1200, 'Solon must still deal immediate damage');
+        } else if (cmdId === 'aurelia') {
+          check(
+            engine.commanderBeamVfx.length === 1 && engine.bannerZones.length === 1,
+            'Aurelia must push descending dawn pillar and bannerZone'
+          );
+        } else if (cmdId === 'lyra') {
+          const stars = engine.projectiles.filter((p) => p.style === 'star_bolt');
+          check(stars.length >= 12 && engine.units[0].markStacks >= 2, `Lyra must spawn >=12 star_bolt arrows & apply marks (stars=${stars.length}, marks=${engine.units[0].markStacks})`);
+        } else if (cmdId === 'monarch' && kitId === 'longbow') {
+          const arrows = engine.projectiles.filter((p) => p.style === 'arrow');
+          check(arrows.length >= 14 && engine.units[0].slowTimer > 0, `Monarch longbow must spawn >=14 arrows & slow (arrows=${arrows.length})`);
+        } else if (cmdId === 'monarch' && kitId === 'warstaff') {
+          check(
+            engine.projectiles.some((p) => p.style === 'arcane_bolt') && engine.frostShards.length > 0,
+            'Monarch warstaff must spawn visual arcane_bolt lance and frostShards'
+          );
+        } else if (cmdId === 'monarch' && kitId === 'crossbow') {
+          const bolts = engine.projectiles.filter((p) => p.style === 'piercing_bolt');
+          check(bolts.length === 5 && engine.units[0].stunTimer > 0, 'Monarch crossbow must fire 5 piercing bolts and stun');
+        } else if (cmdId === 'oakheart') {
+          check(engine.canopyLeaves.length >= 14 && engine.units[2].hp > 200, 'Oakheart must spawn >=14 canopyLeaves and heal allies');
+        } else if (cmdId === 'leos') {
+          check(engine.commanderWaveVfx.length === 1 && engine.shieldWallTimer > 0, 'Leos must push commanderWaveVfx and set shieldWallTimer > 0');
+        } else if (cmdId === 'vex') {
+          check(engine.timeWarpTimer === 3.0 && engine.units[0].stunTimer >= 3.0, 'Vex must set timeWarpTimer=3.0 and stun enemies');
+        } else if (cmdId === 'grimgut') {
+          check(engine.hornHasteTimer === 5.0 && engine.rings.length >= 3, `Grimgut must set hornHasteTimer=5.0 and spawn >=3 shockwave rings (rings=${engine.rings.length})`);
+        } else if (cmdId === 'tinkerspark') {
+          check(engine.dropVfx.filter((d) => d.kind === 'keg').length === 3, 'Tinkerspark must spawn 3 keg dropVfx');
+        } else if (cmdId === 'ignis') {
+          check(engine.dropVfx.filter((d) => d.kind === 'meteor').length === 3, 'Ignis must spawn 3 meteor dropVfx');
+        }
+
+        // Verify wave reset clears transient commander VFX arrays
+        engine.beginWave(1);
+        check(
+          engine.commanderBeamVfx.length === 0 &&
+            engine.commanderWaveVfx.length === 0 &&
+            engine.canopyLeaves.length === 0,
+          `${cmdId} wave reset must clear commanderBeamVfx, commanderWaveVfx, and canopyLeaves`
+        );
+      } finally {
+        engine.destroy();
+      }
+    }
+
+    // 3. UI & Citadel polish contracts from preceding pass
+    const dataSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/data.ts'), 'utf8');
+    const castleHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/CastleHUD.tsx'), 'utf8');
+    const expHudSrc = await fs.readFile(path.join(ROOT_DIR, 'src/ui/ExpeditionHUD.tsx'), 'utf8');
+    const castleSceneSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/castleScene.ts'), 'utf8');
+    const engineSrc = await fs.readFile(path.join(ROOT_DIR, 'src/game/expeditionEngine.ts'), 'utf8');
+
+    check(!/Wave 20\s*★/.test(dataSrc), 'src/game/data.ts must contain zero "Wave 20 ★" strings');
+    if (FACTION_DEFS && getWorldUnlockRequirement) {
+      check(!String(getWorldUnlockRequirement('spartan_sun_gorge')).includes('★'), 'getWorldUnlockRequirement must omit ★');
+    }
+    check(castleHudSrc.includes('getDynamicRoleTag'), 'CastleHUD.tsx must define/use getDynamicRoleTag');
+    check(expHudSrc.includes('getCardStatsAtLevel'), 'ExpeditionHUD.tsx must compute upgraded spawnCount via getCardStatsAtLevel');
+    check(
+      castleSceneSrc.includes('FLAG_WAVE_RECTS') && castleSceneSrc.includes('drawSpriteWithWavingFlag'),
+      'castleScene.ts must define FLAG_WAVE_RECTS and drawSpriteWithWavingFlag'
+    );
+    check(
+      engineSrc.includes('drawCommanderSkillVfx') && !engineSrc.includes('ctx.filter'),
+      'expeditionEngine.ts must render drawCommanderSkillVfx with zero ctx.filter usage'
+    );
+  });
 }

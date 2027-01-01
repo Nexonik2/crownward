@@ -1008,6 +1008,36 @@ export class ExpeditionEngine {
   private hornHasteTimer = 0;
   private spellfireNonWizBuffTimer = 0;
   private bannerZones: BannerZone[] = [];
+  private commanderBeamVfx: Array<{
+    x: number;
+    topY: number;
+    bottomY: number;
+    width: number;
+    color: string;
+    coreColor: string;
+    life: number;
+    maxLife: number;
+  }> = [];
+  private commanderWaveVfx: Array<{
+    startY: number;
+    endY: number;
+    color: string;
+    accentColor: string;
+    life: number;
+    maxLife: number;
+  }> = [];
+  private canopyLeaves: Array<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    rot: number;
+    vRot: number;
+    size: number;
+    color: string;
+    life: number;
+    maxLife: number;
+  }> = [];
   private buildings: DeployedBuilding[] = [];
   private caches: LaneCache[] = [];
   private volatileKeg: VolatileKeg | null = null;
@@ -1625,6 +1655,9 @@ export class ExpeditionEngine {
     this.mergeTimer = 0;
     this.dropVfx = [];
     this.frostShards = [];
+    this.commanderBeamVfx = [];
+    this.commanderWaveVfx = [];
+    this.canopyLeaves = [];
     this.laneWarnings = [];
     this.pendingSpawns = [];
     this.caches = [];
@@ -3073,9 +3106,21 @@ export class ExpeditionEngine {
     if (this.activeCommander === 'aurelia') {
       const bx = enemies.length > 0 ? tx : cmdPos.x;
       const by = enemies.length > 0 ? Math.min(920, Math.max(360, ty + 70)) : 820;
-      soundEngine.playRally();
+      soundEngine.playCommanderSkill('aurelia');
       this.bannerZones.push({ x: bx, y: by, radius: 135, life: 6.0, maxLife: 6.0, pulseTimer: 0 });
+      this.commanderBeamVfx.push({
+        x: bx,
+        topY: 0,
+        bottomY: by + 16,
+        width: 92,
+        color: 'rgba(255, 213, 79, 0.72)',
+        coreColor: 'rgba(255, 250, 224, 0.92)',
+        life: 0.55,
+        maxLife: 0.55,
+      });
       this.spawnRing(bx, by, 145, '#ffd54f', 5);
+      this.spawnStarburst(bx, by - 12, 95, '#fff4b8', 8);
+      this.spawnDustBurst(bx, by, 10, '#ffe082');
       this.spawnFloatingText(bx, by - 46, 'DAWN BANNER!', '#ffd54f');
       this.pushHudSnapshot();
       return;
@@ -3083,14 +3128,17 @@ export class ExpeditionEngine {
 
     if (this.activeCommander === 'grimgut') {
       this.hornHasteTimer = 5.0;
-      soundEngine.playRally();
+      soundEngine.playCommanderSkill('grimgut');
       this.triggerShake(0.18, 4.5);
-      this.spawnRing(cmdPos.x, cmdPos.footY - 34, 260, '#9be066', 6);
+      this.spawnRing(cmdPos.x, cmdPos.footY - 34, 210, '#ff7043', 6, 0.28);
+      this.spawnRing(cmdPos.x, cmdPos.footY - 34, 285, '#ffb74d', 5.5, 0.42);
+      this.spawnRing(cmdPos.x, cmdPos.footY - 34, 350, '#9be066', 5, 0.56);
       for (let i = 0; i < this.playerUnits.length; i++) {
         const u = this.playerUnits[i];
         if (u.hp > 0) {
           u.hasteTimer = Math.max(u.hasteTimer, 5.0);
-          this.spawnDustBurst(u.x, u.y - 12, 4, '#ffd54f');
+          this.spawnRing(u.x, u.y - 6, 30, '#ffb74d', 3, 0.3);
+          this.spawnDustBurst(u.x, u.y - 12, 5, '#ff8a42');
         }
       }
       this.spawnFloatingText(cmdPos.x, cmdPos.footY - 88, 'BATTLE HORN!', '#9be066');
@@ -3099,15 +3147,22 @@ export class ExpeditionEngine {
     }
 
     if (this.activeCommander === 'tinkerspark') {
-      soundEngine.playBombardImpact();
+      soundEngine.playCommanderSkill('tinkerspark');
       this.triggerShake(0.24, 6.5);
       const kegR = 92 * radiusMult;
       for (let i = 0; i < 3; i++) {
         const kx = Math.max(PLAY_MIN_X + 24, Math.min(PLAY_MAX_X - 24, tx + (i - 1) * 76));
         const ky = Math.max(250, Math.min(1020, ty + ((i % 2) * 32 - 16)));
-        this.spawnDropVfx('keg', kx, ky, { showShadow: true, shadowRadius: 32 });
+        this.spawnDropVfx('keg', kx, ky, {
+          startX: cmdPos.x + (i - 1) * 18,
+          startY: cmdPos.footY - 46,
+          duration: 0.22 + i * 0.06,
+          showShadow: true,
+          shadowRadius: 34,
+        });
         this.spawnRing(kx, ky, kegR, '#ff9f43', 5);
         this.spawnStarburst(kx, ky, kegR * 0.78, '#fff0a8', 9);
+        this.spawnDustBurst(kx, ky, 7, '#ff9f43');
         for (let j = 0; j < enemies.length; j++) {
           const e = enemies[j];
           if (e.hp > 0 && Math.hypot(e.x - kx, e.y - ky) <= kegR + e.radius) {
@@ -3142,9 +3197,38 @@ export class ExpeditionEngine {
 
     if (this.activeCommander === 'lyra') {
       const r = 155 * radiusMult;
-      soundEngine.playArrow();
+      soundEngine.playCommanderSkill('lyra');
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + (this.vfxRand() - 0.5) * 0.4;
+        const dist = (0.18 + this.vfxRand() * 0.67) * r;
+        const ax = tx + Math.cos(ang) * dist;
+        const ay = ty + Math.sin(ang) * dist;
+        const dur = 0.14 + (i / 11) * 0.2;
+        const dropH = Math.round(1150 * dur);
+        const startX = ax - Math.round(dropH * 0.2);
+        const startY = ay - dropH;
+        this.projectiles.push({
+          team: 'player',
+          x: startX,
+          y: startY,
+          startX,
+          startY,
+          targetX: ax,
+          targetY: ay,
+          kind: 'arrow',
+          style: 'star_bolt',
+          progress: 0,
+          duration: dur,
+          damage: 0,
+          slowFactor: 0,
+          slowDuration: 0,
+          splashRadius: 0,
+        });
+      }
       this.spawnRing(tx, ty, r, '#4fd18a', 6);
+      this.spawnRing(tx, ty, r * 0.68, '#c8ffd4', 4, 0.28);
       this.spawnStarburst(tx, ty, r * 0.72, '#c8ffd4', 10);
+      this.spawnStarburst(tx + 24, ty - 18, r * 0.4, '#ffe8a3', 6);
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
         if (e.hp > 0 && Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
@@ -3179,8 +3263,28 @@ export class ExpeditionEngine {
     if (this.activeCommander === 'oakheart') {
       const r = 155 * radiusMult;
       const crownDawnMult = this.getCrownOfDawnMult();
-      soundEngine.playRally();
+      soundEngine.playCommanderSkill('oakheart');
       this.spawnRing(tx, ty, r, '#76c442', 6);
+      this.spawnRing(tx, ty, r * 0.72, '#c8ffd4', 3.5, 0.44);
+      const leafColors = ['#5ee08e', '#34d399', '#a7f3d0'];
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2 + this.vfxRand() * 0.4;
+        const dist = 35 + this.vfxRand() * 190;
+        const cx = Math.max(PLAY_MIN_X + 18, Math.min(PLAY_MAX_X - 18, cmdPos.x + Math.cos(ang) * dist));
+        const cy = Math.max(260, Math.min(1080, 740 + Math.sin(ang) * (dist * 0.9) - 90));
+        this.canopyLeaves.push({
+          x: cx,
+          y: cy,
+          vx: (this.vfxRand() - 0.5) * 44,
+          vy: 38 + this.vfxRand() * 34,
+          rot: this.vfxRand() * Math.PI * 2,
+          vRot: (this.vfxRand() - 0.5) * 5.2,
+          size: 7 + this.vfxRand() * 4.5,
+          color: leafColors[i % leafColors.length],
+          life: 1.0 + this.vfxRand() * 0.45,
+          maxLife: 1.45,
+        });
+      }
       for (let i = 0; i < this.playerUnits.length; i++) {
         const u = this.playerUnits[i];
         if (u.hp > 0) {
@@ -3188,6 +3292,8 @@ export class ExpeditionEngine {
           const shieldAmt = Math.round(u.maxHp * 0.18 * crownDawnMult);
           u.shieldHp = Math.max(u.shieldHp, shieldAmt);
           u.maxShieldHp = Math.max(u.maxShieldHp, shieldAmt);
+          this.spawnRing(u.x, u.y - 4, 34, '#76c442', 3.2, 0.34);
+          this.spawnDustBurst(u.x, u.y - 12, 4, '#a7f3d0');
         }
       }
       this.spawnFloatingText(cmdPos.x, 760, 'LIVING CANOPY!', '#9cf070');
@@ -3198,8 +3304,16 @@ export class ExpeditionEngine {
     if (this.activeCommander === 'leos') {
       this.shieldWallTimer = 3.5;
       const crownDawnMult = this.getCrownOfDawnMult();
-      soundEngine.playRally();
+      soundEngine.playCommanderSkill('leos');
       this.triggerShake(0.16, 4.5);
+      this.commanderWaveVfx.push({
+        startY: 1050,
+        endY: 360,
+        color: '#f5b942',
+        accentColor: '#fff6c4',
+        life: 0.58,
+        maxLife: 0.58,
+      });
       this.spawnRing(cmdPos.x, 780, 260, '#f5b942', 6);
       for (let i = 0; i < this.playerUnits.length; i++) {
         const u = this.playerUnits[i];
@@ -3208,6 +3322,7 @@ export class ExpeditionEngine {
           const shieldAmt = Math.round(u.maxHp * 0.15 * crownDawnMult);
           u.shieldHp = Math.max(u.shieldHp, shieldAmt);
           u.maxShieldHp = Math.max(u.maxShieldHp, shieldAmt);
+          this.spawnStarburst(u.x, u.y - 12, 36, '#ffe082', 4);
         }
       }
       this.spawnFloatingText(cmdPos.x, 720, 'SHIELD WALL!', '#ffe082');
@@ -3228,10 +3343,24 @@ export class ExpeditionEngine {
             : 1
           : 0;
       const laneX = this.getLaneX(targetLane, 560);
-      soundEngine.playBombardImpact();
+      soundEngine.playCommanderSkill('solon');
       this.triggerShake(0.24, 6);
-      this.spawnRing(laneX, 560, 120, '#ffd54f', 6);
-      this.spawnStarburst(laneX, 560, 110, '#fff7c2', 12);
+      this.commanderBeamVfx.push({
+        x: laneX,
+        topY: 0,
+        bottomY: 1040,
+        width: 138,
+        color: 'rgba(255, 200, 60, 0.82)',
+        coreColor: 'rgba(255, 252, 228, 0.96)',
+        life: 0.95,
+        maxLife: 0.95,
+      });
+      this.spawnRing(laneX, 320, 108, '#ffd54f', 5.5, 0.4);
+      this.spawnRing(laneX, 560, 128, '#ffd54f', 6, 0.46);
+      this.spawnRing(laneX, 800, 108, '#ffd54f', 5.5, 0.4);
+      this.spawnStarburst(laneX, 360, 96, '#fff7c2', 10);
+      this.spawnStarburst(laneX, 560, 118, '#fff7c2', 12);
+      this.spawnDustBurst(laneX, 560, 12, '#ffe082');
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
         if (e.hp > 0 && Math.abs(e.x - laneX) <= 88 + e.radius) {
@@ -3267,13 +3396,19 @@ export class ExpeditionEngine {
     }
 
     if (this.activeCommander === 'ignis') {
-      soundEngine.playBombardImpact();
+      soundEngine.playCommanderSkill('ignis');
       this.triggerShake(0.26, 7);
       const r = 105 * radiusMult;
       for (let i = 0; i < 3; i++) {
         const mx = Math.max(PLAY_MIN_X + 24, Math.min(PLAY_MAX_X - 24, tx + (i - 1) * 72));
         const my = Math.max(250, Math.min(1020, ty + ((i % 2) * 34 - 17)));
-        this.spawnDropVfx('meteor', mx, my, { showShadow: true, shadowRadius: 46 });
+        this.spawnDropVfx('meteor', mx, my, {
+          startX: mx - 130,
+          startY: my - 360,
+          duration: 0.22 + i * 0.07,
+          showShadow: true,
+          shadowRadius: 48,
+        });
         this.spawnRing(mx, my, r, '#ff7b3b', 6);
         this.spawnStarburst(mx, my, r * 0.85, '#ffe082', 12);
         this.bannerZones.push({
@@ -3321,8 +3456,10 @@ export class ExpeditionEngine {
 
     if (this.activeCommander === 'vex') {
       this.timeWarpTimer = 3.0;
-      soundEngine.playFrost();
-      this.spawnRing(cmdPos.x, 640, 380, '#ffb74d', 7);
+      soundEngine.playCommanderSkill('vex');
+      this.spawnRing(cmdPos.x, 640, 380, '#ffb74d', 7, 0.52);
+      this.spawnRing(cmdPos.x, 640, 260, '#6be2ff', 5.5, 0.52);
+      this.spawnStarburst(cmdPos.x, 560, 125, '#ffe8a3', 12);
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
         if (e.hp > 0) e.stunTimer = Math.max(e.stunTimer, 3.0);
@@ -3334,9 +3471,9 @@ export class ExpeditionEngine {
 
     if (kit.id === 'crossbow') {
       const r = 140 * radiusMult;
-      soundEngine.playArrow();
-      soundEngine.playBombardImpact();
+      soundEngine.playCommanderSkill('monarch', 'crossbow');
       this.triggerShake(0.18, 5);
+      this.spawnStarburst(cmdPos.x, cmdPos.footY - 34, 48, '#ffe082', 8);
       for (let i = 0; i < 5; i++) {
         const targetBoltX = tx + (i - 2) * 34;
         this.projectiles.push({
@@ -3358,6 +3495,7 @@ export class ExpeditionEngine {
         });
       }
       this.spawnRing(tx, ty, r, '#ff9860', 6);
+      this.spawnRing(tx, ty, r * 0.7, '#ffe082', 4, 0.3);
       this.spawnStarburst(tx, ty, r * 0.72, '#fff0b3', 10);
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
@@ -3388,8 +3526,37 @@ export class ExpeditionEngine {
       this.spawnFloatingText(tx, ty - 40, 'SIEGE VOLLEY!', '#ffd54f');
     } else if (kit.id === 'longbow') {
       const r = 155 * radiusMult;
-      soundEngine.playArrow();
-      this.spawnRing(tx, ty, r, '#5ee08e', 5);
+      soundEngine.playCommanderSkill('monarch', 'longbow');
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2 + (this.vfxRand() - 0.5) * 0.35;
+        const dist = (0.12 + this.vfxRand() * 0.73) * r;
+        const ax = tx + Math.cos(ang) * dist;
+        const ay = ty + Math.sin(ang) * dist;
+        const dur = 0.14 + (i / 13) * 0.18;
+        const dropH = Math.round(1300 * dur);
+        const startX = ax;
+        const startY = ay - dropH;
+        this.projectiles.push({
+          team: 'player',
+          x: startX,
+          y: startY,
+          startX,
+          startY,
+          targetX: ax,
+          targetY: ay,
+          kind: 'arrow',
+          style: 'arrow',
+          progress: 0,
+          duration: dur,
+          damage: 0,
+          slowFactor: 0,
+          slowDuration: 0,
+          splashRadius: 0,
+        });
+      }
+      this.spawnRing(tx, ty, r, '#5ee08e', 5.5);
+      this.spawnRing(tx, ty, r * 0.65, '#c8ffd4', 3.5, 0.28);
+      this.spawnDustBurst(tx, ty, 8, '#a7f3d0');
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
         if (e.hp > 0 && Math.hypot(e.x - tx, e.y - ty) <= r + e.radius) {
@@ -3420,7 +3587,24 @@ export class ExpeditionEngine {
       this.spawnFloatingText(tx, ty - 40, 'ARROW RAIN!', '#7ff5a6');
     } else {
       const r = 155 * radiusMult;
-      soundEngine.playFrost();
+      soundEngine.playCommanderSkill('monarch', 'warstaff');
+      this.projectiles.push({
+        team: 'player',
+        x: cmdPos.x,
+        y: cmdPos.footY - 34,
+        startX: cmdPos.x,
+        startY: cmdPos.footY - 34,
+        targetX: tx,
+        targetY: ty,
+        kind: 'arcane',
+        style: 'arcane_bolt',
+        progress: 0,
+        duration: 0.14,
+        damage: 0,
+        slowFactor: 0,
+        slowDuration: 0,
+        splashRadius: 0,
+      });
       this.spawnRing(tx, ty, r, '#6be2ff', 6);
       this.spawnStarburst(tx, ty, r * 0.78, '#d4f8ff', 10);
       this.spawnFrostBurst(tx, ty, r);
@@ -8682,6 +8866,27 @@ export class ExpeditionEngine {
       if (f.life <= 0) this.frostShards.splice(i, 1);
     }
 
+    for (let i = this.commanderBeamVfx.length - 1; i >= 0; i--) {
+      const b = this.commanderBeamVfx[i];
+      b.life -= dt;
+      if (b.life <= 0) this.commanderBeamVfx.splice(i, 1);
+    }
+
+    for (let i = this.commanderWaveVfx.length - 1; i >= 0; i--) {
+      const w = this.commanderWaveVfx[i];
+      w.life -= dt;
+      if (w.life <= 0) this.commanderWaveVfx.splice(i, 1);
+    }
+
+    for (let i = this.canopyLeaves.length - 1; i >= 0; i--) {
+      const leaf = this.canopyLeaves[i];
+      leaf.life -= dt;
+      leaf.x += (leaf.vx + Math.sin(this.elapsed * 4.5 + i * 1.4) * 26) * dt;
+      leaf.y += leaf.vy * dt;
+      leaf.rot += leaf.vRot * dt;
+      if (leaf.life <= 0) this.canopyLeaves.splice(i, 1);
+    }
+
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -8773,6 +8978,7 @@ export class ExpeditionEngine {
     this.drawMonarchCommander(ctx);
     this.drawProjectiles(ctx);
     this.drawArenaMechanicsOverlay(ctx);
+    this.drawCommanderSkillVfx(ctx);
     this.drawVfx(ctx);
     this.drawLaneWarnings(ctx);
 
@@ -9512,6 +9718,163 @@ export class ExpeditionEngine {
       beamGrad.addColorStop(1, 'rgba(255, 213, 79, 0)');
       ctx.fillStyle = beamGrad;
       ctx.fillRect(sx - 68, 0, 136, sy + 14);
+      ctx.restore();
+    }
+  }
+
+  private drawCommanderSkillVfx(ctx: CanvasRenderingContext2D): void {
+    // 1. Vex Time Warp chronomancy tint + subtle rotating astral clockface
+    if (this.timeWarpTimer > 0) {
+      const fade = Math.min(1, this.timeWarpTimer / 0.45);
+      ctx.save();
+      const visScale = Math.max(0.001, this.viewScale);
+      const visLeft = -this.viewOffsetX / visScale;
+      const visTop = -this.viewOffsetY / visScale;
+      const visW = this.viewportW / visScale;
+      const visH = this.viewportH / visScale;
+      const tintGrad = ctx.createRadialGradient(420, 560, 80, 420, 560, Math.max(620, visW * 0.58));
+      tintGrad.addColorStop(0, `rgba(107, 226, 255, ${(0.05 * fade).toFixed(3)})`);
+      tintGrad.addColorStop(1, `rgba(26, 20, 56, ${(0.24 * fade).toFixed(3)})`);
+      ctx.fillStyle = tintGrad;
+      ctx.fillRect(visLeft - 20, visTop - 20, visW + 40, visH + 40);
+
+      ctx.translate(420, 560);
+      ctx.globalAlpha = 0.56 * fade;
+      const clockR = 175;
+      ctx.strokeStyle = '#ffd54f';
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([14, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, clockR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#6be2ff';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, clockR * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 12 hour ticks
+      ctx.strokeStyle = '#ffe8a3';
+      for (let i = 0; i < 12; i++) {
+        const ang = (i * Math.PI) / 6;
+        const inner = i % 3 === 0 ? clockR * 0.82 : clockR * 0.89;
+        ctx.lineWidth = i % 3 === 0 ? 3.2 : 1.8;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * inner, Math.sin(ang) * inner);
+        ctx.lineTo(Math.cos(ang) * (clockR * 0.96), Math.sin(ang) * (clockR * 0.96));
+        ctx.stroke();
+      }
+
+      // Sweeping hands driven by elapsed time
+      const minAng = -Math.PI * 0.5 + this.elapsed * 2.1;
+      const hrAng = -Math.PI * 0.5 + this.elapsed * 0.55;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#ffd54f';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(hrAng) * (clockR * 0.48), Math.sin(hrAng) * (clockR * 0.48));
+      ctx.stroke();
+
+      ctx.strokeStyle = '#9be8ff';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(minAng) * (clockR * 0.72), Math.sin(minAng) * (clockR * 0.72));
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff6c4';
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. Vertical Solar / Dawn Pillar Beams (Solon & Aurelia)
+    for (const b of this.commanderBeamVfx) {
+      const t = Math.max(0, b.life / Math.max(0.01, b.maxLife));
+      const curW = b.width * (0.45 + 0.55 * t);
+      const halfW = curW * 0.5;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, t * 1.25);
+      const grad = ctx.createLinearGradient(b.x - halfW, 0, b.x + halfW, 0);
+      grad.addColorStop(0, 'rgba(255, 213, 79, 0)');
+      grad.addColorStop(0.28, b.color);
+      grad.addColorStop(0.5, b.coreColor);
+      grad.addColorStop(0.72, b.color);
+      grad.addColorStop(1, 'rgba(255, 213, 79, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(b.x - halfW, b.topY, curW, b.bottomY - b.topY);
+
+      // Subtle vertical shimmer streaks
+      ctx.fillStyle = b.coreColor;
+      ctx.globalAlpha = t * 0.42;
+      const streakOff = Math.sin(this.elapsed * 22 + b.x) * (halfW * 0.25);
+      ctx.fillRect(b.x + streakOff - 4, b.topY, 8, b.bottomY - b.topY);
+      ctx.fillRect(b.x - streakOff * 0.8 - 2.5, b.topY, 5, b.bottomY - b.topY);
+
+      // Glowing ground flare
+      const flareY = b.bottomY > 980 ? 560 : b.bottomY;
+      const flareR = halfW * 1.15;
+      const flareGrad = ctx.createRadialGradient(b.x, flareY, 4, b.x, flareY, flareR);
+      flareGrad.addColorStop(0, b.coreColor);
+      flareGrad.addColorStop(0.55, b.color);
+      flareGrad.addColorStop(1, 'rgba(255, 200, 60, 0)');
+      ctx.globalAlpha = t * 0.85;
+      ctx.fillStyle = flareGrad;
+      ctx.beginPath();
+      ctx.arc(b.x, flareY, flareR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 3. Sweeping Golden Shield Wall Phalanx Wave (Leos)
+    for (const w of this.commanderWaveVfx) {
+      const progress = 1 - Math.max(0, w.life / Math.max(0.01, w.maxLife));
+      const alpha = Math.max(0, 1 - progress * progress);
+      const y = w.startY + (w.endY - w.startY) * (1 - Math.pow(1 - progress, 2));
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.lineCap = 'round';
+
+      // Trailing luminous glow band
+      ctx.strokeStyle = w.color;
+      ctx.lineWidth = 22 * (1 - progress * 0.35);
+      ctx.beginPath();
+      ctx.moveTo(PLAY_MIN_X + 12, y + 34);
+      ctx.quadraticCurveTo(420, y - 48, PLAY_MAX_X - 12, y + 34);
+      ctx.stroke();
+
+      // Bright white-gold leading edge
+      ctx.strokeStyle = w.accentColor;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(PLAY_MIN_X + 12, y + 26);
+      ctx.quadraticCurveTo(420, y - 56, PLAY_MAX_X - 12, y + 26);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Drifting Canopy Leaves (Oakheart)
+    for (const leaf of this.canopyLeaves) {
+      const alpha = Math.min(1, (leaf.life / Math.max(0.01, leaf.maxLife)) * 2.2);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(leaf.x, leaf.y);
+      ctx.rotate(leaf.rot);
+      ctx.fillStyle = leaf.color;
+      ctx.strokeStyle = '#1f4a2a';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-leaf.size, 0);
+      ctx.quadraticCurveTo(0, -leaf.size * 0.65, leaf.size, 0);
+      ctx.quadraticCurveTo(0, leaf.size * 0.65, -leaf.size, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
   }

@@ -5,6 +5,7 @@ import {
   AscendedPerkDef,
   CARD_DEFS,
   FACTION_DEFS,
+  getCardStatsAtLevel,
   getCheckpointBaselineSummary,
   getLevelBandRarity,
   getMaxDecreeRarityForKeepLevel,
@@ -899,9 +900,13 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     hud.selectedHandIndex === null &&
                     hud.draggingHandIndex === null &&
                     idx === firstAffordableIdx;
+                  const spawnCount =
+                    def.kind === 'unit'
+                      ? getCardStatsAtLevel(item.cardId, item.level).spawnCount
+                      : def.spawnCount;
                   const badgeText =
-                    def.spawnCount > 1
-                      ? `×${def.spawnCount}`
+                    spawnCount > 1
+                      ? `×${spawnCount}`
                       : def.kind === 'spell'
                       ? 'SPELL'
                       : def.kind === 'building'
@@ -941,7 +946,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                           size={hud.layoutMode === 'landscape-dock' ? 19 : 23}
                         />
                       </span>
-                      <span className={`battle-card-badge ${def.spawnCount > 1 ? 'is-count' : ''}`}>
+                      <span className={`battle-card-badge ${spawnCount > 1 ? 'is-count' : ''}`}>
                         {badgeText}
                       </span>
                       <div className="battle-card-portrait-wrap">

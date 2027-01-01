@@ -64,6 +64,29 @@ const FACTION_MONUMENTS: Record<FactionId, FactionMonumentDef> = {
   pyre: { x: 315, y: 1415, spriteKey: 'bldg_wiz_manawell', label: 'Wizards', accentColor: '#b388ff', iconKey: 'icon_flame' },
 };
 
+interface FlagWaveRect {
+  u0: number;
+  v0: number;
+  u1: number;
+  v1: number;
+  ampScale?: number;
+  tightBottom?: boolean;
+}
+
+const FLAG_WAVE_RECTS: Partial<Record<string, FlagWaveRect>> = {
+  castle_keep_lv1: { u0: 0.5117, v0: 0.2461, u1: 0.6094, v1: 0.3008 },
+  castle_keep_lv2: { u0: 0.5156, v0: 0.2031, u1: 0.6211, v1: 0.2773 },
+  castle_keep_lv3: { u0: 0.5117, v0: 0.1211, u1: 0.625, v1: 0.1719, ampScale: 0.72, tightBottom: true },
+  castle_keep_lv4: { u0: 0.5391, v0: 0.0625, u1: 0.6328, v1: 0.1289 },
+  castle_keep_lv5: { u0: 0.5313, v0: 0.1133, u1: 0.6289, v1: 0.1875 },
+  castle_warcollege_lv1: { u0: 0.5117, v0: 0.4023, u1: 0.6172, v1: 0.4492, ampScale: 0.7, tightBottom: true },
+  castle_warcollege_lv2: { u0: 0.6133, v0: 0.3359, u1: 0.7109, v1: 0.3906 },
+  castle_warcollege_lv3: { u0: 0.625, v0: 0.2852, u1: 0.7305, v1: 0.3477 },
+  castle_warcollege_lv4: { u0: 0.6328, v0: 0.2344, u1: 0.7422, v1: 0.3008 },
+  castle_warcollege_lv5: { u0: 0.5195, v0: 0.1836, u1: 0.6172, v1: 0.2305 },
+  bldg_orc_hut: { u0: 0.7109, v0: 0.3281, u1: 0.8516, v1: 0.4609 },
+};
+
 const SHADOW_PAD = 10;
 const SHARED_BASE_SHADOW_CACHE = new Map<string, HTMLCanvasElement>();
 
@@ -2134,19 +2157,21 @@ export class CastleDioramaEngine {
 
     // Structural-base-centered monument sprite with shape-matched base shadow & silhouette glow on hover
     const sprite = spriteRegistry.get(m.spriteKey);
+    let drawX = x - targetBaseWidth * 0.5;
+    let drawY = y - targetBaseWidth * 0.9;
+    let drawnWidth = targetBaseWidth;
     let drawnHeight = targetBaseWidth;
-    let footY = y + targetBaseWidth * 0.1;
     if (sprite && sprite.width > 0) {
       const metric = getBuildingMetric(m.spriteKey, sprite.width);
       const scale = targetBaseWidth / metric.baseFootprintPx;
       const dw = sprite.width * scale;
       const dh = sprite.height * scale;
+      drawnWidth = dw;
       drawnHeight = dh;
       const cxNorm = metric.baseCenterNormX ?? metric.anchorNormX;
       const cyNorm = metric.baseCenterNormY ?? Math.max(0.5, metric.anchorNormFootY - 0.08);
-      const drawX = x - dw * cxNorm;
-      const drawY = y - dh * cyNorm;
-      footY = drawY + dh * metric.anchorNormFootY;
+      drawX = x - dw * cxNorm;
+      drawY = y - dh * cyNorm;
 
       const shadowCanvas = this.getBaseShadowCanvas(sprite, m.spriteKey);
       if (shadowCanvas) {
@@ -2175,12 +2200,35 @@ export class CastleDioramaEngine {
         inkAlpha: 0.78,
         highlightAlpha: 0,
       });
+      const flagRect = FLAG_WAVE_RECTS[m.spriteKey];
       if (outlined) {
-        const padX = outlined.pad * (dw / sprite.width);
-        const padY = outlined.pad * (dh / sprite.height);
-        ctx.drawImage(outlined.canvas, drawX - padX, drawY - padY, dw + padX * 2, dh + padY * 2);
+        this.drawSpriteWithWavingFlag(
+          ctx,
+          outlined.canvas,
+          sprite.width,
+          sprite.height,
+          outlined.pad,
+          drawX,
+          drawY,
+          dw,
+          dh,
+          flagRect,
+          x * 0.03
+        );
       } else {
-        ctx.drawImage(sprite, drawX, drawY, dw, dh);
+        this.drawSpriteWithWavingFlag(
+          ctx,
+          sprite,
+          sprite.width,
+          sprite.height,
+          0,
+          drawX,
+          drawY,
+          dw,
+          dh,
+          flagRect,
+          x * 0.03
+        );
       }
     } else {
       ctx.fillStyle = m.accentColor;
@@ -2192,43 +2240,7 @@ export class CastleDioramaEngine {
       ctx.stroke();
     }
 
-    // Subtle orbiting/floating faction motes near top of monument
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!reduceMotion) {
-      const moteAng = this.elapsed * 1.9 + x * 0.02;
-      const moteX = x + Math.cos(moteAng) * 18;
-      const moteY = footY - drawnHeight * 0.72 + Math.sin(moteAng * 1.4) * 5;
-      ctx.save();
-      ctx.fillStyle = m.accentColor;
-      ctx.globalAlpha = 0.28 + Math.sin(this.elapsed * 4.2 + y) * 0.12;
-      ctx.beginPath();
-      ctx.arc(moteX, moteY, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fff8e7';
-      ctx.globalAlpha = 0.9;
-      ctx.beginPath();
-      ctx.arc(moteX, moteY, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Second softer counter-orbiting faction-tinted mote
-      const mote2Ang = -this.elapsed * 1.35 + x * 0.03 + 2.2;
-      const mote2X = x + Math.cos(mote2Ang) * 22;
-      const mote2Y = footY - drawnHeight * 0.62 + Math.sin(mote2Ang * 1.2) * 4.5;
-      ctx.fillStyle = m.accentColor;
-      ctx.globalAlpha = 0.2 + Math.cos(this.elapsed * 3.4 + x) * 0.08;
-      ctx.beginPath();
-      ctx.arc(mote2X, mote2Y, 5.0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fff8e7';
-      ctx.globalAlpha = 0.72;
-      ctx.beginPath();
-      ctx.arc(mote2X, mote2Y, 1.9, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+    this.drawFactionMonumentAmbientVfx(ctx, factionId, drawX, drawY, drawnWidth, drawnHeight);
   }
 
   private drawLockedBuildingPad(ctx: CanvasRenderingContext2D, id: CastleBuildingId): void {
@@ -2298,9 +2310,10 @@ export class CastleDioramaEngine {
 
     const spriteKey = getCastleBuildingSpriteKey(id, lv);
     const sprite = spriteRegistry.get(spriteKey);
-    let drawnWidth = targetBaseWidth;
-    let drawnHeight = targetBaseWidth;
-    let footY = y + targetBaseWidth * 0.1;
+    let drawX = x - targetBaseWidth * 0.35;
+    let drawY = y - 72;
+    let drawnWidth = targetBaseWidth * 0.7;
+    let drawnHeight = 72;
     if (sprite && sprite.width > 0) {
       const metric = getBuildingMetric(spriteKey, sprite.width);
       const scale = targetBaseWidth / metric.baseFootprintPx;
@@ -2310,9 +2323,8 @@ export class CastleDioramaEngine {
       drawnHeight = dh;
       const cxNorm = metric.baseCenterNormX ?? metric.anchorNormX;
       const cyNorm = metric.baseCenterNormY ?? Math.max(0.5, metric.anchorNormFootY - 0.08);
-      const drawX = x - dw * cxNorm;
-      const drawY = y - dh * cyNorm;
-      footY = drawY + dh * metric.anchorNormFootY;
+      drawX = x - dw * cxNorm;
+      drawY = y - dh * cyNorm;
 
       const shadowCanvas = this.getBaseShadowCanvas(sprite, spriteKey);
       if (shadowCanvas) {
@@ -2378,19 +2390,42 @@ export class CastleDioramaEngine {
         inkAlpha: 0.78,
         highlightAlpha: 0,
       });
+      const flagRect = FLAG_WAVE_RECTS[spriteKey];
       if (outlined) {
-        const padX = outlined.pad * (dw / sprite.width);
-        const padY = outlined.pad * (dh / sprite.height);
-        ctx.drawImage(outlined.canvas, drawX - padX, drawY - padY, dw + padX * 2, dh + padY * 2);
+        this.drawSpriteWithWavingFlag(
+          ctx,
+          outlined.canvas,
+          sprite.width,
+          sprite.height,
+          outlined.pad,
+          drawX,
+          drawY,
+          dw,
+          dh,
+          flagRect,
+          x * 0.02 + y * 0.01
+        );
       } else {
-        ctx.drawImage(sprite, drawX, drawY, dw, dh);
+        this.drawSpriteWithWavingFlag(
+          ctx,
+          sprite,
+          sprite.width,
+          sprite.height,
+          0,
+          drawX,
+          drawY,
+          dw,
+          dh,
+          flagRect,
+          x * 0.02 + y * 0.01
+        );
       }
     } else {
       ctx.fillStyle = '#d4b483';
-      ctx.fillRect(x - targetBaseWidth * 0.35, y - 72, targetBaseWidth * 0.7, 72);
+      ctx.fillRect(drawX, drawY, drawnWidth, drawnHeight);
     }
 
-    this.drawBuildingAmbientVfx(ctx, id, lv, x, footY, drawnWidth, drawnHeight);
+    this.drawBuildingAmbientVfx(ctx, id, lv, drawX, drawY, drawnWidth, drawnHeight);
   }
 
   private drawUpgradeSparks(ctx: CanvasRenderingContext2D): void {
@@ -2409,8 +2444,8 @@ export class CastleDioramaEngine {
     ctx: CanvasRenderingContext2D,
     id: CastleBuildingId,
     lv: number,
-    x: number,
-    footY: number,
+    drawX: number,
+    drawY: number,
     dw: number,
     dh: number
   ): void {
@@ -2422,46 +2457,62 @@ export class CastleDioramaEngine {
       return;
     }
 
+    const tierIdx = Math.min(4, Math.max(0, lv - 1));
     ctx.save();
     if (id === 'forge') {
-      const chimneyX = x + dw * 0.14;
-      const chimneyY = footY - dh * 0.74;
-      for (let i = 0; i < 3; i++) {
-        const phase = (this.elapsed * 0.42 + i * 0.33) % 1;
-        const px = chimneyX + Math.sin(this.elapsed * 2.1 + i * 2.3) * (3 + phase * 6);
-        const py = chimneyY - phase * (28 + lv * 3);
-        const r = 4.2 + phase * 6.5;
-        ctx.fillStyle = '#e7dfd4';
-        ctx.globalAlpha = (1 - phase) * (0.28 + Math.min(0.14, (lv - 1) * 0.035));
+      const chimneyAnchors: readonly [number, number][] = [
+        [0.33, 0.47],
+        [0.324, 0.438],
+        [0.316, 0.422],
+        [0.303, 0.383],
+        [0.297, 0.344],
+      ];
+      const [cu, cv] = chimneyAnchors[tierIdx];
+      const chimneyX = drawX + dw * cu;
+      const chimneyY = drawY + dh * cv;
+
+      for (let i = 0; i < 4; i++) {
+        const phase = (this.elapsed * 0.38 + i * 0.25) % 1;
+        const px = chimneyX + phase * 14 + Math.sin(this.elapsed * 2.1 + i * 1.9) * 4;
+        const py = chimneyY - phase * (34 + lv * 3.5);
+        const r = 5.5 + phase * 8.5;
+        ctx.globalAlpha = (1 - phase) * Math.min(0.84, 0.68 + tierIdx * 0.04);
+        ctx.fillStyle = '#cfc6ba';
         ctx.beginPath();
         ctx.arc(px, py, r, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = 'rgba(118, 108, 98, 0.55)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
       }
-      const emberCount = lv >= 2 ? 3 : 1;
+
+      const emberCount = lv >= 2 ? 5 : 3;
       for (let i = 0; i < emberCount; i++) {
-        const phase = (this.elapsed * 0.78 + i * 0.37) % 1;
-        const ex = chimneyX - 2 + Math.cos(this.elapsed * 3.8 + i * 1.9) * 5;
-        const ey = chimneyY - 2 - phase * (24 + lv * 3.5);
-        ctx.fillStyle = i % 2 === 0 ? '#ffa840' : '#ffd26a';
-        ctx.globalAlpha = (1 - phase) * (lv >= 2 ? 0.85 : 0.6);
+        const phase = (this.elapsed * 0.72 + i * (1 / emberCount)) % 1;
+        const ex = chimneyX + phase * 8 + Math.cos(this.elapsed * 3.6 + i * 2.1) * 6;
+        const ey = chimneyY - 2 - phase * (28 + lv * 3.5);
+        ctx.fillStyle = i % 2 === 0 ? '#ff9c2a' : '#ffd86b';
+        ctx.globalAlpha = (1 - phase) * 0.92;
         ctx.beginPath();
-        ctx.arc(ex, ey, 2.2 + (lv >= 2 ? 0.6 : 0), 0, Math.PI * 2);
+        ctx.arc(ex, ey, 2.4 + (i % 2) * 0.8, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (id === 'spire') {
-      const crownY = footY - dh * 0.76;
+      const crystalVs = [0.347, 0.302, 0.301, 0.279, 0.192];
+      const crystalX = drawX + dw * 0.5;
+      const crystalY = drawY + dh * crystalVs[tierIdx];
       const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.2);
       ctx.fillStyle = '#61c8ff';
-      ctx.globalAlpha = (lv >= 2 ? 0.22 : 0.14) + pulse * 0.1;
+      ctx.globalAlpha = (lv >= 2 ? 0.24 : 0.16) + pulse * 0.1;
       ctx.beginPath();
-      ctx.arc(x, crownY, (lv >= 2 ? 12 + lv * 1.6 : 10) + pulse * 3, 0, Math.PI * 2);
+      ctx.arc(crystalX, crystalY, (lv >= 2 ? 12 + lv * 1.4 : 10) + pulse * 3, 0, Math.PI * 2);
       ctx.fill();
 
       const moteCount = lv >= 2 ? 3 : 2;
       for (let i = 0; i < moteCount; i++) {
         const ang = this.elapsed * (1.7 + i * 0.25) + (i * Math.PI * 2) / moteCount;
-        const mx = x + Math.cos(ang) * (15 + lv * 1.4);
-        const my = crownY + Math.sin(ang * 1.35) * 6.5;
+        const mx = crystalX + Math.cos(ang) * (15 + lv * 1.4);
+        const my = crystalY + Math.sin(ang * 1.35) * 6.5;
         ctx.fillStyle = '#8be4ff';
         ctx.globalAlpha = 0.36;
         ctx.beginPath();
@@ -2474,72 +2525,320 @@ export class CastleDioramaEngine {
         ctx.fill();
       }
     } else if (id === 'treasury') {
-      const cycle = (this.elapsed * 0.55) % 2.4;
-      if (cycle < 1.0) {
-        const glint = Math.sin(cycle * Math.PI);
-        const gx = x - dw * 0.12;
-        const gy = footY - dh * 0.68;
-        const arm = 4.5 + glint * 5.0;
-        ctx.fillStyle = '#fff5bd';
-        ctx.globalAlpha = 0.25 + glint * 0.7;
-        ctx.beginPath();
-        ctx.moveTo(gx, gy - arm);
-        ctx.lineTo(gx + arm * 0.26, gy - arm * 0.26);
-        ctx.lineTo(gx + arm, gy);
-        ctx.lineTo(gx + arm * 0.26, gy + arm * 0.26);
-        ctx.lineTo(gx, gy + arm);
-        ctx.lineTo(gx - arm * 0.26, gy + arm * 0.26);
-        ctx.lineTo(gx - arm, gy);
-        ctx.lineTo(gx - arm * 0.26, gy - arm * 0.26);
-        ctx.closePath();
-        ctx.fill();
+      const crownVs = [0.44, 0.41, 0.38, 0.3, 0.26];
+      const cycleA = (this.elapsed * 0.68) % 1.4;
+      if (cycleA < 1.0) {
+        this.drawStarGlint(
+          ctx,
+          drawX + dw * 0.5,
+          drawY + dh * crownVs[tierIdx],
+          4.2 + Math.sin(cycleA * Math.PI) * 5.2,
+          '#fff6c4',
+          0.35 + Math.sin(cycleA * Math.PI) * 0.65
+        );
+      }
+      const cycleB = (this.elapsed * 0.68 + 0.7) % 1.6;
+      if (cycleB < 1.0) {
+        const useRight = Math.floor((this.elapsed * 0.68 + 0.7) / 1.6) % 2 === 1;
+        const gx = drawX + dw * (useRight ? 0.6 : 0.3);
+        const gy = drawY + dh * (useRight ? 0.78 : 0.79);
+        this.drawStarGlint(
+          ctx,
+          gx,
+          gy,
+          3.2 + Math.sin(cycleB * Math.PI) * 4.4,
+          '#ffe680',
+          0.3 + Math.sin(cycleB * Math.PI) * 0.65
+        );
       }
     } else if (id === 'keep') {
-      for (let i = 0; i < 2; i++) {
-        const ang = this.elapsed * (0.95 + i * 0.35) + i * 3.1;
-        const kx = x + (i === 0 ? -dw * 0.19 : dw * 0.21) + Math.cos(ang) * 9;
-        const ky = footY - dh * (0.72 + i * 0.06) + Math.sin(ang * 1.4) * 5;
-        ctx.fillStyle = '#ffe58f';
-        ctx.globalAlpha = 0.26 + 0.14 * Math.sin(this.elapsed * 2.8 + i);
+      // Main blue flag waves via FLAG_WAVE_RECTS; keep subtle warm flickering window/torch glow only
+      const flicker = 0.5 + 0.5 * Math.sin(this.elapsed * 5.4);
+      const glowPts: readonly [number, number][] =
+        lv >= 4
+          ? [
+              [0.336, 0.724],
+              [0.42, 0.63],
+            ]
+          : [[0.58, 0.74]];
+      for (const [gu, gv] of glowPts) {
+        const gx = drawX + dw * gu;
+        const gy = drawY + dh * gv;
+        ctx.fillStyle = '#ffbe55';
+        ctx.globalAlpha = 0.14 + flicker * 0.12;
         ctx.beginPath();
-        ctx.arc(kx, ky, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#fffbe6';
-        ctx.globalAlpha = 0.85;
-        ctx.beginPath();
-        ctx.arc(kx, ky, 1.9, 0, Math.PI * 2);
+        ctx.arc(gx, gy, 7.5 + flicker * 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (id === 'warCollege') {
-      const cycle = (this.elapsed * 0.48 + 0.7) % 2.6;
+      // Main crimson flag waves via FLAG_WAVE_RECTS; add crisp periodic glint on front shield crest
+      const cycle = (this.elapsed * 0.52 + 0.4) % 2.1;
       if (cycle < 1.0) {
         const glint = Math.sin(cycle * Math.PI);
-        const px = x + dw * 0.04;
-        const py = footY - dh * 0.79;
-        const arm = 3.5 + glint * 4.0;
-        ctx.fillStyle = '#ffeaa7';
-        ctx.globalAlpha = 0.22 + glint * 0.62;
-        ctx.beginPath();
-        ctx.moveTo(px, py - arm);
-        ctx.lineTo(px + arm * 0.24, py - arm * 0.24);
-        ctx.lineTo(px + arm, py);
-        ctx.lineTo(px + arm * 0.24, py + arm * 0.24);
-        ctx.lineTo(px, py + arm);
-        ctx.lineTo(px - arm * 0.24, py + arm * 0.24);
-        ctx.lineTo(px - arm, py);
-        ctx.lineTo(px - arm * 0.24, py - arm * 0.24);
-        ctx.closePath();
-        ctx.fill();
+        this.drawStarGlint(
+          ctx,
+          drawX + dw * 0.38,
+          drawY + dh * 0.67,
+          3.8 + glint * 4.6,
+          '#ffea9e',
+          0.28 + glint * 0.68
+        );
       }
     } else if (id === 'masons') {
-      const phase = (this.elapsed * 0.38) % 1;
-      const dx = x - dw * 0.14 + Math.sin(this.elapsed * 1.9) * 5;
-      const dy = footY - dh * 0.46 - phase * 22;
-      ctx.fillStyle = '#f3e3c9';
-      ctx.globalAlpha = (1 - phase) * 0.55;
+      const dustX = drawX + dw * 0.64;
+      const dustY = drawY + dh * 0.65;
+      for (let i = 0; i < 3; i++) {
+        const phase = (this.elapsed * 0.42 + i * 0.33) % 1;
+        const dx = dustX + Math.sin(this.elapsed * 1.9 + i * 2.4) * 6;
+        const dy = dustY - phase * 24;
+        const r = 3.2 + phase * 3.0;
+        ctx.globalAlpha = (1 - phase) * 0.65;
+        ctx.fillStyle = '#ece0cb';
+        ctx.beginPath();
+        ctx.arc(dx, dy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(168, 151, 126, 0.55)';
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+      }
+      const lanternPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 4.1);
+      ctx.fillStyle = '#ffcb6b';
+      ctx.globalAlpha = 0.16 + lanternPulse * 0.12;
       ctx.beginPath();
-      ctx.arc(dx, dy, 2.4 + phase * 1.6, 0, Math.PI * 2);
+      ctx.arc(drawX + dw * 0.44, drawY + dh * 0.75, 7 + lanternPulse * 2, 0, Math.PI * 2);
       ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawStarGlint(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    arm: number,
+    color: string,
+    alpha: number
+  ): void {
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.35;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, arm * 0.85, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y - arm);
+    ctx.lineTo(x + arm * 0.24, y - arm * 0.24);
+    ctx.lineTo(x + arm, y);
+    ctx.lineTo(x + arm * 0.24, y + arm * 0.24);
+    ctx.lineTo(x, y + arm);
+    ctx.lineTo(x - arm * 0.24, y + arm * 0.24);
+    ctx.lineTo(x - arm, y);
+    ctx.lineTo(x - arm * 0.24, y - arm * 0.24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawSpriteWithWavingFlag(
+    ctx: CanvasRenderingContext2D,
+    source: HTMLImageElement | HTMLCanvasElement,
+    spriteW: number,
+    spriteH: number,
+    pad: number,
+    drawX: number,
+    drawY: number,
+    dw: number,
+    dh: number,
+    flagRect: FlagWaveRect | undefined,
+    phaseSeed: number
+  ): void {
+    const sxToW = dw / spriteW;
+    const syToW = dh / spriteH;
+    const padX = pad * sxToW;
+    const padY = pad * syToW;
+    const destX = drawX - padX;
+    const destY = drawY - padY;
+    const destW = dw + padX * 2;
+    const destH = dh + padY * 2;
+
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!flagRect || reduceMotion) {
+      ctx.drawImage(source, destX, destY, destW, destH);
+      return;
+    }
+
+    const srcX0 = Math.max(0, pad + flagRect.u0 * spriteW);
+    const srcX1 = Math.min(source.width, pad + flagRect.u1 * spriteW + pad + 3);
+    const srcY0 = Math.max(0, pad + flagRect.v0 * spriteH - (pad + 2));
+    const srcY1 = Math.min(
+      source.height,
+      pad + flagRect.v1 * spriteH + (flagRect.tightBottom ? 0 : pad + 2)
+    );
+    const holeX = destX + srcX0 * sxToW;
+    const holeY = destY + srcY0 * syToW;
+    const holeW = (srcX1 - srcX0) * sxToW;
+    const holeH = (srcY1 - srcY0) * syToW;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(destX, destY, destW, destH);
+    ctx.rect(holeX, holeY, holeW, holeH);
+    ctx.clip('evenodd');
+    ctx.drawImage(source, destX, destY, destW, destH);
+    ctx.restore();
+
+    const slices = 7;
+    const sliceSrcW = (srcX1 - srcX0) / slices;
+    const fh = (flagRect.v1 - flagRect.v0) * dh;
+    const amp = Math.max(2.0, fh * 0.24) * (flagRect.ampScale ?? 1);
+    for (let i = 0; i < slices; i++) {
+      const t = (i + 0.5) / slices;
+      const sx = srcX0 + i * sliceSrcW;
+      const dx = destX + sx * sxToW;
+      const sliceDw = sliceSrcW * sxToW;
+      const rawWave = Math.sin(this.elapsed * 5.2 + phaseSeed - t * 3.8) * t * amp;
+      const waveY = flagRect.tightBottom ? Math.min(0.6, rawWave) : rawWave;
+      ctx.drawImage(
+        source,
+        sx,
+        srcY0,
+        sliceSrcW,
+        srcY1 - srcY0,
+        dx,
+        holeY + waveY,
+        sliceDw + 0.6,
+        holeH
+      );
+    }
+  }
+
+  private drawFactionMonumentAmbientVfx(
+    ctx: CanvasRenderingContext2D,
+    factionId: FactionId,
+    drawX: number,
+    drawY: number,
+    dw: number,
+    dh: number
+  ): void {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    ctx.save();
+    if (factionId === 'crownward') {
+      // Sun-burst shimmer + 4-point star glint on the golden roof sun-crest (zero orbiting dots)
+      const cx = drawX + dw * 0.535;
+      const cy = drawY + dh * 0.274;
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 2.8);
+      ctx.fillStyle = '#ffd86b';
+      ctx.globalAlpha = 0.16 + pulse * 0.12;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 11 + pulse * 3, 0, Math.PI * 2);
+      ctx.fill();
+      this.drawStarGlint(ctx, cx, cy, 4.8 + pulse * 4.4, '#fff6c4', 0.4 + pulse * 0.58);
+    } else if (factionId === 'sylvan') {
+      // 3 gently drifting emerald leaves from the canopy + warm hanging lantern glow (zero orbiting dots)
+      for (let i = 0; i < 3; i++) {
+        const phase = (this.elapsed * 0.24 + i * 0.33) % 1;
+        const lx =
+          drawX +
+          dw * (0.38 + i * 0.13) +
+          Math.sin(this.elapsed * 1.9 + i * 2.4) * 9;
+        const ly = drawY + dh * (0.28 + phase * 0.38);
+        const rot = Math.sin(this.elapsed * 2.5 + i * 1.7) * 0.65 + phase * 1.8;
+        const alpha = phase < 0.15 ? phase / 0.15 : (1 - phase) / 0.85;
+
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(rot);
+        ctx.globalAlpha = Math.max(0, alpha * 0.92);
+        ctx.fillStyle = i % 2 === 0 ? '#5ee08e' : '#2fa85e';
+        ctx.strokeStyle = '#1f4a2a';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-4.8, 0);
+        ctx.quadraticCurveTo(0, -3.6, 4.8, 0);
+        ctx.quadraticCurveTo(0, 3.6, -4.8, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      const lanternPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.6);
+      ctx.fillStyle = '#ffca62';
+      ctx.globalAlpha = 0.22 + lanternPulse * 0.14;
+      ctx.beginPath();
+      ctx.arc(drawX + dw * 0.297, drawY + dh * 0.656, 7.5 + lanternPulse * 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (factionId === 'solar') {
+      // Pulsing golden solar lens glow + subtle rotating cross-glint (zero orbiting dots)
+      const cx = drawX + dw * 0.596;
+      const cy = drawY + dh * 0.315;
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.4);
+      ctx.fillStyle = '#ffd04d';
+      ctx.globalAlpha = 0.22 + pulse * 0.15;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 12 + pulse * 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(this.elapsed * 0.55);
+      this.drawStarGlint(ctx, 0, 0, 5.2 + pulse * 4.5, '#fff5bd', 0.42 + pulse * 0.52);
+      ctx.restore();
+    } else if (factionId === 'orcs') {
+      // 3 rising charcoal-gray cartoon smoke puffs from stovepipe (flag waves via FLAG_WAVE_RECTS; zero orbiting dots)
+      const pipeX = drawX + dw * 0.297;
+      const pipeY = drawY + dh * 0.44;
+      for (let i = 0; i < 3; i++) {
+        const phase = (this.elapsed * 0.42 + i * 0.33) % 1;
+        const px = pipeX + phase * 10 + Math.sin(this.elapsed * 2.3 + i * 2.0) * 3.5;
+        const py = pipeY - phase * 28;
+        const r = 4.6 + phase * 6.8;
+        ctx.globalAlpha = (1 - phase) * 0.7;
+        ctx.fillStyle = '#bfb6aa';
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(111, 101, 92, 0.55)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+    } else if (factionId === 'pyre') {
+      // Wizards Mana Well: glowing cyan/violet arcane motes around floating crystal + gentle pool shimmer
+      const cx = drawX + dw * 0.495;
+      const cy = drawY + dh * 0.338;
+      const poolPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 2.6);
+      ctx.fillStyle = '#53c8ff';
+      ctx.globalAlpha = 0.14 + poolPulse * 0.1;
+      ctx.beginPath();
+      ctx.arc(cx, drawY + dh * 0.54, 15 + poolPulse * 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (let i = 0; i < 2; i++) {
+        const ang = this.elapsed * (1.75 - i * 0.45) + i * Math.PI;
+        const mx = cx + Math.cos(ang) * (16 + i * 4);
+        const my = cy + Math.sin(ang * 1.3) * 6;
+        ctx.fillStyle = i === 0 ? '#69d2ff' : '#b388ff';
+        ctx.globalAlpha = 0.34;
+        ctx.beginPath();
+        ctx.arc(mx, my, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f5f0ff';
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.arc(mx, my, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   }

@@ -1,4 +1,4 @@
-import type { FactionId } from './saveSchema';
+import type { CommanderId, FactionId, RoyalKitId } from './saveSchema';
 
 export type MusicMode = 'castle' | 'crownward' | 'orcs' | 'sylvan' | 'solar' | 'pyre' | 'combat';
 export type ResolvedMusicMode = 'castle' | FactionId;
@@ -2735,6 +2735,150 @@ class SoundEngine {
       this.schedule(delayMs, () => this.playSpellImpact(cardId));
     } else {
       this.playSpellImpact(cardId);
+    }
+  }
+
+  public playCommanderSkill(commanderId: CommanderId, kitId?: RoyalKitId): void {
+    switch (commanderId) {
+      case 'monarch': {
+        const kit = kitId ?? 'crossbow';
+        if (kit === 'longbow') {
+          this.playSampleOrFallback('spell_volley_whoosh', 0.62, () => this.playArrow(), {
+            rate: 1.0,
+            priority: 'ui',
+          });
+          this.playSampleOrFallback('spell_arrow_rain', 0.8, () => {}, {
+            priority: 'ui',
+            delayMs: 95,
+          });
+        } else if (kit === 'warstaff') {
+          this.playSampleOrFallback('frost', 0.8, () => this.playFrost(), {
+            priority: 'ui',
+          });
+          this.playSampleOrFallback('hit_arcane', 0.42, () => {}, {
+            rate: 1.22,
+            priority: 'ui',
+            delayMs: 35,
+          });
+        } else {
+          this.playSampleOrFallback('attack_crossbow', 0.72, () => this.playArrow(), {
+            rate: 0.94,
+            priority: 'ui',
+          });
+          this.playSampleOrFallback('heavy_slam', 0.64, () => this.playBombardImpact(), {
+            priority: 'ui',
+            delayMs: 85,
+          });
+        }
+        break;
+      }
+      case 'aurelia':
+        this.playSampleOrFallback('deploy_crownward', 0.76, () => this.playRally(), {
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('heal', 0.64, () => {}, {
+          priority: 'ui',
+          delayMs: 70,
+        });
+        break;
+      case 'lyra':
+        this.playSampleOrFallback('spell_volley_whoosh', 0.66, () => this.playArrow(), {
+          rate: 1.14,
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('spell_starfall', 0.84, () => {}, {
+          priority: 'ui',
+          delayMs: 90,
+        });
+        break;
+      case 'oakheart':
+        this.playSampleOrFallback('deploy_sylvan', 0.76, () => this.playRally(), {
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('heal', 0.68, () => {}, {
+          rate: 0.94,
+          priority: 'ui',
+          delayMs: 65,
+        });
+        break;
+      case 'leos':
+        this.playSampleOrFallback('deploy_solar', 0.76, () => this.playRally(), {
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('horn_wave', 0.62, () => {}, {
+          rate: 1.18,
+          priority: 'ui',
+          delayMs: 65,
+        });
+        break;
+      case 'solon':
+        this.playSampleOrFallback('spell_solar_flare', 0.88, () => this.playBombardImpact(), {
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('hit_fire', 0.44, () => {}, {
+          rate: 0.92,
+          priority: 'ui',
+          delayMs: 45,
+        });
+        break;
+      case 'grimgut':
+        this.playSampleOrFallback('horn_boss', 0.76, () => this.playRally(), {
+          rate: 1.08,
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('deploy_orcs', 0.58, () => {}, {
+          rate: 0.92,
+          priority: 'ui',
+          delayMs: 75,
+        });
+        break;
+      case 'tinkerspark':
+        this.playSampleOrFallback('spell_barrel_roll', 0.72, () => this.playBombardImpact(), {
+          rate: 1.08,
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('heavy_slam', 0.72, () => {}, {
+          priority: 'ui',
+          delayMs: 110,
+        });
+        this.playSampleOrFallback('hit_wood', 0.48, () => {}, {
+          priority: 'ui',
+          delayMs: 128,
+        });
+        break;
+      case 'ignis':
+        this.playSampleOrFallback('spell_comet_incoming', 0.66, () => this.playBombardImpact(), {
+          rate: 1.22,
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('fireball', 0.84, () => {}, {
+          priority: 'ui',
+          delayMs: 120,
+        });
+        this.playSampleOrFallback('heavy_slam', 0.48, () => {}, {
+          priority: 'ui',
+          delayMs: 150,
+        });
+        break;
+      case 'vex':
+        this.playSampleOrFallback('deploy_pyre', 0.68, () => this.playFrost(), {
+          rate: 0.86,
+          priority: 'ui',
+        });
+        this.playSampleOrFallback('frost', 0.64, () => {}, {
+          rate: 0.82,
+          priority: 'ui',
+          delayMs: 40,
+        });
+        this.playSampleOrFallback('hit_arcane', 0.5, () => {}, {
+          rate: 1.32,
+          priority: 'ui',
+          delayMs: 95,
+        });
+        break;
+      default:
+        this.playRally();
+        break;
     }
   }
 

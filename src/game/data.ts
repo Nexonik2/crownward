@@ -1874,7 +1874,7 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     tier2Desc: "Elves (Every 3rd Hit): Trigger Hunter's Mark for a guaranteed 145% Crit",
     tier4Desc: "Elves (Every 3rd Hit): 210% Crit · Non-Elves apply Marks & trigger 155% Crit",
     tier6Desc: "Elves (Every 3rd Hit): 280% Crit + Crit-Defeat bounce · Non-Elves trigger 190% Crit",
-    unlockHint: 'Reach Wave 20 ★ on Elven Greatwood',
+    unlockHint: 'Reach Wave 20 on Elven Greatwood',
     comingSoon: false,
   },
   solar: {
@@ -1889,7 +1889,7 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     tier2Desc: 'Spartans (Within 95px): Link Shield Wall for +10% Armor and Attack Damage',
     tier4Desc: 'Spartans (Within 95px): +24% Armor & Attack Damage (Linked Non-Spartans: +12%)',
     tier6Desc: 'Spartans (Within 95px): +38% Armor & Attack Damage (Linked Non-Spartans: +19%) · Every 4th Hit: Piercing thrust',
-    unlockHint: 'Reach Wave 20 ★ on Spartan Sun-Gorge',
+    unlockHint: 'Reach Wave 20 on Spartan Sun-Gorge',
     comingSoon: false,
   },
   orcs: {
@@ -1904,7 +1904,7 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     tier2Desc: 'Orcs (On Defeat): Nearby Orcs gain +10% Move & Attack Speed and +4% Attack Damage per Rampage stack (4.5s, max 3)',
     tier4Desc: 'Orcs (On Defeat): Orcs gain +22% Speed & +10% Damage per stack · Nearby Non-Orcs gain +11% Speed & +5% Damage per stack',
     tier6Desc: 'Orcs (On Defeat): +34% Speed & +16% Damage per stack (Non-Orcs: +17% & +8%) · At 3 Stacks: Orcs cleave 56px',
-    unlockHint: 'Reach Wave 20 ★ on Orc War-Marsh',
+    unlockHint: 'Reach Wave 20 on Orc War-Marsh',
     comingSoon: false,
   },
   pyre: {
@@ -1919,7 +1919,7 @@ export const FACTION_DEFS: Record<FactionId, FactionDef> = {
     tier2Desc: 'Spells (On Cast): Grant +1 Ember Charge to Wizards and refund 0.4 Mana',
     tier4Desc: 'Spells (On Cast): Refund 1.0 Mana · Ember Patches · Non-Wizards gain +12% Damage & Ignite (3s) for 4s',
     tier6Desc: 'Spells: Refund 1.2 Mana & Ignite Blast/-1 Discount · Non-Wizards gain +22% Damage & Ignite (3s) for 5s',
-    unlockHint: 'Reach Wave 20 ★ on Wizard Ember-Spire',
+    unlockHint: 'Reach Wave 20 on Wizard Ember-Spire',
     comingSoon: false,
   },
 };
@@ -2359,7 +2359,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Banner',
     activeDesc: 'Consecrated Banner (On Cast): Drop a 6s banner healing +8% Max HP and granting +10% Shield per pulse',
     activeCooldown: 11.0,
-    unlockHint: 'Reach Wave 20 ★ on any Battlefront',
+    unlockHint: 'Reach Wave 20 on any Battlefront',
     implemented: true,
   },
   lyra: {
@@ -2385,7 +2385,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Starfall',
     activeDesc: "Starfall Volley (On Cast): Rain emerald arrows that apply Hunter's Marks to enemies",
     activeCooldown: 9.0,
-    unlockHint: 'Reach Wave 20 ★ on Elven Greatwood (Unlocks Elves)',
+    unlockHint: 'Reach Wave 20 on Elven Greatwood (Unlocks Elves)',
     implemented: true,
   },
   oakheart: {
@@ -2440,7 +2440,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Shield',
     activeDesc: 'Allied Units (On Cast): Lock golden shields on allies for 3.5s and surge forward',
     activeCooldown: 11.5,
-    unlockHint: 'Reach Wave 20 ★ on Spartan Sun-Gorge (Unlocks Spartans)',
+    unlockHint: 'Reach Wave 20 on Spartan Sun-Gorge (Unlocks Spartans)',
     implemented: true,
   },
   solon: {
@@ -2496,7 +2496,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Horn',
     activeDesc: 'All Your Units (On Cast): Gain +30% Move Speed and Attack Speed for 5s',
     activeCooldown: 11.0,
-    unlockHint: 'Reach Wave 20 ★ on Orc War-Marsh (Unlocks Orcs)',
+    unlockHint: 'Reach Wave 20 on Orc War-Marsh (Unlocks Orcs)',
     implemented: true,
   },
   tinkerspark: {
@@ -2551,7 +2551,7 @@ export const COMMANDER_DEFS: Record<CommanderId, CommanderDef> = {
     activeShortLabel: 'Meteors',
     activeDesc: 'Meteor Shower (On Cast): Drop 3 giant meteors onto the densest enemy cluster',
     activeCooldown: 10.0,
-    unlockHint: 'Reach Wave 20 ★ on Wizard Ember-Spire (Unlocks Wizards)',
+    unlockHint: 'Reach Wave 20 on Wizard Ember-Spire (Unlocks Wizards)',
     implemented: true,
   },
   vex: {
@@ -4589,7 +4589,7 @@ export function getWorldUnlockRequirement(expId: ExpeditionId): string | null {
   const idx = WORLD_ORDER.indexOf(expId);
   if (idx <= 0) return null;
   const prevId = WORLD_ORDER[idx - 1];
-  return `Beat World ${idx} (${EXPEDITIONS[prevId].name}) Wave 20 ★`;
+  return `Beat World ${idx} (${EXPEDITIONS[prevId].name}) Wave 20`;
 }
 
 export interface ExpeditionUnlockGrants {

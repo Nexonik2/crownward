@@ -2061,7 +2061,7 @@ export async function runHudAudioMobileProbes(ctx) {
       'ExpeditionHUD.tsx + styles.css must compact synergy strip to crest + {syn.count}/6 below 430px'
     );
     check(
-      expHudSrc.includes("def.spawnCount > 1 ? 'is-count' : ''") &&
+      expHudSrc.includes("spawnCount > 1 ? 'is-count' : ''") &&
         /@media\s*\(\s*max-width:\s*559px\s*\)\s*\{[\s\S]*?\.battle-card-badge:not\(\.is-count\)\s*\{\s*display:\s*none\s*;/.test(cssSrc) &&
         /@media\s*\(\s*max-width:\s*559px\s*\)\s*\{[\s\S]*?\.battle-card-name\s*\{[^}]*-webkit-line-clamp:\s*2/.test(cssSrc),
       'Mobile battle hand (< 560px) must hide non-count role badges, keep xN badges, and allow 2-line .battle-card-name'

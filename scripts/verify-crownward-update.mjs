@@ -1454,7 +1454,7 @@ async function main() {
 
       softAssert(cssSrc.includes('.skill-cd-sweep') && cssSrc.includes('.skill-tooltip-popover') && cssSrc.includes('.skill-hint-pill'), 'src/styles.css must define Hero Skill #7 styles');
 
-      // Unified Commanders modal: King / Queen inline Royal Weapon delegation & dynamic kit skillName
+      // Unified Commanders modal: King / Queen inline Royal Weapon delegation & dynamic kit skillDesc/cooldown (no custom ability names in labels)
       softAssert(
         castleHudSrc.includes("save.equippedCommander === 'monarch'") &&
           castleHudSrc.includes('aria-label="Royal Weapon"') &&
@@ -1462,9 +1462,11 @@ async function main() {
         'CastleHUD.tsx Commanders spotlight must gate inline Royal Weapon selector to King / Queen'
       );
       softAssert(
-        castleHudSrc.includes("activeCmd.id === 'monarch' ? equippedKit.skillName : activeCmd.activeName") &&
-          castleHudSrc.includes("cmd.id === 'monarch' ? equippedKit.skillName : cmd.activeName"),
-        'CastleHUD.tsx Commanders spotlight & roster must display dynamic equippedKit.skillName for King / Queen'
+        castleHudSrc.includes("activeCmd.id === 'monarch' ? equippedKit.skillDesc : activeCmd.activeDesc") &&
+          castleHudSrc.includes("cmd.id === 'monarch' ? equippedKit.skillCooldown : cmd.activeCooldown") &&
+          !castleHudSrc.includes('Passive · {activeCmd.passiveName}') &&
+          !castleHudSrc.includes('Active · {activeSkillName}'),
+        'CastleHUD.tsx Commanders spotlight & roster must display dynamic equippedKit skillDesc/cooldown without custom ability names in labels'
       );
     });
 
@@ -1700,9 +1702,9 @@ async function main() {
           castleHudSrc.includes('renderHighlightedDecreeDesc(sd.tier4Desc)') &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(sd.tier6Desc)') &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(activeCmd.passiveDesc)') &&
-          castleHudSrc.includes('renderHighlightedDecreeDesc(activeSkillDesc)') &&
+          /renderHighlightedDecreeDesc\(\s*formatCommanderActiveDesc\(activeSkillDesc,\s*activeSkillName\)\s*\)/.test(castleHudSrc) &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(cmd.passiveDesc)') &&
-          castleHudSrc.includes('renderHighlightedDecreeDesc(cmdActiveDesc)') &&
+          /renderHighlightedDecreeDesc\(\s*formatCommanderActiveDesc\(cmdActiveDesc,\s*cmdActiveName\)\s*\)/.test(castleHudSrc) &&
           castleHudSrc.includes('renderHighlightedDecreeDesc(b.desc)'),
         'CastleHUD.tsx must pass faction, commander, active kit skill, and blessing descriptions through renderHighlightedDecreeDesc'
       );
