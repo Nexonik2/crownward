@@ -1882,6 +1882,7 @@ const GameApp: React.FC = () => {
                   if (!saveRef.current.tutorialCompleted) handleCompleteTutorial();
                 }}
                 onSelectLabCard={(cid) => expEngineRef.current?.selectAlchemistCard(cid)}
+                onAdvanceLabStep={() => expEngineRef.current?.advanceAlchemistStep()}
                 onSelectLabBuff={(bid) => expEngineRef.current?.selectAlchemistBuff(bid)}
                 onSelectLabDrawback={(did) => expEngineRef.current?.selectAlchemistDrawback(did)}
                 onConfirmLabMutation={(cid, bid, did) =>

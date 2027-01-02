@@ -4,6 +4,8 @@ import {
   DEFAULT_VILLAGER_WALK_ANIM,
   drawAnimatedAttackSprite,
   drawAnimatedWalkSprite,
+  MIN_BOSS_WALK_CYCLES_PER_SEC,
+  MIN_WALK_CYCLES_PER_SEC,
   SOLDIER_WALK_ANIM,
 } from '../game/animator';
 import { AudioDebugEntry, MusicMode, SfxSampleKey, soundEngine } from '../game/audio';
@@ -831,6 +833,7 @@ const AssetStudio: React.FC = () => {
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [speed, setSpeed] = useState<number>(1);
+  const [walkCadence, setWalkCadence] = useState<'legacy' | 'medium' | 'current'>('current');
   const [zoom, setZoom] = useState<number>(3);
   const [flipFacing, setFlipFacing] = useState(false);
   const [showCrosshair, setShowCrosshair] = useState(true);
@@ -1229,7 +1232,16 @@ const AssetStudio: React.FC = () => {
           if (activeSheet === 'attack') setLiveFrame((prev) => (prev === curIdx ? prev : curIdx));
         };
 
-        const walkDuration = 0.85;
+        const unitMoveSpeed = Math.max(10, unitDef.speed || (unitDef.isBoss ? 44 : 66));
+        const baseCycles = unitMoveSpeed / (unitDef.isBoss ? BOSS_WALK_ANIM.pixelsPerCycle : SOLDIER_WALK_ANIM.pixelsPerCycle);
+        const legacyCycles = unitMoveSpeed / (unitDef.isBoss ? 86 : 56);
+        const walkCyclesPerSec =
+          walkCadence === 'legacy'
+            ? legacyCycles
+            : walkCadence === 'medium'
+            ? Math.max(baseCycles, unitDef.isBoss ? 0.95 : 1.25)
+            : Math.max(baseCycles, unitDef.isBoss ? MIN_BOSS_WALK_CYCLES_PER_SEC : MIN_WALK_CYCLES_PER_SEC);
+        const walkDuration = 1 / Math.max(0.2, walkCyclesPerSec);
         const atkDuration = Math.max(0.55, unitDef.attackCooldown);
 
         if (animMode === 'walk') {
@@ -1299,6 +1311,7 @@ const AssetStudio: React.FC = () => {
     isPlaying,
     pausedFrame,
     speed,
+    walkCadence,
     zoom,
     flipFacing,
     showCrosshair,
@@ -1408,7 +1421,7 @@ const AssetStudio: React.FC = () => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="studio-units-grid">
             {/* Left Sidebar: Unit Roster */}
-            <aside style={{ ...panelStyle, minWidth: 0 }}>
+            <aside className="studio-units-sidebar" style={{ ...panelStyle, minWidth: 0 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 10 }}>
                 <button
                   style={{ ...btnStyle(factionFilter === 'all'), padding: '3px 8px', fontSize: 11 }}
@@ -1426,7 +1439,7 @@ const AssetStudio: React.FC = () => {
                   </button>
                 ))}
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div className="studio-units-list">
                 {filteredUnits.map((id) => {
                   const def = CARD_DEFS[id];
                   const active = id === selectedUnitId;
@@ -1540,6 +1553,20 @@ const AssetStudio: React.FC = () => {
 
             {/* Center Stage: Live Animator Canvas + Filmstrip */}
             <section style={{ ...panelStyle, display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+              <canvas
+                ref={canvasRef}
+                width={680}
+                height={380}
+                style={{
+                  width: '100%',
+                  height: 'auto',
+                  borderRadius: 8,
+                  border: '1px solid #333e54',
+                  display: 'block',
+                }}
+              />
+
+              {/* Animation Mode Selector */}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {(
@@ -1560,19 +1587,6 @@ const AssetStudio: React.FC = () => {
                   <strong style={{ color: '#fbbf24' }}>{currentFrameIdx}</strong>/{activeFrameCount - 1}
                 </span>
               </div>
-
-              <canvas
-                ref={canvasRef}
-                width={680}
-                height={380}
-                style={{
-                  width: '100%',
-                  height: 'auto',
-                  borderRadius: 8,
-                  border: '1px solid #333e54',
-                  display: 'block',
-                }}
-              />
 
               {/* Playback Controls */}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
@@ -1602,6 +1616,51 @@ const AssetStudio: React.FC = () => {
                     {s}×
                   </button>
                 ))}
+
+                <span style={{ fontSize: 11, color: '#94a3b8', marginLeft: 4 }}>Walk Cycle:</span>
+                {(
+                  [
+                    ['legacy', 'Legacy'],
+                    ['medium', 'Medium'],
+                    ['current', 'Current'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    style={{ ...btnStyle(walkCadence === mode), padding: '4px 7px', fontSize: 11 }}
+                    onClick={() => setWalkCadence(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                {(() => {
+                  const mv = Math.max(10, unitDef.speed || (unitDef.isBoss ? 44 : 66));
+                  const baseC = mv / (unitDef.isBoss ? BOSS_WALK_ANIM.pixelsPerCycle : SOLDIER_WALK_ANIM.pixelsPerCycle);
+                  const legacyC = mv / (unitDef.isBoss ? 86 : 56);
+                  const cps =
+                    walkCadence === 'legacy'
+                      ? legacyC
+                      : walkCadence === 'medium'
+                      ? Math.max(baseC, unitDef.isBoss ? 0.95 : 1.25)
+                      : Math.max(baseC, unitDef.isBoss ? MIN_BOSS_WALK_CYCLES_PER_SEC : MIN_WALK_CYCLES_PER_SEC);
+                  const effFps = cps * getFrameCount(walkKey, 6) * speed;
+                  return (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: effFps < 6 ? '#fca5a5' : effFps < 8 ? '#fde047' : '#86efac',
+                        background: 'rgba(15, 23, 42, 0.75)',
+                        border: '1px solid rgba(148, 163, 184, 0.35)',
+                        borderRadius: 6,
+                        padding: '3px 7px',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {effFps.toFixed(1)} FPS
+                    </span>
+                  );
+                })()}
 
                 <span style={{ fontSize: 11, color: '#94a3b8', marginLeft: 4 }}>Zoom:</span>
                 {ZOOMS.map((z) => (

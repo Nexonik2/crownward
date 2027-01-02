@@ -35,7 +35,7 @@ export const MONARCH_WALK_ANIM: WalkAnimConfig = {
 
 export const SOLDIER_WALK_ANIM: WalkAnimConfig = {
   frameCount: 6,
-  pixelsPerCycle: 56,
+  pixelsPerCycle: 44,
   bouncePx: 4.3,
   swayRad: 0.082,
   squashAmp: 0.092,
@@ -44,7 +44,7 @@ export const SOLDIER_WALK_ANIM: WalkAnimConfig = {
 
 export const ENEMY_WALK_ANIM: WalkAnimConfig = {
   frameCount: 6,
-  pixelsPerCycle: 60,
+  pixelsPerCycle: 46,
   bouncePx: 4.5,
   swayRad: 0.088,
   squashAmp: 0.096,
@@ -53,12 +53,15 @@ export const ENEMY_WALK_ANIM: WalkAnimConfig = {
 
 export const BOSS_WALK_ANIM: WalkAnimConfig = {
   frameCount: 6,
-  pixelsPerCycle: 86,
+  pixelsPerCycle: 62,
   bouncePx: 5.4,
   swayRad: 0.076,
   squashAmp: 0.105,
   idleFrameIndex: 1,
 };
+
+export const MIN_WALK_CYCLES_PER_SEC = 1.55;
+export const MIN_BOSS_WALK_CYCLES_PER_SEC = 1.2;
 
 export interface WalkAnimState {
   phase: number; // 0..1 continuous cycle
@@ -650,14 +653,22 @@ export function prewarmOutlinedSheet(
 export function advanceWalkState(
   state: WalkAnimState,
   distMovedPx: number,
-  cfg: WalkAnimConfig = DEFAULT_VILLAGER_WALK_ANIM
+  cfg: WalkAnimConfig = DEFAULT_VILLAGER_WALK_ANIM,
+  dt?: number
 ): void {
   if (distMovedPx <= 0.0001) {
     state.isMoving = false;
     return;
   }
   state.isMoving = true;
-  state.phase = (state.phase + distMovedPx / Math.max(12, cfg.pixelsPerCycle)) % 1;
+  const distDelta = distMovedPx / Math.max(12, cfg.pixelsPerCycle);
+  const minCyclesPerSec =
+    cfg === BOSS_WALK_ANIM ? MIN_BOSS_WALK_CYCLES_PER_SEC : MIN_WALK_CYCLES_PER_SEC;
+  const phaseDelta =
+    dt !== undefined && dt > 0 && distMovedPx > 0.01
+      ? Math.max(distDelta, minCyclesPerSec * dt)
+      : distDelta;
+  state.phase = (state.phase + phaseDelta) % 1;
 }
 
 /**

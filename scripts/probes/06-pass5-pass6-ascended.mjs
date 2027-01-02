@@ -356,7 +356,7 @@ export async function runPass5Pass6AscendedProbes(ctx) {
       }
     }
 
-    // 1b. spartan_chariot Lv.5 natural AI Gate & Guard Tower charge impact splash + 0.9s stun (hit 1 only)
+    // 1b. spartan_chariot Lv.5 natural AI Gate & Guard Tower charge impact splash + 0.9s stun (hit 1 only, full run-up)
     {
       const sv = createDefaultSave();
       sv.unlockedCards.push('spartan_chariot');
@@ -364,7 +364,7 @@ export async function runPass5Pass6AscendedProbes(ctx) {
       sv.equippedDeck = ['spartan_chariot', 'guard', 'squire_trio', 'arrow_rain', 'frost_nova'];
       const chariotStats = getCardStatsAtLevel('spartan_chariot', 5);
 
-      // Enemy Gate natural AI combat
+      // Enemy Gate natural AI combat (full 220px run-up -> 2.0x DMG)
       {
         const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 1);
         try {
@@ -380,6 +380,7 @@ export async function runPass5Pass6AscendedProbes(ctx) {
           engine.spawnPlayerCardUnits('spartan_chariot', 0, 210, 412, chariotStats, true);
           const chariot = engine.playerUnits[0];
           chariot.y = 250;
+          chariot.chargeDistPx = 220;
           chariot.attackCd = 0;
           engine.spawnEnemyUnit(0, 'orc');
           const foe = engine.enemyUnits[0];
@@ -387,9 +388,10 @@ export async function runPass5Pass6AscendedProbes(ctx) {
 
           for (let i = 0; i < 100 && engine.gateHp === 5000; i++) engine.updateSimulation(0.02);
           const hit1GateDmg = 5000 - engine.gateHp;
-          const expHit1Gate = Math.round(chariotStats.damage * 1.8 * chariotStats.gateDmgMult);
+          const expHit1Gate = Math.round(chariotStats.damage * 2.0 * chariotStats.gateDmgMult);
           check(
             chariot.chargeReady === false &&
+              chariot.chargeDistPx === 0 &&
               hit1GateDmg === expHit1Gate &&
               foe.hp < 5000 &&
               Math.abs(foe.stunTimer - 0.9) < 0.05,
@@ -410,7 +412,7 @@ export async function runPass5Pass6AscendedProbes(ctx) {
         }
       }
 
-      // Enemy Guard Tower natural AI combat (Wave 10)
+      // Enemy Guard Tower natural AI combat (Wave 10, full 220px run-up -> 2.0x DMG)
       {
         const { engine } = createHeadlessEngine(ExpeditionEngine, sv, 'elven_greatwood', 10);
         try {
@@ -427,6 +429,7 @@ export async function runPass5Pass6AscendedProbes(ctx) {
           engine.spawnPlayerCardUnits('spartan_chariot', tower.lane, tower.x, tower.y + 45, chariotStats, true);
           const chariot = engine.playerUnits[0];
           chariot.x = tower.x; chariot.y = tower.y + 45;
+          chariot.chargeDistPx = 220;
           chariot.attackCd = 0;
           engine.spawnEnemyUnit(tower.lane, 'orc');
           const foe = engine.enemyUnits[0];
@@ -434,9 +437,10 @@ export async function runPass5Pass6AscendedProbes(ctx) {
 
           for (let i = 0; i < 100 && tower.hp === 5000; i++) engine.updateSimulation(0.02);
           const hit1TowerDmg = 5000 - tower.hp;
-          const expHit1Tower = Math.round(chariotStats.damage * 1.8 * chariotStats.gateDmgMult);
+          const expHit1Tower = Math.round(chariotStats.damage * 2.0 * chariotStats.gateDmgMult);
           check(
             chariot.chargeReady === false &&
+              chariot.chargeDistPx === 0 &&
               hit1TowerDmg === expHit1Tower &&
               foe.hp < 5000 &&
               Math.abs(foe.stunTimer - 0.9) < 0.05,
@@ -451,6 +455,89 @@ export async function runPass5Pass6AscendedProbes(ctx) {
           check(
             hit2TowerDmg === expHit2Tower && foe.stunTimer === 0,
             `spartan_chariot Lv.5 Tower hit 2: towerDmg=${hit2TowerDmg} (exp ${expHit2Tower}), foeStun=${foe.stunTimer}`
+          );
+        } finally {
+          engine.destroy();
+        }
+      }
+
+      // 1c. Distance-scaled Charge (0px -> 1.0x vs 220px -> 2.0x + 1.6x KB), Mounted Gallop (+25% only on mounted), stun reset, and TRAIT_META.charge
+      {
+        const { TRAIT_META } = ctx;
+        check(
+          Boolean(TRAIT_META?.charge) &&
+            CARD_DEFS.sun_knight.traits?.includes('charge') &&
+            CARD_DEFS.elf_stag.traits?.includes('charge') &&
+            CARD_DEFS.spartan_chariot.traits?.includes('charge'),
+          'TRAIT_META.charge must exist and sun_knight, elf_stag, spartan_chariot must include charge trait'
+        );
+        check(
+          CARD_DEFS.elf_stag.speed === 122 &&
+            CARD_DEFS.spartan_chariot.speed === 112 &&
+            CARD_DEFS.sun_knight.speed === 86 &&
+            CARD_DEFS.elf_stag.isMounted === true &&
+            CARD_DEFS.spartan_chariot.isMounted === true &&
+            !CARD_DEFS.sun_knight.isMounted,
+          'Mounted base speeds & isMounted flags mismatch (stag=122, chariot=112, sun_knight=86 unmounted)'
+        );
+
+        const svM = createDefaultSave();
+        svM.equippedDeck = ['elf_stag', 'spartan_chariot', 'sun_knight', 'guard', 'arrow_rain'];
+        const { engine } = createHeadlessEngine(ExpeditionEngine, svM, 'elven_greatwood', 1);
+        try {
+          engine.pendingSpawns = [];
+          engine.units = [];
+          engine.spawnPlayerCardUnits('elf_stag', 0, 210, 900, { ...getCardStatsAtLevel('elf_stag', 1), spawnCount: 1 }, true);
+          engine.spawnPlayerCardUnits('sun_knight', 0, 210, 900, { ...getCardStatsAtLevel('sun_knight', 1), spawnCount: 1 }, true);
+          const [stag, knight] = engine.units;
+          engine.rebuildUnitCaches();
+
+          // Mounted gallop: elf_stag at full chargeDistPx=220 moves 1.25x faster; sun_knight moves 1.0x
+          stag.chargeDistPx = 220;
+          knight.chargeDistPx = 220;
+          const stagStartY = stag.y;
+          const knightStartY = knight.y;
+          engine.moveUnitToward(stag, 210, 200, 0.1, 1);
+          engine.moveUnitToward(knight, 210, 200, 0.1, 1);
+          const stagMoved = stagStartY - stag.y;
+          const knightMoved = knightStartY - knight.y;
+          check(
+            Math.abs(stagMoved - stag.speed * 1.25 * 0.1) < 0.05 &&
+              Math.abs(knightMoved - knight.speed * 1.0 * 0.1) < 0.05,
+            `Gallop sprint mismatch: stagMoved=${stagMoved.toFixed(2)} (exp ${(stag.speed * 1.25 * 0.1).toFixed(2)}), knightMoved=${knightMoved.toFixed(2)} (exp ${(knight.speed * 0.1).toFixed(2)})`
+          );
+
+          // Stun resets chargeDistPx to 0 while keeping chargeReady=true
+          stag.stunTimer = 0.5;
+          engine.updateUnits(0.05);
+          check(
+            stag.chargeDistPx === 0 && stag.chargeReady === true,
+            `Stun must reset chargeDistPx=0 while leaving chargeReady=true (got dist=${stag.chargeDistPx}, ready=${stag.chargeReady})`
+          );
+
+          // Point-blank (0px) hit = 1.0x DMG; full run-up (220px) hit = 2.0x DMG + 1.6x KB
+          engine.spawnEnemyUnit(0, 'orc');
+          engine.spawnEnemyUnit(0, 'orc');
+          const foeA = engine.enemyUnits[0];
+          const foeB = engine.enemyUnits[1];
+          foeA.maxHp = 5000; foeA.hp = 5000; foeA.armorPct = 0; foeA.x = 210; foeA.y = 850; foeA.kbVx = 0; foeA.kbVy = 0;
+          foeB.maxHp = 5000; foeB.hp = 5000; foeB.armorPct = 0; foeB.x = 380; foeB.y = 850; foeB.kbVx = 0; foeB.kbVy = 0;
+          stag.stunTimer = 0; stag.chargeDistPx = 0; stag.chargeReady = true; stag.targetUnitId = foeA.id;
+          knight.x = 380; knight.y = 900; knight.chargeDistPx = 220; knight.chargeReady = true; knight.targetUnitId = foeB.id;
+          engine.executeUnitAttack(stag);
+          engine.executeUnitAttack(knight);
+          const stagPbDmg = 5000 - foeA.hp;
+          const knightFullDmg = 5000 - foeB.hp;
+          check(
+            stagPbDmg === Math.round(stag.damage * 1.0) &&
+              knightFullDmg === Math.round(knight.damage * 2.0),
+            `Distance-scaled Charge mismatch: stagPbDmg=${stagPbDmg} (exp ${stag.damage}), knightFullDmg=${knightFullDmg} (exp ${knight.damage * 2})`
+          );
+          const kbMagFull = Math.hypot(foeB.kbVx, foeB.kbVy);
+          const expectedKbFull = (knight.knockbackForce * 1.6) / Math.max(0.8, foeB.mass * 0.55);
+          check(
+            Math.abs(kbMagFull - expectedKbFull) < 1.5,
+            `Full charge KB mismatch: got ${kbMagFull.toFixed(2)}, exp ${expectedKbFull.toFixed(2)}`
           );
         } finally {
           engine.destroy();

@@ -10,10 +10,10 @@ import {
   FACTION_DEFS,
   getAffectedDeckCardsForPerk,
   getAlchemistModifierById,
-  getCardStatsAtLevel,
   getCheckpointBaselineSummary,
   getCurseDefById,
   getFilteredDrawbacksForBuff,
+  getHexFiendSpawnPlan,
   getLevelBandRarity,
   getMaxDecreeRarityForKeepLevel,
   getPerkDescAtLevel,
@@ -166,6 +166,7 @@ interface ExpeditionHUDProps {
   onSkill1: () => void;
   onPickPerk: (perkId: string) => void;
   onSelectLabCard?: (cardId: CardId) => void;
+  onAdvanceLabStep?: () => void;
   onSelectLabBuff?: (buffId: string) => void;
   onSelectLabDrawback?: (drawbackId: string) => void;
   onConfirmLabMutation?: (cardId?: CardId, buffId?: string, drawbackId?: string) => void;
@@ -193,6 +194,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
   onSkill1,
   onPickPerk,
   onSelectLabCard,
+  onAdvanceLabStep,
   onSelectLabBuff,
   onSelectLabDrawback,
   onConfirmLabMutation,
@@ -793,6 +795,17 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       +{hud.curseLootBonusPct}% Loot · +{hud.curseRelicBonusPct}% Relic
                     </span>
                   </div>
+                  {(() => {
+                    const fp = getHexFiendSpawnPlan(hud.activeCurses.length);
+                    return (
+                      <div className="muted-text" style={{ fontSize: 10.5, color: '#e9d5ff' }}>
+                        Hex Fiend Ambush: {Math.round(fp.firstChance * 100)}%
+                        {fp.secondChance > 0
+                          ? ` (+${Math.round(fp.secondChance * 100)}% 2nd)`
+                          : ''}
+                      </div>
+                    );
+                  })()}
                   <div className="wave-intel-curses-list">
                     {hud.activeCurses.map((cid) => {
                       const curse = getCurseDefById(cid);
@@ -1071,16 +1084,18 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   title={`Next: ${nextDisplayName}`}
                 >
                   <span className="next-label">NEXT</span>
-                  <CardPortrait
-                    cardId={hud.nextCard.cardId}
-                    size={30}
-                    awakened={nextAwakened}
-                  />
-                  {nextMutated && (
-                    <span className="mutation-pip is-mini" title="Alchemist Mutated" aria-label="Mutated">
-                      ✦
-                    </span>
-                  )}
+                  <span className="next-card-portrait-wrap">
+                    <CardPortrait
+                      cardId={hud.nextCard.cardId}
+                      size={30}
+                      awakened={nextAwakened}
+                    />
+                    {nextMutated && (
+                      <span className="mutation-pip is-mini" title="Alchemist Mutated" aria-label="Mutated">
+                        ✦
+                      </span>
+                    )}
+                  </span>
                 </div>
               );
             })()}
@@ -1105,10 +1120,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     hud.selectedHandIndex === null &&
                     hud.draggingHandIndex === null &&
                     idx === firstAffordableIdx;
-                  const spawnCount =
-                    def.kind === 'unit'
-                      ? getCardStatsAtLevel(item.cardId, item.level).spawnCount
-                      : def.spawnCount;
+                  const spawnCount = item.spawnCount;
                   const roleMeta = ROLE_META[def.primaryRole];
                   return (
                     <button
@@ -1157,7 +1169,20 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                           awakened={isAwakened}
                         />
                         {spawnCount > 1 && (
-                          <span className="battle-card-badge is-count">×{spawnCount}</span>
+                          <span
+                            className={
+                              item.spawnBoosted
+                                ? 'battle-card-badge is-count is-mutated-count'
+                                : 'battle-card-badge is-count'
+                            }
+                            title={
+                              item.spawnBoosted
+                                ? `Twin Vial: ×${spawnCount} (-20% HP & DMG each)`
+                                : undefined
+                            }
+                          >
+                            ×{spawnCount}
+                          </span>
                         )}
                         {isMutated && (
                           <span
@@ -1443,14 +1468,11 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                     isAscended?: boolean;
                     isNewDiscovery?: boolean;
                     ascendedComboLabel?: string;
-                    secondaryFactionId?: FactionId;
                   };
                   const ascPerk = perk as Partial<AscendedPerkDef>;
                   const isAscended = Boolean(ascChoice.isAscended ?? ascPerk.isAscended);
                   const isNewDiscovery = Boolean(ascChoice.isNewDiscovery);
                   const ascendedComboLabel = ascChoice.ascendedComboLabel ?? ascPerk.comboLabel;
-                  const secondaryFactionId =
-                    ascChoice.secondaryFactionId ?? ascPerk.secondaryFactionId;
                   const isSelected = selectedPerkId === perk.id;
                   const isGrant = Boolean(perk.isRepeatableFallback);
                   const threshold = perk.activationThreshold;
@@ -1558,42 +1580,10 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                             {isNewDiscovery ? '✦ NEW DISCOVERY!' : '✦ ASCENDED'}
                           </span>
                         )}
-                        {perk.factionId && (() => {
-                          const fd = FACTION_DEFS[perk.factionId];
-                          return (
-                            <span
-                              className={`perk-faction-chip faction-${perk.factionId}`}
-                              style={
-                                {
-                                  '--chip-accent': fd.accentColor,
-                                  '--chip-text': fd.textColor,
-                                } as React.CSSProperties
-                              }
-                            >
-                              <GameIcon id={fd.icon} size={12} />
-                              <span>{fd.name}</span>
-                            </span>
-                          );
-                        })()}
-                        {secondaryFactionId && (() => {
-                          const fd2 = FACTION_DEFS[secondaryFactionId];
-                          return (
-                            <span
-                              className={`perk-faction-chip faction-${secondaryFactionId}`}
-                              style={
-                                {
-                                  '--chip-accent': fd2.accentColor,
-                                  '--chip-text': fd2.textColor,
-                                } as React.CSSProperties
-                              }
-                            >
-                              <GameIcon id={fd2.icon} size={12} />
-                              <span>{fd2.name}</span>
-                            </span>
-                          );
-                        })()}
                         {isAscended && ascendedComboLabel && (
-                          <span className="perk-combo-chip">{ascendedComboLabel}</span>
+                          <span className="perk-combo-chip">
+                            {renderHighlightedDecreeDesc(ascendedComboLabel)}
+                          </span>
                         )}
                         {!isAscended && (
                           <span className={`perk-inline-tag ${tagClass}`}>{inlineTag}</span>
@@ -1692,14 +1682,15 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
         </div>
       )}
 
-      {/* Royal Alchemist Lab Modal (after Boss Waves W10, W20, ...) */}
+      {/* Royal Alchemist Lab Modal — 3-Step Blind Commitment Flow (W10, W20, ...) */}
       {hud.phase === 'lab_draft' && hud.labOffer && (() => {
         const offer = hud.labOffer;
+        const step = offer.step ?? 'pick_card';
         const deckCards =
           effectiveDeck.length > 0
             ? effectiveDeck
             : (Object.keys(offer.buffsByCard) as CardId[]);
-        const selectedCardId = offer.selectedCardId ?? deckCards[0] ?? null;
+        const selectedCardId = offer.selectedCardId ?? null;
         const selectedDef = selectedCardId ? CARD_DEFS[selectedCardId] : null;
         const buffs = selectedCardId ? offer.buffsByCard[selectedCardId] ?? [] : [];
         const rawDrawbacks = selectedCardId ? offer.drawbacksByCard[selectedCardId] ?? [] : [];
@@ -1723,71 +1714,123 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
         return (
           <div className="modal-backdrop">
             <div className="modal-card lab-modal-card" role="dialog" aria-modal="true" aria-label="Royal Alchemist Lab">
-              <div className="modal-header lab-modal-header">
+              <div className="modal-header lab-modal-header" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
                 <div>
                   <h2 className="title-serif" style={{ margin: 0, color: '#fde047' }}>
                     Royal Alchemist Lab
                   </h2>
                   <div className="muted-text" style={{ fontSize: 12 }}>
-                    Wave {hud.waveNumber} Cleared — Augment 1 deck card with 1 Buff &amp; 1 Drawback
+                    {step === 'pick_card'
+                      ? `Wave ${hud.waveNumber} Cleared — Pick a card to mutate (or Skip). Rolls stay hidden until locked in.`
+                      : step === 'pick_buff'
+                      ? 'Card locked in — choose 1 Buff before revealing Drawbacks.'
+                      : 'Choose 1 Drawback to finish mutating your card.'}
                   </div>
+                </div>
+                <div className="lab-stepper" aria-label="Lab step progress">
+                  <span
+                    className={`lab-step-pill ${
+                      step === 'pick_card' ? 'is-active' : 'is-done'
+                    }`}
+                  >
+                    1. Card
+                  </span>
+                  <span
+                    className={`lab-step-pill ${
+                      step === 'pick_buff'
+                        ? 'is-active'
+                        : step === 'pick_drawback'
+                        ? 'is-done'
+                        : ''
+                    }`}
+                  >
+                    2. Buff
+                  </span>
+                  <span
+                    className={`lab-step-pill ${
+                      step === 'pick_drawback' ? 'is-active' : ''
+                    }`}
+                  >
+                    3. Drawback
+                  </span>
                 </div>
               </div>
 
               <div className="modal-scroll-body lab-modal-body">
-                <div className="lab-card-strip" role="listbox" aria-label="Select card to mutate">
-                  {deckCards.map((cid) => {
-                    const def = CARD_DEFS[cid];
-                    if (!def) return null;
-                    const isSel = selectedCardId === cid;
-                    const isMut = mutatedCardIds.has(cid);
-                    return (
-                      <button
-                        key={cid}
-                        type="button"
-                        role="option"
-                        aria-selected={isSel}
-                        className={`lab-card-btn faction-frame-${def.faction} ${
-                          isSel ? 'is-selected' : ''
-                        } ${isMut ? 'is-mutated' : ''}`}
-                        onClick={() => {
-                          soundEngine.playUiTap('tab');
-                          onSelectLabCard?.(cid);
-                        }}
-                      >
-                        <div className="lab-card-portrait-box">
-                          <CardPortrait cardId={cid} size={42} />
-                          {isMut && (
-                            <span className="mutation-pip is-mini" title="Already Mutated">
-                              ✦
-                            </span>
-                          )}
-                        </div>
-                        <span className="lab-card-name">{def.name}</span>
-                        {isMut && <span className="lab-remutate-tag">Re-mutate</span>}
-                      </button>
-                    );
-                  })}
-                </div>
+                {step === 'pick_card' && (
+                  <>
+                    <div className="lab-card-strip" role="listbox" aria-label="Select card to mutate">
+                      {deckCards.map((cid) => {
+                        const def = CARD_DEFS[cid];
+                        if (!def) return null;
+                        const isSel = selectedCardId === cid;
+                        const isMut = mutatedCardIds.has(cid);
+                        return (
+                          <button
+                            key={cid}
+                            type="button"
+                            role="option"
+                            aria-selected={isSel}
+                            className={`lab-card-btn faction-frame-${def.faction} ${
+                              isSel ? 'is-selected' : ''
+                            } ${isMut ? 'is-mutated' : ''}`}
+                            onClick={() => {
+                              soundEngine.playUiTap('tab');
+                              onSelectLabCard?.(cid);
+                            }}
+                          >
+                            <div className="lab-card-portrait-box">
+                              <CardPortrait cardId={cid} size={42} />
+                              {isMut && (
+                                <span className="mutation-pip is-mini" title="Already Mutated">
+                                  ✦
+                                </span>
+                              )}
+                            </div>
+                            <span className="lab-card-name">{def.name}</span>
+                            {isMut && <span className="lab-remutate-tag">Re-mutate</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                {selectedDef && (
-                  <div className="lab-selected-banner">
-                    <strong>
-                      {selectedDef.name} ({ROLE_META[selectedDef.primaryRole].label})
-                    </strong>
-                    {existingMut && (
-                      <span className="lab-existing-note">
-                        Replaces existing mutation (
-                        {getAlchemistModifierById(existingMut.buffId)?.name ?? existingMut.buffId})
-                      </span>
+                    {selectedDef ? (
+                      <div className="lab-selected-banner">
+                        <strong>
+                          {selectedDef.name} ({ROLE_META[selectedDef.primaryRole].label})
+                        </strong>
+                        {existingMut ? (
+                          <span className="lab-existing-note">
+                            Replaces existing mutation (
+                            {getAlchemistModifierById(existingMut.buffId)?.name ?? existingMut.buffId})
+                          </span>
+                        ) : (
+                          <span className="muted-text" style={{ fontSize: 11 }}>
+                            Locking in commits to 1 Buff &amp; 1 Drawback
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="lab-selected-banner">
+                        <span className="muted-text">
+                          Select a deck card above to commit, or Skip this Lab visit.
+                        </span>
+                      </div>
                     )}
-                  </div>
+                  </>
                 )}
 
-                <div className="lab-modifiers-grid">
-                  <div className="lab-mod-col">
-                    <div className="lab-mod-col-title is-buff">1. Choose Buff</div>
-                    <div className="lab-mod-list">
+                {step === 'pick_buff' && selectedCardId && selectedDef && (
+                  <div className="lab-single-col">
+                    <div className="lab-locked-summary">
+                      <CardPortrait cardId={selectedCardId} size={42} />
+                      <div className="lab-locked-card-meta">
+                        <strong>{selectedDef.name}</strong>
+                        <span>{ROLE_META[selectedDef.primaryRole].label} · Locked In</span>
+                      </div>
+                    </div>
+                    <div className="lab-mod-col-title is-buff">Choose 1 Buff</div>
+                    <div className="lab-single-grid">
                       {buffs.map((b) => {
                         const active = offer.selectedBuffId === b.id;
                         return (
@@ -1801,7 +1844,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                               onSelectLabBuff?.(b.id);
                             }}
                           >
-                            <GameIcon id={b.icon} size={18} />
+                            <GameIcon id={b.icon} size={20} />
                             <div className="lab-mod-copy">
                               <strong>{b.name}</strong>
                               <span>{b.shortDesc}</span>
@@ -1811,10 +1854,25 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       })}
                     </div>
                   </div>
+                )}
 
-                  <div className="lab-mod-col">
-                    <div className="lab-mod-col-title is-drawback">2. Choose Drawback</div>
-                    <div className="lab-mod-list">
+                {step === 'pick_drawback' && selectedCardId && selectedDef && (
+                  <div className="lab-single-col">
+                    <div className="lab-locked-summary">
+                      <CardPortrait cardId={selectedCardId} size={42} />
+                      <div className="lab-locked-card-meta">
+                        <strong>{selectedDef.name}</strong>
+                        <span>{ROLE_META[selectedDef.primaryRole].label} · Final Step</span>
+                      </div>
+                      {selectedBuff && (
+                        <span className="lab-chosen-buff-chip">
+                          <GameIcon id={selectedBuff.icon} size={14} />
+                          <span>{selectedBuff.name}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="lab-mod-col-title is-drawback">Choose 1 Drawback</div>
+                    <div className="lab-single-grid">
                       {filteredDrawbacks.map((d) => {
                         const active = offer.selectedDrawbackId === d.id;
                         return (
@@ -1828,7 +1886,7 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                               onSelectLabDrawback?.(d.id);
                             }}
                           >
-                            <GameIcon id={d.icon} size={18} />
+                            <GameIcon id={d.icon} size={20} />
                             <div className="lab-mod-copy">
                               <strong>{d.name}</strong>
                               <span>{d.shortDesc}</span>
@@ -1838,46 +1896,90 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                       })}
                     </div>
                   </div>
-                </div>
+                )}
               </div>
 
               <div className="modal-footer perk-confirm-footer">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    soundEngine.playUiTap('modal_close');
-                    onSkipLab?.();
-                  }}
-                >
-                  Skip
-                </button>
-                <div className="lab-footer-preview">
-                  {selectedBuff && selectedDrawback ? (
-                    <span>
-                      <strong>{selectedBuff.name}</strong> +{' '}
-                      <span style={{ color: '#fca5a5' }}>{selectedDrawback.name}</span>
-                    </span>
-                  ) : (
-                    <span className="muted-text">Pick 1 Buff and 1 Drawback</span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-green"
-                  disabled={!canConfirm}
-                  onClick={() => {
-                    if (selectedCardId && offer.selectedBuffId && offer.selectedDrawbackId) {
-                      onConfirmLabMutation?.(
-                        selectedCardId,
-                        offer.selectedBuffId,
-                        offer.selectedDrawbackId
-                      );
-                    }
-                  }}
-                >
-                  Confirm Mutation
-                </button>
+                {step === 'pick_card' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        soundEngine.playUiTap('modal_close');
+                        onSkipLab?.();
+                      }}
+                    >
+                      Skip
+                    </button>
+                    <div className="lab-footer-preview">
+                      {selectedDef ? (
+                        <span>
+                          Selected: <strong>{selectedDef.name}</strong>
+                        </span>
+                      ) : (
+                        <span className="muted-text">Pick a card or Skip</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!selectedCardId}
+                      onClick={() => onAdvanceLabStep?.()}
+                    >
+                      Lock In Card →
+                    </button>
+                  </>
+                ) : step === 'pick_buff' ? (
+                  <>
+                    <div className="lab-footer-preview" style={{ textAlign: 'left' }}>
+                      {selectedBuff ? (
+                        <span>
+                          Buff: <strong style={{ color: '#86efac' }}>{selectedBuff.name}</strong>
+                        </span>
+                      ) : (
+                        <span className="muted-text">Select 1 Buff to continue</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!selectedBuff}
+                      onClick={() => onAdvanceLabStep?.()}
+                    >
+                      Continue to Drawback →
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="lab-footer-preview" style={{ textAlign: 'left' }}>
+                      {selectedBuff && selectedDrawback ? (
+                        <span>
+                          <strong>{selectedBuff.name}</strong> +{' '}
+                          <span style={{ color: '#fca5a5' }}>{selectedDrawback.name}</span>
+                        </span>
+                      ) : (
+                        <span className="muted-text">Select 1 Drawback to finish</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-green"
+                      disabled={!canConfirm}
+                      onClick={() => {
+                        if (selectedCardId && offer.selectedBuffId && offer.selectedDrawbackId) {
+                          onConfirmLabMutation?.(
+                            selectedCardId,
+                            offer.selectedBuffId,
+                            offer.selectedDrawbackId
+                          );
+                        }
+                      }}
+                    >
+                      Apply Mutation
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -1909,7 +2011,19 @@ export const ExpeditionHUD: React.FC<ExpeditionHUDProps> = ({
                   Each Curse grants <strong>+10% Run Loot</strong> (Coins, Wood, Stone, Gems) &amp;{' '}
                   <strong>+2% Relic Discovery</strong> (Current:{' '}
                   <strong>+{hud.curseLootBonusPct}% Loot</strong> ·{' '}
-                  <strong>+{hud.curseRelicBonusPct}% Relic</strong>)
+                  <strong>+{hud.curseRelicBonusPct}% Relic</strong>).{' '}
+                  {(() => {
+                    const nextPlan = getHexFiendSpawnPlan(hud.activeCurses.length + 1);
+                    return (
+                      <span style={{ color: '#e9d5ff' }}>
+                        Hex Fiend ambush: <strong>{Math.round(nextPlan.firstChance * 100)}%</strong>
+                        {nextPlan.secondChance > 0
+                          ? ` (+${Math.round(nextPlan.secondChance * 100)}% 2nd)`
+                          : ''}
+                        /wave.
+                      </span>
+                    );
+                  })()}
                 </span>
               </div>
 

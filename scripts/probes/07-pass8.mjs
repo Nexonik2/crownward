@@ -809,7 +809,12 @@ export async function runPass8Probes(ctx) {
       check(!String(getWorldUnlockRequirement('spartan_sun_gorge')).includes('★'), 'getWorldUnlockRequirement must omit ★');
     }
     check(castleHudSrc.includes('getDynamicRoleTag'), 'CastleHUD.tsx must define/use getDynamicRoleTag');
-    check(expHudSrc.includes('getCardStatsAtLevel'), 'ExpeditionHUD.tsx must compute upgraded spawnCount via getCardStatsAtLevel');
+    check(
+      expHudSrc.includes('item.spawnCount') &&
+        engineSrc.includes('getEffectiveSpawnCount') &&
+        engineSrc.includes('getCardStatsAtLevel(cardId, this.save.cardLevels[cardId] ?? 1).spawnCount'),
+      'ExpeditionHUD.tsx must display engine getEffectiveSpawnCount (getCardStatsAtLevel + Twin Vial)'
+    );
     check(
       castleSceneSrc.includes('FLAG_WAVE_RECTS') && castleSceneSrc.includes('drawSpriteWithWavingFlag'),
       'castleScene.ts must define FLAG_WAVE_RECTS and drawSpriteWithWavingFlag'

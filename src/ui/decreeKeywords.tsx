@@ -1,4 +1,5 @@
 import React from 'react';
+import { GameIcon, GameIconId } from './GameIcon';
 
 export type DecreeKeywordCategory =
   | 'stat'
@@ -254,13 +255,16 @@ const PHRASE_SPECS: PhraseSpec[] = [
   { phrase: 'player units', category: 'entity' },
   { phrase: 'Ranged Units', category: 'entity' },
   { phrase: 'Ranged units', category: 'entity' },
+  { phrase: 'Ranged cards', category: 'entity' },
   { phrase: 'Allied Units', category: 'entity' },
+  { phrase: 'Brutes & Gates', category: 'entity' },
   { phrase: 'Forge Weapon', category: 'entity' },
   { phrase: 'Heavy Units', category: 'entity' },
   { phrase: 'Heavy units', category: 'entity' },
   { phrase: 'Melee Units', category: 'entity' },
   { phrase: 'Swarm Cards', category: 'entity' },
   { phrase: 'Swarm cards', category: 'entity' },
+  { phrase: 'Swarm unit', category: 'entity' },
   { phrase: 'Castle Loot', category: 'entity' },
   { phrase: 'Barrel Roll', category: 'entity' },
   { phrase: 'Sapling Tank', category: 'entity' },
@@ -273,11 +277,16 @@ const PHRASE_SPECS: PhraseSpec[] = [
   { phrase: 'Time Warp', category: 'entity' },
   { phrase: 'Buildings', category: 'entity' },
   { phrase: 'Champions', category: 'entity' },
+  { phrase: 'Strikers', category: 'entity' },
+  { phrase: 'Striker', category: 'entity' },
+  { phrase: 'Support', category: 'entity' },
   { phrase: 'Enemies', category: 'entity' },
   { phrase: 'enemies', category: 'entity' },
   { phrase: 'Bosses', category: 'entity' },
   { phrase: 'Ranged', category: 'entity' },
   { phrase: 'Swarm', category: 'entity' },
+  { phrase: 'Tanks', category: 'entity' },
+  { phrase: 'Tank', category: 'entity' },
   { phrase: 'Spells', category: 'entity' },
   { phrase: 'Skills', category: 'entity' },
   { phrase: 'Allies', category: 'entity' },
@@ -353,20 +362,43 @@ export function tokenizeDecreeDesc(text: string): DecreeToken[] {
   return tokens;
 }
 
+const ROLE_PHRASE_ICON_MAP: Record<string, GameIconId> = {
+  Tanks: 'shield',
+  Tank: 'shield',
+  Swarm: 'paw',
+  'Swarm Cards': 'paw',
+  'Swarm cards': 'paw',
+  'Swarm unit': 'paw',
+  Ranged: 'bow',
+  'Ranged Units': 'bow',
+  'Ranged units': 'bow',
+  'Ranged cards': 'bow',
+  Strikers: 'bolt',
+  Striker: 'bolt',
+  Support: 'heal_gold',
+  Heals: 'heal_gold',
+  Buildings: 'keep',
+  'Allied Buildings': 'keep',
+  'Deployed Buildings': 'keep',
+};
+
 export function renderHighlightedDecreeDesc(text: string): React.ReactNode {
   const tokens = tokenizeDecreeDesc(text);
   if (tokens.length === 0) return text;
-  return tokens.map((tok, i) =>
-    tok.category ? (
+  return tokens.map((tok, i) => {
+    if (!tok.category) return tok.text;
+    const roleIcon = ROLE_PHRASE_ICON_MAP[tok.text];
+    return (
       <strong
         key={i}
         className={`decree-kw decree-kw-${tok.category}`}
         style={{ color: DECREE_KEYWORD_COLORS[tok.category], fontWeight: 800 }}
       >
+        {roleIcon && (
+          <GameIcon id={roleIcon} size={13} className="decree-role-icon" />
+        )}
         {tok.text}
       </strong>
-    ) : (
-      tok.text
-    )
-  );
+    );
+  });
 }

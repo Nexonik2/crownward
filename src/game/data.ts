@@ -29,7 +29,10 @@ export type CardPrimaryRole =
   | 'spell'
   | 'building';
 
-export type CardTraitKeyword = 'river' | 'siege' | 'aoe' | 'healer' | 'piercing';
+export type CardTraitKeyword = 'river' | 'siege' | 'aoe' | 'healer' | 'piercing' | 'charge';
+
+export const CHARGE_FULL_DIST_PX = 220;
+export const MOUNTED_GALLOP_MAX_BONUS = 0.25;
 
 export interface RoleMetaDef {
   id: CardPrimaryRole;
@@ -62,6 +65,12 @@ export const TRAIT_META: Record<CardTraitKeyword, TraitMetaDef> = {
   aoe: { id: 'aoe', label: 'AoE', desc: 'Deals splash damage to clustered enemies', icon: 'blast' },
   healer: { id: 'healer', label: 'Healer', desc: 'Restores ally HP in combat', icon: 'heal_gold' },
   piercing: { id: 'piercing', label: 'Piercing', desc: 'Bolts pass through multiple enemies in a line', icon: 'swords' },
+  charge: {
+    id: 'charge',
+    label: 'Charge',
+    desc: 'Builds momentum while advancing; first hit scales up to 2× DMG & 1.6× knockback (mounted units also gallop +25% faster)',
+    icon: 'bolt',
+  },
 };
 
 export type EnemyType = 'goblin' | 'orc' | 'sapper' | 'archer' | 'boss';
@@ -973,7 +982,7 @@ export function getPerkDescAtLevel(
     case 'spartan_phalanx_wall':
       return `Linked Spartans: -${Math.min(56, 7 * lv)}% Damage Taken + ${8 * lv}% Thorns`;
     case 'spartan_siege_salvo':
-      return `Spartan Siege (Vs Heavy/Gates): +${22 * lv}% Damage`;
+      return `Spartan Siege (Vs Brutes & Gates): +${22 * lv}% Damage`;
     case 'wiz_chain_sparks':
       return `Wizards (3-Charge Hit): Chain Spark to ${1 + lv} Enemies (45% Damage)`;
     case 'wiz_ember_overflow':
@@ -1752,7 +1761,7 @@ export const ASCENDED_PERK_DEFS: AscendedPerkDef[] = [
   {
     id: 'asc_mix_titans_bastion',
     name: "Titan's Bastion",
-    desc: 'Heavy Units 250+ HP (Every 4s): Heal nearby allies 6% Max HP and repair Royal Keep 1.5% HP',
+    desc: 'Tanks (Every 4s): Heal nearby allies 6% Max HP and repair Royal Keep 1.5% HP',
     rarity: 'heroic',
     icon: 'heal_gold',
     maxLevel: 1,
@@ -1762,7 +1771,7 @@ export const ASCENDED_PERK_DEFS: AscendedPerkDef[] = [
       { tree: 'heavy', points: 6 },
       { tree: 'heals', points: 6 },
     ],
-    comboLabel: '6 Heavy + 6 Heals',
+    comboLabel: '6 Tanks + 6 Heals',
   },
 ];
 
@@ -2862,7 +2871,7 @@ export function getAffectedDeckCardsForPerk(
         matches = def.primaryRole === 'building' || def.primaryRole === 'ranged';
         break;
       case 'asc_mix_titans_bastion':
-        matches = def.kind === 'unit' && (def.primaryRole === 'tank' || def.baseHp >= 250);
+        matches = def.primaryRole === 'tank';
         break;
       default:
         break;
@@ -3021,7 +3030,7 @@ export interface AlchemistModifierDef {
 export const ALCHEMIST_BUFF_DEFS: AlchemistModifierDef[] = [
   // Unit Buffs (7)
   { id: 'u_mana_minus1', kind: 'buff', scope: 'unit', name: 'Condensed Brew', shortDesc: '-1 Mana (min 1)', icon: 'mana', conflictsWith: ['d_u_mana_plus1'] },
-  { id: 'u_plus1_spawn', kind: 'buff', scope: 'unit', name: 'Twin Vial', shortDesc: '+1 Spawn Count', icon: 'paw' },
+  { id: 'u_plus1_spawn', kind: 'buff', scope: 'unit', name: 'Twin Vial', shortDesc: '+1 Spawn Count (-20% HP & DMG each)', icon: 'paw' },
   { id: 'u_dmg_45', kind: 'buff', scope: 'unit', name: 'Fury Serum', shortDesc: '+45% Attack Damage', icon: 'swords' },
   { id: 'u_hp_55', kind: 'buff', scope: 'unit', name: 'Titan Tonic', shortDesc: '+55% Max HP', icon: 'shield', conflictsWith: ['d_u_hp_minus22'] },
   { id: 'u_ignite', kind: 'buff', scope: 'unit', name: 'Ember Coating', shortDesc: 'Attacks Ignite (18% DMG/s, 3s)', icon: 'flame' },
@@ -3045,7 +3054,7 @@ export const ALCHEMIST_DRAWBACK_DEFS: AlchemistModifierDef[] = [
   { id: 'd_u_spd_minus18', kind: 'drawback', scope: 'unit', name: 'Lead Boots', shortDesc: '-18% Move Speed', icon: 'warning', conflictsWith: ['u_spd_35'] },
   { id: 'd_u_mana_plus1', kind: 'drawback', scope: 'unit', name: 'Heavy Formula', shortDesc: '+1 Mana Cost', icon: 'warning', conflictsWith: ['u_mana_minus1'] },
   { id: 'd_u_atkspd_minus20', kind: 'drawback', scope: 'unit', name: 'Thick Viscosity', shortDesc: '-20% Attack Speed', icon: 'warning' },
-  { id: 'd_u_open_dmg20', kind: 'drawback', scope: 'unit', name: 'Exposed Primer', shortDesc: '+20% Damage Taken (first 3s)', icon: 'flame' },
+  { id: 'd_u_open_dmg20', kind: 'drawback', scope: 'unit', name: 'Exposed Primer', shortDesc: '+20% Damage Taken (first 7s)', icon: 'flame' },
   // Spell Drawbacks (3)
   { id: 'd_s_delay_06', kind: 'drawback', scope: 'spell', name: 'Slow Fuse', shortDesc: '+0.6s Cast Delay', icon: 'hourglass' },
   { id: 'd_s_rad_minus20', kind: 'drawback', scope: 'spell', name: 'Tightened Vial', shortDesc: '-20% Blast Radius', icon: 'warning', conflictsWith: ['s_rad45_dmg35'] },
@@ -3126,15 +3135,27 @@ export interface CurseDef {
 }
 
 export const CURSE_DEFS: CurseDef[] = [
-  { id: 'curse_swift_march', name: 'Swift March', shortDesc: 'Enemies gain +14% Move Speed', icon: 'warning' },
-  { id: 'curse_iron_hide', name: 'Iron Hide', shortDesc: 'Enemies gain +18% Max HP', icon: 'warning' },
+  { id: 'curse_swift_march', name: 'Swift March', shortDesc: 'Enemies gain +18% Move Speed', icon: 'warning' },
+  { id: 'curse_iron_hide', name: 'Iron Hide', shortDesc: 'Enemies gain +24% Max HP', icon: 'warning' },
   { id: 'curse_relentless_tide', name: 'Relentless Tide', shortDesc: 'Normal enemies gain +1 extra unit per cluster (cap +2)', icon: 'warning' },
-  { id: 'curse_siege_pressure', name: 'Siege Pressure', shortDesc: 'Enemy Sappers & Siege deal +30% damage to Keep & Buildings', icon: 'flame' },
-  { id: 'curse_thorn_brambles', name: 'Thorn Brambles', shortDesc: 'Allied melee units take 12 reflected damage on every 3rd hit', icon: 'flame' },
-  { id: 'curse_heavy_coffers', name: 'Heavy Coffers', shortDesc: 'Enemies deal +15% Attack Damage', icon: 'warning' },
+  { id: 'curse_siege_pressure', name: 'Siege Pressure', shortDesc: 'Enemy Sappers & Siege deal +40% damage to Keep & Buildings', icon: 'flame' },
+  { id: 'curse_thorn_brambles', name: 'Thorn Brambles', shortDesc: 'Allied melee units take 6% Max HP (min 14) reflected damage every 3rd hit', icon: 'flame' },
+  { id: 'curse_heavy_coffers', name: 'Heavy Coffers', shortDesc: 'Enemies deal +22% Attack Damage', icon: 'warning' },
   { id: 'curse_volatile_elites', name: 'Volatile Elites', shortDesc: 'Bosses & Elites explode on KO (110px AoE damage)', icon: 'flame' },
-  { id: 'curse_vanguard_escort', name: 'Vanguard Escort', shortDesc: 'Enemy waves spawn 15% faster + Guard Towers +20% HP', icon: 'warning' },
+  { id: 'curse_vanguard_escort', name: 'Vanguard Escort', shortDesc: 'Enemy waves spawn 20% faster + Guard Towers +30% HP', icon: 'warning' },
 ];
+
+export function getHexFiendSpawnPlan(curseCount: number): {
+  firstChance: number;
+  secondChance: number;
+} {
+  const n = Math.max(0, Math.floor(curseCount));
+  if (n <= 0) return { firstChance: 0, secondChance: 0 };
+  return {
+    firstChance: Math.min(1, n * 0.2),
+    secondChance: n >= 4 ? Math.min(0.75, (n - 3) * 0.25) : 0,
+  };
+}
 
 export const MAX_ACTIVE_CURSES = 6;
 export const CURSE_WAVES: readonly number[] = [15, 30, 45, 60, 75, 90];
@@ -3303,6 +3324,7 @@ export interface CardDef {
   isBoss?: boolean;
   isHealer?: boolean;
   isCharger?: boolean;
+  isMounted?: boolean;
   ignoresRiver?: boolean;
   isPiercing?: boolean;
   targetGateOnly?: boolean;
@@ -3460,6 +3482,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     faction: 'crownward',
     name: 'Sun Knight',
     primaryRole: 'striker',
+    traits: ['charge'],
     roleTag: 'Striker ×3',
     manaCost: 5,
     kind: 'unit',
@@ -3492,7 +3515,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     ],
     lv3Trait: 'Charge hit stuns 0.8s',
     lv5Trait: '+25% Armor',
-    desc: 'Trio of solar lancers whose opening charge sends packs flying.',
+    desc: 'Trio of solar lancers whose run-up charge scales up to 2× impact.',
     ascended: {
       name: 'Dawnlight Paladin',
       pairedRelicId: 'relic_crown_of_dawn',
@@ -3791,7 +3814,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     faction: 'sylvan',
     name: 'Stag Rider',
     primaryRole: 'striker',
-    traits: ['river'],
+    traits: ['river', 'charge'],
     roleTag: 'Striker',
     manaCost: 4,
     kind: 'unit',
@@ -3805,7 +3828,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     spawnCount: 1,
     baseHp: 350,
     baseDamage: 46,
-    speed: 108,
+    speed: 122,
     attackRange: 46,
     sightRange: 210,
     attackCooldown: 0.9,
@@ -3814,6 +3837,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     drawSize: 68,
     knockbackForce: 110,
     isCharger: true,
+    isMounted: true,
     ignoresRiver: true,
     unlockCost: { coins: 140, gems: 2 },
     upgradeCosts: [
@@ -3824,7 +3848,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     ],
     lv3Trait: 'Charge stuns 0.7s',
     lv5Trait: '+20% Move Speed',
-    desc: 'Leaps straight across the river to ambush enemy backlines!',
+    desc: 'Gallops straight across the river to slam enemy backlines with a scaling charge!',
   },
   elf_treant: {
     id: 'elf_treant',
@@ -4106,7 +4130,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     faction: 'solar',
     name: 'Sun Chariot',
     primaryRole: 'striker',
-    traits: ['siege'],
+    traits: ['siege', 'charge'],
     roleTag: 'Striker',
     manaCost: 5,
     kind: 'unit',
@@ -4120,7 +4144,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     spawnCount: 1,
     baseHp: 600,
     baseDamage: 75,
-    speed: 92,
+    speed: 112,
     attackRange: 52,
     sightRange: 170,
     attackCooldown: 1.15,
@@ -4130,6 +4154,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     splashRadius: 72,
     knockbackForce: 165,
     isCharger: true,
+    isMounted: true,
     targetGateOnly: true,
     unlockCost: { coins: 165, gems: 3 },
     upgradeCosts: [
@@ -4140,7 +4165,7 @@ export const CARD_DEFS: Record<CardId, CardDef> = {
     ],
     lv3Trait: '+35% Damage vs Gates',
     lv5Trait: 'Charge impact stuns 0.9s',
-    desc: 'Plows straight toward the Enemy Gate scattering crowds.',
+    desc: 'Gallops straight toward the Enemy Gate, building momentum to scatter crowds.',
   },
   spartan_ballista: {
     id: 'spartan_ballista',

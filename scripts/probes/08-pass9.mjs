@@ -4,6 +4,8 @@ export async function runPass9Probes(ctx) {
   const {
     fs,
     ROOT_DIR,
+    React,
+    renderToStaticMarkup,
     check,
     runProbe,
     createHeadlessEngine,
@@ -17,6 +19,8 @@ export async function runPass9Probes(ctx) {
     ROLE_META,
     TRAIT_META,
     getAffectedDeckCardsForPerk,
+    getPerkDefById,
+    renderHighlightedDecreeDesc,
     ARCHETYPE_ORDER,
     ARCHETYPE_SYNERGY_DEFS,
     computeArchetypeSynergies,
@@ -595,8 +599,22 @@ export async function runPass9Probes(ctx) {
         engine.phase = 'perk_draft';
         engine.pickPerk(engine.perkChoices[0].perk.id);
         check(engine.phase === 'lab_draft', `W10 perk_draft must transition to lab_draft, got ${engine.phase}`);
+        check(engine.labOffer?.step === 'pick_card' && engine.labOffer?.selectedCardId === null, 'Lab must start on pick_card with no preselected card');
+        engine.selectAlchemistCard('guard');
+        engine.advanceAlchemistStep();
+        check(engine.labOffer?.step === 'pick_buff', 'advanceAlchemistStep must move pick_card -> pick_buff');
         engine.skipAlchemistLab();
-        check(engine.phase === 'wave' && engine.waveNumber === 11, `Skipping W10 lab must begin W11, got ${engine.phase} W${engine.waveNumber}`);
+        check(engine.phase === 'lab_draft' && engine.labOffer?.step === 'pick_buff', 'skipAlchemistLab must be ignored once past pick_card');
+        const guardBuff = engine.labOffer.buffsByCard['guard'][0].id;
+        engine.selectAlchemistBuff(guardBuff);
+        engine.advanceAlchemistStep();
+        check(engine.labOffer?.step === 'pick_drawback', 'advanceAlchemistStep must move pick_buff -> pick_drawback');
+        engine.skipAlchemistLab();
+        check(engine.phase === 'lab_draft' && engine.labOffer?.step === 'pick_drawback', 'skipAlchemistLab must be ignored on pick_drawback');
+        const validDrawbacks = getFilteredDrawbacksForBuff('guard', guardBuff, engine.labOffer.drawbacksByCard['guard']);
+        engine.selectAlchemistDrawback(validDrawbacks[0].id);
+        engine.confirmAlchemistMutation();
+        check(engine.phase === 'wave' && engine.waveNumber === 11, `Confirming W10 lab must begin W11, got ${engine.phase} W${engine.waveNumber}`);
 
         // W15 -> curse_draft
         engine.waveNumber = 15;
@@ -732,21 +750,146 @@ export async function runPass9Probes(ctx) {
           `5 Curses (+50% loot) must boost coins (${engWithCurse.harvested.coins} vs ${engNoCurse.harvested.coins}) and gems (${engWithCurse.harvested.gems} vs ${engNoCurse.harvested.gems})`
         );
 
-        // curse_thorn_brambles reflects 12 flat on 3rd melee hit, shield-first bypassing damageUnit
+        // Twin Vial (u_plus1_spawn) applies -20% HP & DMG per unit, Exposed Primer lasts 7.0s
+        {
+          const baseStats = getCardStatsAtLevel('guard', 1);
+          engWithCurse.units = [];
+          engWithCurse.cardMutationMap.delete('guard');
+          engWithCurse.spawnPlayerCardUnits('guard', 0, 210, 760, { ...baseStats, spawnCount: 1 }, true);
+          const unmut = engWithCurse.units[0];
+          engWithCurse.units = [];
+          engWithCurse.cardMutationMap.set('guard', {
+            cardId: 'guard',
+            buffId: 'u_plus1_spawn',
+            drawbackId: 'd_u_open_dmg20',
+            waveApplied: 10,
+          });
+          engWithCurse.spawnPlayerCardUnits('guard', 0, 210, 760, { ...baseStats, spawnCount: 2 }, true);
+          const twinned = engWithCurse.units;
+          engWithCurse.hand = ['guard'];
+          let lastSnap = null;
+          const prevCb = engWithCurse.callbacks.onHudUpdate;
+          engWithCurse.callbacks.onHudUpdate = (s) => {
+            lastSnap = s;
+          };
+          engWithCurse.pushHudSnapshot();
+          engWithCurse.callbacks.onHudUpdate = prevCb;
+          check(
+            twinned.length === 2 &&
+              twinned[0].maxHp === Math.round(unmut.maxHp * 0.8) &&
+              twinned[0].damage === Math.round(unmut.damage * 0.8) &&
+              twinned[0].mutationOpenVulnTimer === 7.0 &&
+              engWithCurse.getEffectiveSpawnCount('guard') === baseStats.spawnCount + 1 &&
+              lastSnap?.hand[0]?.spawnCount === baseStats.spawnCount + 1 &&
+              lastSnap?.hand[0]?.spawnBoosted === true,
+            `Twin Vial / Exposed Primer mismatch: len=${twinned.length} hp=${twinned[0]?.maxHp}/${Math.round(unmut.maxHp * 0.8)} dmg=${twinned[0]?.damage}/${Math.round(unmut.damage * 0.8)} vuln=${twinned[0]?.mutationOpenVulnTimer} effCount=${engWithCurse.getEffectiveSpawnCount('guard')} hudCount=${lastSnap?.hand[0]?.spawnCount}`
+          );
+          engWithCurse.cardMutationMap.delete('guard');
+        }
+
+        // Titan's Bastion uses canonical Tanks role (no 250+ HP text) + inline role icon round-trip
+        {
+          const bastion = getPerkDefById('asc_mix_titans_bastion');
+          check(
+            Boolean(bastion && bastion.desc.startsWith('Tanks (') && !bastion.desc.includes('250+')),
+            `asc_mix_titans_bastion desc must use canonical Tanks label, got "${bastion?.desc}"`
+          );
+          const impact = getAffectedDeckCardsForPerk('asc_mix_titans_bastion', ['guard', 'squire_trio', 'elf_archer', 'orc_brute']);
+          check(
+            impact.matchedCardIds.includes('guard') &&
+              impact.matchedCardIds.includes('orc_brute') &&
+              !impact.matchedCardIds.includes('squire_trio'),
+            `asc_mix_titans_bastion must match primaryRole === 'tank' cards only, got ${JSON.stringify(impact.matchedCardIds)}`
+          );
+          const sample = 'Tanks: +18% Max HP';
+          const html = renderToStaticMarkup(React.createElement('div', null, renderHighlightedDecreeDesc(sample)));
+          check(
+            html.includes('icon_shield.webp') &&
+              html.replace(/<[^>]+>/g, '') === sample,
+            `renderHighlightedDecreeDesc must inject inline shield icon with exact text round-trip, got ${html}`
+          );
+        }
+
+        // Ranged sightRange scales with effective attackRange (Eagle Eye Lv.8 targets enemy unit over further tower)
+        {
+          engWithCurse.ownedPerks.set('role_eagle_eye', 8);
+          engWithCurse.units = [];
+          engWithCurse.enemyTowers = [
+            {
+              id: 999001,
+              lane: 0,
+              x: 210,
+              y: 440,
+              radius: 28,
+              hp: 500,
+              maxHp: 500,
+              damage: 10,
+              attackCooldown: 1,
+              attackCd: 1,
+              range: 200,
+              style: 'arrow',
+              spriteKey: 'enemy_tower_sylvan',
+              name: 'Tower',
+              isPiercing: false,
+              pierceMult: 0,
+              splashRadius: 0,
+              burnDpsPct: 0,
+              burnDuration: 0,
+              hitFlash: 0,
+              muzzleFlash: 0,
+            },
+          ];
+          const archStats = getCardStatsAtLevel('elf_archer', 1);
+          engWithCurse.spawnPlayerCardUnits('elf_archer', 0, 210, 760, archStats, true);
+          const arch = engWithCurse.units.find((u) => u.cardId === 'elf_archer');
+          const foe = spawnFoeAt(engWithCurse, 'orc', 0, 210, 450); // 310px away (< tower at 320px)
+          const picked = engWithCurse.findBestTargetUnit(arch);
+          check(
+            arch.sightRange >= arch.attackRange + 45 && picked && picked.id === foe.id,
+            `Eagle Eye Lv.8 archer must scale sightRange (${arch.sightRange} >= ${arch.attackRange + 45}) and target foe at 310px`
+          );
+          engWithCurse.ownedPerks.delete('role_eagle_eye');
+          engWithCurse.enemyTowers = [];
+        }
+
+        // curse_thorn_brambles reflects max(14, round(6% maxHp)) flat on 3rd melee hit, shield-first bypassing damageUnit
         engWithCurse.units = [];
         const gStats = getCardStatsAtLevel('guard', 1);
         engWithCurse.spawnPlayerCardUnits('guard', 0, 210, 760, { ...gStats, spawnCount: 1 }, true);
         const orcU = spawnFoeAt(engWithCurse, 'orc', 0, 210, 730);
         const guardU = engWithCurse.units.find((u) => u.team === 'player');
+        const expectedThorn = Math.max(14, Math.round(guardU.maxHp * 0.06));
         guardU.shieldHp = 10;
         const hpBefore = guardU.hp;
         guardU.targetUnitId = orcU.id;
         for (let h = 0; h < 3; h++) {
           engWithCurse.executeUnitAttack(guardU);
         }
+        const expectedHp = hpBefore - (expectedThorn - 10);
         check(
-          guardU.shieldHp === 0 && guardU.hp === hpBefore - 2,
-          `Thorn Brambles 3rd hit (12 dmg vs 10 shield) must leave shield=0, hp=${hpBefore - 2} (got shield=${guardU.shieldHp}, hp=${guardU.hp})`
+          guardU.shieldHp === 0 && guardU.hp === expectedHp,
+          `Thorn Brambles 3rd hit (${expectedThorn} dmg vs 10 shield) must leave shield=0, hp=${expectedHp} (got shield=${guardU.shieldHp}, hp=${guardU.hp})`
+        );
+
+        // Hex Fiend spawning at 5 curses + KO rewards (+1.0 Mana & bonus coins)
+        engWithCurse.beginWave(22);
+        const fiendSpawns = engWithCurse.pendingSpawns.filter((p) => p.isHexFiend);
+        check(
+          fiendSpawns.length >= 1,
+          `5 active curses (100% firstChance) must queue at least 1 Hex Fiend spawn on W22, got ${fiendSpawns.length}`
+        );
+        engWithCurse.units = [];
+        engWithCurse.mana = 2.0;
+        const coinsBefore = engWithCurse.harvested.coins;
+        engWithCurse.spawnEnemyUnit(0, 'boss', { isHexFiend: true });
+        const fiendU = engWithCurse.units.find((u) => u.isHexFiend);
+        check(Boolean(fiendU && fiendU.name === 'Hex Fiend' && !fiendU.isBoss), 'spawnEnemyUnit(isHexFiend) must spawn non-boss Hex Fiend');
+        engWithCurse.damageUnit(fiendU, 999999, 0, 0);
+        stepSim(engWithCurse, 0.05, 0.05);
+        check(
+          Math.abs(engWithCurse.mana - 3.0) < 0.08 &&
+            engWithCurse.harvested.coins >= coinsBefore + 18 + engWithCurse.waveNumber * 2,
+          `Hex Fiend KO must award +1.0 Mana (got ${engWithCurse.mana.toFixed(2)}) and bonus coins (${engWithCurse.harvested.coins - coinsBefore})`
         );
       } finally {
         engNoCurse.destroy();

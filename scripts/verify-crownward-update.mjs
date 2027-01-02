@@ -2466,10 +2466,11 @@ async function main() {
           cssSrc.includes('.faction-frame-pyre') &&
           cssSrc.includes('.shop-card-equipped-badge') &&
           !/\.shop-card\.in-deck\s*\{[^}]*border-color:\s*rgba\(\s*82\s*,\s*169/.test(cssSrc) &&
-          expHudSrc.includes('perk-faction-chip') &&
+          !expHudSrc.includes('perk-faction-chip') &&
+          cssSrc.includes('.decree-role-icon') &&
           portraitsSrc.includes('showFactionCrest') &&
           portraitsSrc.includes('showFactionFrame'),
-        'styles.css, Portraits.tsx & ExpeditionHUD.tsx must define faction frames, equipped check badge, no blue border overwrite, and decree header faction chip'
+        'styles.css, Portraits.tsx & ExpeditionHUD.tsx must define faction frames, equipped check badge, no blue border overwrite, no header faction chips, and inline role icons'
       );
 
       // Track 3: Heroes / Armory Split
